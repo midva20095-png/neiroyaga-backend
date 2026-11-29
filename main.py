@@ -1802,6 +1802,17 @@ async def site_chat_page():
                     headers={"Cache-Control": "no-store"})
 
 
+@app.get("/admins")
+async def admins_hub():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_hub.html")
+    if not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "admin_hub.html не найден"}, status_code=404)
+    with open(path, encoding="utf-8") as f:
+        html = f.read()
+    return Response(content=html, media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Frame-Options": "DENY"})
+
+
 @app.get("/admin")
 async def admin_page():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_panel.html")
