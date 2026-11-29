@@ -1,6 +1,6 @@
 import unittest
 
-from site_models import dump_off, parse_off, visible
+from site_models import dump_off, parse_off, price_factor, sanitize_prices, scaled_amount, visible
 
 
 class SiteModelsTest(unittest.TestCase):
@@ -30,6 +30,12 @@ class SiteModelsTest(unittest.TestCase):
         ]
         shown = [row["id"] for row in visible(rows, set(), False, False)]
         self.assertEqual(shown, ["pro"])
+
+    def test_price_override_scales_and_zero_is_free(self):
+        self.assertEqual(sanitize_prices({"flash": "0", "nope": 9}, {"flash"}), {"flash": 0})
+        self.assertEqual(price_factor(4, None), 1)
+        self.assertEqual(scaled_amount(15, price_factor(4, 8)), 30)
+        self.assertEqual(scaled_amount(15, price_factor(4, 0)), 0)
 
 
 if __name__ == "__main__":

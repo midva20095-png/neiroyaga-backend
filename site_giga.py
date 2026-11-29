@@ -6,11 +6,11 @@ MODELS = (
     {"id": "giga-lite", "api": "GigaChat-2", "name": "GigaChat 2 Lite",
      "desc": "Короткий ответ. Без фото. Лимит в день", "credits": 0, "limit": 30},
     {"id": "giga-pro", "api": "GigaChat-2-Pro", "name": "GigaChat 2 Pro",
-     "desc": "Текст без фото. Лимит в день", "credits": 0, "limit": 10},
+     "desc": "Текст без фото. Лимит в день", "credits": 4, "limit": 10},
     {"id": "giga-max", "api": "GigaChat-2-Max", "name": "GigaChat 2 Max",
-     "desc": "Сильнее Pro. Без фото. Лимит в день", "credits": 0, "limit": 5},
+     "desc": "Сильнее Pro. Без фото. Лимит в день", "credits": 10, "limit": 5},
     {"id": "giga-ultra", "api": "GigaChat-3-Ultra", "name": "GigaChat 3 Ultra",
-     "desc": "Самый сильный GigaChat. Без фото. Лимит в день", "credits": 0, "limit": 5},
+     "desc": "Самый сильный GigaChat. Без фото. Лимит в день", "credits": 15, "limit": 5},
 )
 
 

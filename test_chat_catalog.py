@@ -36,6 +36,7 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertIn("if (remote.length) S.vmodels = remote", text)
         self.assertIn("nya-sh-modes", text)
         self.assertIn("Быстро и дёшево", text)
+        self.assertIn("Модели для текста", text)
         self.assertNotIn("['chat', 'Чат'], ['image', 'Картинки'], ['video', 'Видео'], ['audio', 'Музыка']", text)
         self.assertNotIn("req('/api/video/models')", text)
 

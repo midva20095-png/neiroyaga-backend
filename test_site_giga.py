@@ -12,7 +12,10 @@ class SiteGigaTest(unittest.TestCase):
         ids = [item["id"] for item in site_giga.MODELS]
         self.assertEqual(ids, ["giga-lite", "giga-pro", "giga-max", "giga-ultra"])
         self.assertEqual(site_giga.by_id("giga-lite")["api"], "GigaChat-2")
-        self.assertEqual(site_giga.by_id("giga-ultra")["api"], "GigaChat-3-Ultra")
+        self.assertEqual(site_giga.by_id("giga-lite")["credits"], 0)
+        self.assertEqual(site_giga.by_id("giga-pro")["credits"], 4)
+        self.assertEqual(site_giga.by_id("giga-max")["credits"], 10)
+        self.assertEqual(site_giga.by_id("giga-ultra")["credits"], 15)
 
     def test_admin_price_and_empty_limit(self):
         saved = site_giga.sanitize({
@@ -46,12 +49,12 @@ class SiteGigaTest(unittest.TestCase):
     def test_site_admin_keeps_old_toggles_and_adds_sber_fields(self):
         text = ADMIN.read_text(encoding="utf-8")
         self.assertIn("data-mid", text)
-        self.assertIn("data-giga-cost", text)
+        self.assertIn("data-price", text)
         self.assertIn("data-giga-limit", text)
-        self.assertIn("{ models: flags, giga: giga }", text)
-        self.assertIn("'Сбер'", text)
+        self.assertIn("prices: prices", text)
         self.assertIn("'Чат'", text)
         self.assertIn("'Видео'", text)
+        self.assertNotIn("'Сбер'", text)
 
 
 if __name__ == "__main__":

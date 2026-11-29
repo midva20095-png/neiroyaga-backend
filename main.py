@@ -23,7 +23,7 @@ import kling_job
 import site_giga
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
-from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, visible as _visible_models
+from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, price_factor as _price_factor, sanitize_prices as _sanitize_prices, scaled_amount as _scaled_amount, visible as _visible_models
 
 load_dotenv()
 
@@ -3064,7 +3064,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                                                 "text": "Эта модель пока не подключена. Кредиты не списаны."})
                     continue
                 spec = KIE_CHAT_MODELS[model_key]
-                required_credits = spec["credits"]
+                required_credits = _saved_price(model_key, spec["credits"])
                 credit_result = await check_and_deduct_credits(email, required_credits, spec["name"], "chat")
                 current_balance = credit_result.get("credits", 0)
                 if not credit_result.get("error"):
@@ -3115,7 +3115,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
             if biz_tool_id:
                 required_credits, model_key = BIZ_TOOL_COST, 'pro'
             else:
-                required_credits = CREDIT_COSTS.get(model_key, 1)
+                required_credits = _saved_price(model_key, CREDIT_COSTS.get(model_key, 1))
             resolved_model = MODEL_MAPPING[model_key]
 
             credit_result = await check_and_deduct_credits(
@@ -4718,7 +4718,7 @@ def _video_quality(slug: str, q):
 
 
 def _video_cost(slug: str, duration, quality=None) -> int:
-    m = VIDEO_MODELS[slug]
+    m = _priced_spec(slug)
     if m.get("duration_prices"):
         d = str(duration or _video_durations(slug)[0])
         return int(m["duration_prices"].get(d) or min(m["duration_prices"].values()))
@@ -4903,7 +4903,10 @@ def _giga_live(slug: str):
     base = site_giga.by_id(slug)
     if not base:
         return None
-    return site_giga.apply_saved(base, _GIGA_SAVED.get(slug))
+    live = site_giga.apply_saved(base, _GIGA_SAVED.get(slug))
+    if slug in _SITE_PRICES:
+        live["credits"] = _SITE_PRICES[slug]
+    return live
 
 
 def _giga_access() -> str:
@@ -5263,7 +5266,7 @@ async def video_catalog(key: str = ""):
 
 
 def _public_video_model(slug: str) -> dict:
-    data = {key: value for key, value in VIDEO_MODELS[slug].items() if key not in _HIDDEN_MODEL_KEYS}
+    data = {key: value for key, value in _priced_spec(slug).items() if key not in _HIDDEN_MODEL_KEYS}
     data["id"] = slug
     data["min_price"] = _min_price(slug)
     return data
@@ -5271,13 +5274,14 @@ def _public_video_model(slug: str) -> dict:
 
 def _public_kie_chat(slug: str) -> dict:
     spec = KIE_CHAT_MODELS[slug]
+    credits = _saved_price(slug, spec["credits"])
     return {"id": slug, "kind": "text", "name": spec["name"], "desc": spec["desc"],
-            "credits": spec["credits"], "photo": "forbidden", "min_price": spec["credits"]}
+            "credits": credits, "photo": "forbidden", "min_price": credits}
 
 
 def _min_price(slug: str) -> int:
     """Минимальная цена одного запуска — для сортировки меню."""
-    m = VIDEO_MODELS[slug]
+    m = _priced_spec(slug)
     if m.get("duration_prices"):
         return min(int(v) for v in m["duration_prices"].values())
     if m.get("qualities"):
@@ -5291,6 +5295,27 @@ def _min_price(slug: str) -> int:
 _SITE_OFF = set()
 _SITE_READY = False
 _GIGA_SAVED = {}
+_SITE_PRICES = {}
+
+
+def _saved_price(slug: str, default: int) -> int:
+    if slug in _SITE_PRICES:
+        return _SITE_PRICES[slug]
+    return int(default or 0)
+
+
+def _priced_spec(slug: str) -> dict:
+    source = VIDEO_MODELS[slug]
+    factor = _price_factor(source.get("credits") or 0, _SITE_PRICES.get(slug) if slug in _SITE_PRICES else None)
+    if factor == 1:
+        return source
+    priced = dict(source)
+    priced["credits"] = _scaled_amount(source.get("credits") or 0, factor)
+    if source.get("duration_prices"):
+        priced["duration_prices"] = {key: _scaled_amount(value, factor) for key, value in source["duration_prices"].items()}
+    if source.get("qualities"):
+        priced["qualities"] = [dict(item, credits=_scaled_amount(item.get("credits") or 0, factor)) for item in source["qualities"]]
+    return priced
 _OWN_SITE_MODELS = (
     ("flash", "text", "Чат", "Flash", "Быстрые ответы на любые вопросы", 4),
     ("pro", "text", "Чат", "Pro", "Сложные задачи, анализ и длинные тексты", 15),
@@ -5303,19 +5328,19 @@ def site_model_rows():
     rows = []
     for slug, kind, group, name, desc, credits in _OWN_SITE_MODELS:
         rows.append({"id": slug, "kind": kind, "group": group, "name": name, "desc": desc,
-                     "credits": credits, "source": "own"})
+                     "credits": _saved_price(slug, credits), "source": "own"})
     for slug, spec in VIDEO_MODELS.items():
         kind = spec.get("kind") or "video"
         source = "kie" if spec.get("provider") == "kie" else "bratukha"
         group = {"image": "Картинки дешевле" if source == "kie" else "Картинки", "audio": "Музыка"}.get(kind, "Видео")
         rows.append({"id": slug, "kind": kind, "group": group, "name": spec.get("name") or slug,
-                     "desc": spec.get("desc") or "", "credits": spec.get("credits") or 0, "source": source})
+                     "desc": spec.get("desc") or "", "credits": _saved_price(slug, spec.get("credits") or 0), "source": source})
     for slug, spec in KIE_CHAT_MODELS.items():
         rows.append({"id": slug, "kind": "text", "group": "Чат дешевле", "name": spec["name"],
-                     "desc": spec.get("desc") or "", "credits": spec["credits"], "source": "kie"})
+                     "desc": spec.get("desc") or "", "credits": _saved_price(slug, spec["credits"]), "source": "kie"})
     for spec in site_giga.MODELS:
         live = _giga_live(spec["id"])
-        rows.append({"id": spec["id"], "kind": "text", "group": "Сбер", "name": live["name"],
+        rows.append({"id": spec["id"], "kind": "text", "group": "Чат", "name": live["name"],
                      "desc": live["desc"], "credits": live["credits"], "limit": live["limit"], "source": "giga"})
     return rows
 
@@ -5325,7 +5350,7 @@ def site_model_on(slug: str) -> bool:
 
 
 def site_public_models():
-    rows = _visible_models(site_model_rows(), _SITE_OFF, bool(BRATUKHA_API_KEY), bool(KIE_API_KEY), bool(GIGACHAT_AUTH_KEY))
+    rows = _visible_models(site_model_rows(), _SITE_OFF, bool(BRATUKHA_API_KEY), bool(KIE_API_KEY), True)
     models = []
     for row in rows:
         if row["source"] == "own":
@@ -5342,13 +5367,14 @@ def site_public_models():
 
 
 async def ensure_site_models():
-    global _SITE_OFF, _SITE_READY, _GIGA_SAVED
+    global _SITE_OFF, _SITE_READY, _GIGA_SAVED, _SITE_PRICES
     if _SITE_READY or not db_ready():
         return
     try:
         async with db_pool.acquire() as con:
             raw = await _get_setting(con, "site_models")
             giga_raw = await _get_setting(con, "site_giga")
+            price_raw = await _get_setting(con, "site_prices")
     except Exception as e:
         print(f"Модели сайта не прочитались: {e}")
         return
@@ -5359,6 +5385,11 @@ async def ensure_site_models():
     except Exception:
         parsed = {}
     _GIGA_SAVED = site_giga.sanitize(parsed if isinstance(parsed, dict) else {})
+    try:
+        price_parsed = json.loads(price_raw or "{}")
+    except Exception:
+        price_parsed = {}
+    _SITE_PRICES = _sanitize_prices(price_parsed if isinstance(price_parsed, dict) else {}, known)
     _SITE_READY = True
 
 
@@ -5387,7 +5418,7 @@ async def admin_site_models(request: Request):
 
 @app.post("/api/admin/site-models")
 async def admin_save_site_models(request: Request):
-    global _SITE_OFF, _SITE_READY, _GIGA_SAVED
+    global _SITE_OFF, _SITE_READY, _GIGA_SAVED, _SITE_PRICES
     if not check_admin(request):
         return _admin_denied()
     if not db_ready():
@@ -5401,12 +5432,27 @@ async def admin_save_site_models(request: Request):
     flags = data.get("models") if isinstance(data.get("models"), dict) else {}
     known = {row["id"] for row in site_model_rows()}
     off = {str(key) for key, value in flags.items() if str(key) in known and value is False}
+    giga_changed = False
     async with db_pool.acquire() as con:
         await _set_setting(con, "site_models", _dump_model_off(off))
+        if "prices" in data:
+            _SITE_PRICES = _sanitize_prices(data.get("prices") if isinstance(data.get("prices"), dict) else {}, known)
+            await _set_setting(con, "site_prices", json.dumps(_SITE_PRICES, ensure_ascii=False))
+            for key, cost in _SITE_PRICES.items():
+                if key in site_giga_ids():
+                    prev = dict(_GIGA_SAVED.get(key) or {})
+                    prev["cost"] = cost
+                    _GIGA_SAVED[key] = prev
+                    giga_changed = True
         if "giga" in data:
-            saved = site_giga.sanitize(data.get("giga") if isinstance(data.get("giga"), dict) else {})
-            await _set_setting(con, "site_giga", json.dumps(saved, ensure_ascii=False))
-            _GIGA_SAVED = saved
+            incoming = site_giga.sanitize(data.get("giga") if isinstance(data.get("giga"), dict) else {})
+            for key, item in incoming.items():
+                prev = dict(_GIGA_SAVED.get(key) or {})
+                prev.update(item)
+                _GIGA_SAVED[key] = prev
+            giga_changed = True
+        if giga_changed:
+            await _set_setting(con, "site_giga", json.dumps(_GIGA_SAVED, ensure_ascii=False))
     _SITE_OFF = off
     _SITE_READY = True
     return await admin_site_models(request)
