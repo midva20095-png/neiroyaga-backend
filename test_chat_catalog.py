@@ -34,7 +34,9 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertIn("S.vmodels = EXTRA.slice()", text)
         self.assertIn("fetch(API + '/api/video/models'", text)
         self.assertIn("if (remote.length) S.vmodels = remote", text)
-        self.assertIn("['chat', 'Чат'], ['image', 'Картинки'], ['video', 'Видео'], ['audio', 'Музыка']", text)
+        self.assertIn("nya-sh-modes", text)
+        self.assertIn("Быстро и дёшево", text)
+        self.assertNotIn("['chat', 'Чат'], ['image', 'Картинки'], ['video', 'Видео'], ['audio', 'Музыка']", text)
         self.assertNotIn("req('/api/video/models')", text)
 
     def test_launch_does_not_ask_permission_first(self):
