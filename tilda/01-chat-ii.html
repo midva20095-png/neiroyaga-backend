@@ -1075,8 +1075,10 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
     }
     return v.per_sec ? v.credits + ' кр./сек' : v.credits + ' кр.';
   }
+  function ownOk(id) { return !S.ownReady || !!S.ownOn[id]; }
+  function ownModels() { return MODELS.filter(function (x) { return ownOk(x.id); }); }
   function setModel(id) {
-    var v = vmodel(id), m = v ? null : (MODELS.filter(function (x) { return x.id === id; })[0] || MODELS[0]);
+    var v = vmodel(id), pool = ownModels(), m = v ? null : (pool.filter(function (x) { return x.id === id; })[0] || pool[0] || MODELS[0]);
     S.model = v ? v.id : m.id; ls('nya_model', S.model); ls('nya_mm_' + modelTab(S.model), S.model);
     $('nya-model-name').textContent = v ? (v.kind === 'image' ? '🖼 ' : v.kind === 'audio' ? '🎵 ' : v.kind === 'text' ? '💬 ' : '🎬 ') + v.name : m.icon + ' ' + m.name;
     $('nya-model-cost').textContent = v ? vprice(v) : m.cost + ' кр.';
@@ -1118,12 +1120,12 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       return '<button type="button" class="nya-mtab' + (t[0] === tab ? ' on' : '') + '" data-mtab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div>';
     if (tab === 'chat') {
-      h += MODELS.filter(function (x) { return !/nano/.test(x.id); }).map(own).join('');
+      h += ownModels().filter(function (x) { return !/nano/.test(x.id); }).map(own).join('');
       var cheap = S.vmodels.filter(function (x) { return x.kind === 'text'; });
       if (cheap.length) h += '<div class="nya-mh">Дешевле</div>' + cheap.map(ext('💬')).join('');
     }
     else if (tab === 'image') {
-      h += '<div class="nya-mh">✨ НейроЯга</div>' + MODELS.filter(function (x) { return /nano/.test(x.id); }).map(own).join('');
+      h += '<div class="nya-mh">✨ НейроЯга</div>' + ownModels().filter(function (x) { return /nano/.test(x.id); }).map(own).join('');
       var li = list('image'); if (li.length) h += '<div class="nya-mh">🖼 Другие нейросети</div>' + li.map(ext('🖼')).join('');
     }
     else if (tab === 'video') h += list('video').map(ext('🎬')).join('');
@@ -1144,7 +1146,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
     });
   }
   function modeModels(mode) {
-    var own = MODELS.filter(function (x) { return mode === 'image' ? /nano/.test(x.id) : mode === 'chat' ? !/nano/.test(x.id) : false; })
+    var own = ownModels().filter(function (x) { return mode === 'image' ? /nano/.test(x.id) : mode === 'chat' ? !/nano/.test(x.id) : false; })
       .map(function (x) { return { id: x.id, name: x.name, desc: x.desc, price: x.cost, label: x.cost + ' кр.', tags: mode === 'image' ? ['✏️ правка фото', '💬 прямо в чате'] : [], own: true }; });
     var ext = S.vmodels.filter(function (x) { return ((x.kind === 'text') ? 'chat' : (x.kind || 'video')) === mode; }).map(function (x) {
       var t = [], d = (x.desc || '').toLowerCase();
@@ -1227,9 +1229,16 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
   function loadVideo() {
     req('/api/video/models').then(function (r) {
       if (!r || !r.models || !r.models.length) return;
-      S.vmodels = r.models;
-      if (S.pendingModel && vmodel(S.pendingModel)) setModel(S.pendingModel);
-      else if (!S.modelLocked) setModel(vmodel(savedModel) ? savedModel : S.model);
+      if (r.managed) {
+        S.ownOn = {};
+        r.models.forEach(function (item) { if (item.own) S.ownOn[item.id] = 1; });
+        S.ownReady = true;
+        S.vmodels = r.models.filter(function (item) { return !item.own; });
+      } else S.vmodels = r.models;
+      var keep = S.pendingModel && (vmodel(S.pendingModel) || ownOk(S.pendingModel) && MODELS.some(function (x) { return x.id === S.pendingModel; }))
+        ? S.pendingModel
+        : ((vmodel(savedModel) || (ownOk(savedModel) && MODELS.some(function (x) { return x.id === savedModel; }))) ? savedModel : S.model);
+      if (!S.modelLocked || !ownOk(S.model)) setModel(keep);
     }).catch(function () {});
   }
   function toolsHtml(cls) {

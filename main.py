@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 import kie_site
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
+from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, visible as _visible_models
 
 load_dotenv()
 
@@ -608,6 +609,7 @@ async def db_startup():
             asyncio.create_task(_tg_poll_loop())
         print("✅ База данных подключена" + (" — пользователи в базе" if DB_MIGRATED else
                                               " — ждёт переноса пользователей из таблицы"))
+        await ensure_site_models()
         asyncio.create_task(import_sheet_templates_once())
     except Exception as e:
         db_pool = None
@@ -3006,7 +3008,11 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
 
             prompt = prompt.strip() if isinstance(prompt, str) else str(prompt or '').strip()
             if model_key in KIE_CHAT_MODELS:
-                if file_parts:
+                if not site_model_on(model_key):
+                    await safe_send(websocket, {"type": "text", "credits": balance,
+                                                "text": "Эта модель выключена. Кредиты не списаны."})
+                    continue
+                if file_objs:
                     await safe_send(websocket, {"type": "text", "credits": balance,
                                                 "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
                     continue
@@ -3042,6 +3048,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                 continue
             if model_key not in MODEL_MAPPING:
                 model_key = 'flash'
+            if not biz_tool_id and not site_model_on(model_key):
+                await safe_send(websocket, {"type": "text", "credits": balance,
+                                            "text": "Эта модель выключена. Кредиты не списаны."})
+                continue
 
             # Файлы разбираем ДО списания, чтобы не брать кредиты за битый файл
             file_parts = []
@@ -3944,6 +3954,8 @@ async def run_template(request: Request):
             _running.discard(email)
 
     model_key = template["_model"]
+    if model_key != "text" and not site_model_on(model_key):
+        return {"ok": False, "error": "Эта модель выключена. Кредиты не списаны"}
     picture = VIDEO_MODELS.get(model_key) if model_key not in ("nanobanana", "nanobanana_pro", "text") else None
     if model_key not in ("nanobanana", "nanobanana_pro", "text"):
         if not picture or picture.get("kind") != "image":
@@ -5008,17 +5020,109 @@ def _min_price(slug: str) -> int:
     return m["credits"]
 
 
+_SITE_OFF = set()
+_SITE_READY = False
+_OWN_SITE_MODELS = (
+    ("flash", "text", "Чат", "Flash", "Быстрые ответы на любые вопросы", 4),
+    ("pro", "text", "Чат", "Pro", "Сложные задачи, анализ и длинные тексты", 15),
+    ("nanobanana", "image", "Картинки", "Картинка", "Создание и обработка изображений", 20),
+    ("nanobanana_pro", "image", "Картинки", "Картинка Pro", "Максимальное качество изображений", 50),
+)
+
+
+def site_model_rows():
+    rows = []
+    for slug, kind, group, name, desc, credits in _OWN_SITE_MODELS:
+        rows.append({"id": slug, "kind": kind, "group": group, "name": name, "desc": desc,
+                     "credits": credits, "source": "own"})
+    for slug, spec in VIDEO_MODELS.items():
+        kind = spec.get("kind") or "video"
+        source = "kie" if spec.get("provider") == "kie" else "bratukha"
+        group = {"image": "Картинки дешевле" if source == "kie" else "Картинки", "audio": "Музыка"}.get(kind, "Видео")
+        rows.append({"id": slug, "kind": kind, "group": group, "name": spec.get("name") or slug,
+                     "desc": spec.get("desc") or "", "credits": spec.get("credits") or 0, "source": source})
+    for slug, spec in KIE_CHAT_MODELS.items():
+        rows.append({"id": slug, "kind": "text", "group": "Чат дешевле", "name": spec["name"],
+                     "desc": spec.get("desc") or "", "credits": spec["credits"], "source": "kie"})
+    return rows
+
+
+def site_model_on(slug: str) -> bool:
+    return str(slug) not in _SITE_OFF
+
+
+def site_public_models():
+    rows = _visible_models(site_model_rows(), _SITE_OFF, bool(BRATUKHA_API_KEY), bool(KIE_API_KEY))
+    models = []
+    for row in rows:
+        if row["source"] == "own":
+            models.append({"id": row["id"], "kind": row["kind"], "name": row["name"], "desc": row["desc"],
+                           "credits": row["credits"], "min_price": row["credits"], "own": True})
+        elif row["id"] in KIE_CHAT_MODELS:
+            models.append(_public_kie_chat(row["id"]))
+        else:
+            models.append(_public_video_model(row["id"]))
+    models.sort(key=lambda item: item.get("min_price") or item.get("credits") or 0)
+    return models
+
+
+async def ensure_site_models():
+    global _SITE_OFF, _SITE_READY
+    if _SITE_READY or not db_ready():
+        return
+    try:
+        async with db_pool.acquire() as con:
+            raw = await _get_setting(con, "site_models")
+    except Exception as e:
+        print(f"Модели сайта не прочитались: {e}")
+        return
+    known = {row["id"] for row in site_model_rows()}
+    _SITE_OFF = {item for item in _parse_model_off(raw) if item in known}
+    _SITE_READY = True
+
+
 @app.get("/api/video/models")
 async def video_models():
-    models = []
-    if BRATUKHA_API_KEY:
-        models += [_public_video_model(key) for key, spec in VIDEO_MODELS.items() if spec.get("provider") != "kie"]
-    if KIE_API_KEY:
-        models += [_public_video_model(key) for key, spec in VIDEO_MODELS.items() if spec.get("provider") == "kie"]
-        models += [_public_kie_chat(key) for key in KIE_CHAT_MODELS]
-    models.sort(key=lambda item: item.get("min_price") or item.get("credits") or 0)
-    return {"ok": True, "enabled": bool(models), "kie": bool(KIE_API_KEY),
+    await ensure_site_models()
+    models = site_public_models()
+    return {"ok": True, "enabled": bool(models), "managed": True, "kie": bool(KIE_API_KEY),
             "aspects": list(VIDEO_ASPECTS), "durations": list(VIDEO_DURATIONS), "models": models}
+
+
+@app.get("/api/admin/site-models")
+async def admin_site_models(request: Request):
+    if not check_admin(request):
+        return _admin_denied()
+    if not db_ready():
+        return {"ok": False, "error": "База недоступна"}
+    await ensure_site_models()
+    rows = []
+    for row in site_model_rows():
+        item = dict(row)
+        item["enabled"] = row["id"] not in _SITE_OFF
+        rows.append(item)
+    return {"ok": True, "models": rows}
+
+
+@app.post("/api/admin/site-models")
+async def admin_save_site_models(request: Request):
+    global _SITE_OFF, _SITE_READY
+    if not check_admin(request):
+        return _admin_denied()
+    if not db_ready():
+        return {"ok": False, "error": "База недоступна"}
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    flags = data.get("models") if isinstance(data.get("models"), dict) else {}
+    known = {row["id"] for row in site_model_rows()}
+    off = {str(key) for key, value in flags.items() if str(key) in known and value is False}
+    async with db_pool.acquire() as con:
+        await _set_setting(con, "site_models", _dump_model_off(off))
+    _SITE_OFF = off
+    _SITE_READY = True
+    return await admin_site_models(request)
 
 
 @app.post("/api/video/start")
@@ -5036,6 +5140,9 @@ async def video_start(request: Request):
     slug = str(data.get("model") or "")
     if slug not in VIDEO_MODELS:
         return {"ok": False, "error": "Неизвестная модель"}
+    await ensure_site_models()
+    if not site_model_on(slug):
+        return {"ok": False, "error": "Эта модель выключена"}
     if VIDEO_MODELS[slug].get("provider") == "kie":
         if not KIE_API_KEY:
             return {"ok": False, "error": "Эта модель пока не подключена"}

@@ -93,6 +93,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
     sum: 'Деньги, новые клиенты и что они покупают.',
     users: 'Баланс, VIP, пароль и чёрный список. Нажмите строку клиента.',
     tpl: 'Карточки чата. Зелёная метка «На сайте» — человек это видит. «Скрыт» — только у вас.',
+    models: 'Галочка показывает модель в чате на сайте. Снятая галочка убирает её и не даёт запустить.',
     forum: 'Работы людей в ленте. Скрыть убирает с сайта, стереть удаляет совсем.',
     hall: 'Общий чат ленты.',
     promo: 'Коды на кредиты и бонус к пополнению.'
@@ -147,7 +148,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
   /* ---------- каркас ---------- */
   function main() {
     app.innerHTML = '<div class="top"><h1>🛠 Админ-панель <i>НейроЯги</i></h1><button class="ghost" id="logout">Выйти</button></div>' +
-      '<div class="tabs"><button data-t="sum">📊 Сводка</button><button data-t="users">👥 Клиенты</button><button data-t="tpl">✨ Шаблоны</button><button data-t="forum">📰 Лента</button><button data-t="hall">💬 Чат</button><button data-t="promo">🎟 Промокоды</button></div><p class="dim hint" id="hint"></p><div id="view"></div>';
+      '<div class="tabs"><button data-t="sum">📊 Сводка</button><button data-t="users">👥 Клиенты</button><button data-t="models">🤖 Модели</button><button data-t="tpl">✨ Шаблоны</button><button data-t="forum">📰 Лента</button><button data-t="hall">💬 Чат</button><button data-t="promo">🎟 Промокоды</button></div><p class="dim hint" id="hint"></p><div id="view"></div>';
     document.getElementById('logout').onclick = function () { sessionStorage.removeItem('ny_admin'); T = ''; login(); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () { S.tab = b.getAttribute('data-t'); S.user = null; show(); }; });
     show();
@@ -157,9 +158,51 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else users();
+    if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
+  var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
+  function siteModels() {
+    view('<p class="dim">Загружаю…</p>');
+    api('/api/admin/site-models').then(function (r) {
+      if (!r.ok) { view('<p>' + esc(r.error || 'Не удалось загрузить модели') + '</p>'); return; }
+      var groups = {};
+      (r.models || []).forEach(function (item) { (groups[item.group] = groups[item.group] || []).push(item); });
+      var h = '<div class="card"><h3>Модели на сайте</h3><p class="dim">Галочка включает модель в чате на сайте. Снимите её, чтобы модель пропала и не запускалась. «Выключить» и «Включить» действуют на весь раздел, сохраняются кнопкой внизу.</p>';
+      MODEL_GROUPS.forEach(function (name) {
+        var list = groups[name];
+        if (!list || !list.length) return;
+        var on = list.filter(function (item) { return item.enabled; }).length;
+        h += '<h3 style="margin-top:16px">' + esc(name) + '</h3><p class="dim">Включено ' + on + ' из ' + list.length + '</p>';
+        h += '<div class="row"><button type="button" class="ghost" data-grp="' + esc(name) + '" data-on="0">Выключить</button><button type="button" class="ghost" data-grp="' + esc(name) + '" data-on="1">Включить</button></div>';
+        list.forEach(function (item) {
+          h += '<label class="chk" style="margin:8px 0"><input type="checkbox" data-mid="' + esc(item.id) + '" data-group="' + esc(name) + '"' + (item.enabled ? ' checked' : '') + '> ' + esc(item.name) + ' <span class="dim">' + esc(item.desc || '') + ' · ' + n(item.credits) + ' кр.</span></label>';
+        });
+      });
+      h += '<div class="row" style="margin-top:14px"><button class="btn" id="saveModels">Сохранить модели</button></div><p id="mmsg" class="dim"></p></div>';
+      view(h);
+      document.querySelectorAll('[data-grp]').forEach(function (button) {
+        button.onclick = function () {
+          var on = button.getAttribute('data-on') === '1';
+          var group = button.getAttribute('data-grp');
+          document.querySelectorAll('[data-mid]').forEach(function (box) {
+            if (box.getAttribute('data-group') === group) box.checked = on;
+          });
+        };
+      });
+      document.getElementById('saveModels').onclick = function () {
+        var flags = {};
+        document.querySelectorAll('[data-mid]').forEach(function (box) { flags[box.getAttribute('data-mid')] = !!box.checked; });
+        var msg = document.getElementById('mmsg');
+        msg.textContent = 'Сохраняю…';
+        api('/api/admin/site-models', { models: flags }).then(function (saved) {
+          if (!saved.ok) { msg.textContent = saved.error || 'Не сохранилось'; return; }
+          siteModels();
+          toast('Модели сохранены');
+        }).catch(function () { msg.textContent = 'Нет связи с сервером'; });
+      };
+    }).catch(function () { view('<p>Нет связи с сервером</p>'); });
+  }
 
   /* ---------- сводка ---------- */
   function summary() {
