@@ -161,7 +161,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
     if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
-  var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
+  var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Сбер', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
   function siteModels() {
     view('<p class="dim">Загружаю…</p>');
     api('/api/admin/site-models').then(function (r) {
@@ -175,8 +175,10 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
         var on = list.filter(function (item) { return item.enabled; }).length;
         h += '<h3 style="margin-top:16px">' + esc(name) + '</h3><p class="dim">Включено ' + on + ' из ' + list.length + '</p>';
         h += '<div class="row"><button type="button" class="ghost" data-grp="' + esc(name) + '" data-on="0">Выключить</button><button type="button" class="ghost" data-grp="' + esc(name) + '" data-on="1">Включить</button></div>';
+        if (name === 'Сбер') h += '<p class="dim">0 — бесплатно. Пустое поле «В день» снимает лимит. Остальные модели этой формой не меняют цену.' + (r.giga ? '' : ' Ключ Сбера не задан, в чате модели скрыты.') + '</p>';
         list.forEach(function (item) {
-          h += '<label class="chk" style="margin:8px 0"><input type="checkbox" data-mid="' + esc(item.id) + '" data-group="' + esc(name) + '"' + (item.enabled ? ' checked' : '') + '> ' + esc(item.name) + ' <span class="dim">' + esc(item.desc || '') + ' · ' + n(item.credits) + ' кр.</span></label>';
+          h += '<label class="chk" style="margin:8px 0"><input type="checkbox" data-mid="' + esc(item.id) + '" data-group="' + esc(name) + '"' + (item.enabled ? ' checked' : '') + '> ' + esc(item.name) + ' <span class="dim">' + esc(item.desc || '') + (item.source === 'giga' ? '' : ' · ' + n(item.credits) + ' кр.') + '</span></label>';
+          if (item.source === 'giga') h += '<div class="row" style="margin:0 0 8px 22px"><label class="dim">Цена <input type="number" min="0" data-giga-cost="' + esc(item.id) + '" value="' + String(item.credits || 0) + '" style="width:72px"></label><label class="dim">В день <input type="number" min="0" data-giga-limit="' + esc(item.id) + '" placeholder="без лимита" value="' + (item.limit == null ? '' : String(item.limit)) + '" style="width:90px"></label></div>';
         });
       });
       h += '<div class="row" style="margin-top:14px"><button class="btn" id="saveModels">Сохранить модели</button></div><p id="mmsg" class="dim"></p></div>';
@@ -193,9 +195,15 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
       document.getElementById('saveModels').onclick = function () {
         var flags = {};
         document.querySelectorAll('[data-mid]').forEach(function (box) { flags[box.getAttribute('data-mid')] = !!box.checked; });
+        var giga = {};
+        document.querySelectorAll('[data-giga-cost]').forEach(function (input) {
+          var id = input.getAttribute('data-giga-cost');
+          var limit = document.querySelector('[data-giga-limit="' + id + '"]');
+          giga[id] = { cost: input.value, limit: limit ? limit.value : '' };
+        });
         var msg = document.getElementById('mmsg');
         msg.textContent = 'Сохраняю…';
-        api('/api/admin/site-models', { models: flags }).then(function (saved) {
+        api('/api/admin/site-models', { models: flags, giga: giga }).then(function (saved) {
           if (!saved.ok) { msg.textContent = saved.error || 'Не сохранилось'; return; }
           siteModels();
           toast('Модели сохранены');

@@ -18,7 +18,7 @@ def dump_off(ids):
     return json.dumps({"off": sorted({str(item) for item in ids if str(item).strip()})}, ensure_ascii=False)
 
 
-def visible(rows, off, bratukha, kie):
+def visible(rows, off, bratukha, kie, giga=True):
     blocked = set(off or [])
     out = []
     for row in rows:
@@ -28,6 +28,8 @@ def visible(rows, off, bratukha, kie):
         if source == "kie" and not kie:
             continue
         if source == "bratukha" and not bratukha:
+            continue
+        if source == "giga" and not giga:
             continue
         out.append(row)
     return out

@@ -80,6 +80,11 @@ class KieSiteTests(unittest.TestCase):
         self.assertFalse(retryable_failure("The request was blocked by content moderation."))
         self.assertIn("проверку", explain_failure("The request was blocked by content moderation."))
         self.assertIn("недоступна", explain_failure("402 insufficient credits"))
+        from kie_site import for_chat
+        pool = "HTTPSConnectionPool(host='api.kie.ai', port=443): Read timed out. (read timeout=90)"
+        self.assertEqual(for_chat(pool), "Модель сейчас не отвечает. Попробуйте через минуту.")
+        self.assertNotIn("kie.ai", for_chat(pool))
+        self.assertEqual(for_chat("Пустой ответ"), "Пустой ответ")
         self.assertEqual(upload_view({"code": 200, "data": {"downloadUrl": "https://cdn.example/in.jpg"}})["url"], "https://cdn.example/in.jpg")
         self.assertEqual(upload_view({"code": 500, "data": {"downloadUrl": "https://cdn.example/in.jpg"}})["url"], "")
 

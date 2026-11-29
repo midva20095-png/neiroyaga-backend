@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 import kie_site
 import kling_job
+import site_giga
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, visible as _visible_models
@@ -550,6 +551,13 @@ CREATE TABLE IF NOT EXISTS hall_seen (
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS giga_day (
+    email TEXT NOT NULL,
+    model TEXT NOT NULL,
+    day DATE NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (email, model, day)
 );
 CREATE TABLE IF NOT EXISTS site_templates (
     id TEXT PRIMARY KEY,
@@ -3032,6 +3040,9 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                 file_objs = [file_obj]
 
             prompt = prompt.strip() if isinstance(prompt, str) else str(prompt or '').strip()
+            if model_key in site_giga_ids():
+                balance = await _giga_chat(websocket, email, model_key, prompt, history_list, file_objs, balance)
+                continue
             if model_key in KIE_CHAT_MODELS:
                 if not site_model_on(model_key):
                     await safe_send(websocket, {"type": "text", "credits": balance,
@@ -3065,11 +3076,11 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                     answer = await asyncio.to_thread(_kie_chat_call, spec, prompt, history_list)
                     await safe_send(websocket, {"type": "text", "credits": current_balance, "text": answer})
                 except Exception as e:
-                    print(f"Ошибка Kie {model_key}: {e}")
+                    print(f"Ошибка Kie {model_key}: {getattr(e, 'raw', '') or e}")
                     new_balance = await refund_credits(email, required_credits, current_balance, "chat")
                     balance = new_balance
                     await safe_send(websocket, {"type": "text", "credits": new_balance,
-                                                "text": f"{str(e)[:160]} Кредиты вернула."})
+                                                "text": f"{kie_site.for_chat(getattr(e, 'raw', '') or e)} Кредиты вернула."})
                 continue
             if model_key not in MODEL_MAPPING:
                 model_key = 'flash'
@@ -4286,6 +4297,8 @@ BRATUKHA_API_KEY = (os.getenv("BRATUKHA_API_KEY") or os.getenv("BRATUKHA_TOKEN")
 KIE_API_URL = "https://api.kie.ai"
 KIE_FILE_URL = "https://kieai.redpandaai.co"
 KIE_API_KEY = (os.getenv("KIE_API_KEY") or "").strip()
+GIGACHAT_AUTH_KEY = (os.getenv("GIGACHAT_AUTH_KEY") or "").strip()
+GIGACHAT_SCOPE = (os.getenv("GIGACHAT_SCOPE") or "GIGACHAT_API_PERS").strip() or "GIGACHAT_API_PERS"
 
 # Цена в кредитах НейроЯги (1 кр. = 1 ₽) = цена Братухи × 2. per_sec — цена за секунду видео.
 VIDEO_MODELS = {
@@ -4846,9 +4859,15 @@ def _kie_download(url: str):
 
 
 def _kie_chat_exchange(path: str, body: dict, style: str, retry: dict = None) -> str:
-    response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=body)
-    if response.status_code == 400 and retry and "max_output_tokens" in response.text:
-        response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=retry)
+    try:
+        response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=body)
+        if response.status_code == 400 and retry and "max_output_tokens" in response.text:
+            response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=retry)
+    except requests.RequestException as exc:
+        print(f"Kie чат {body.get('model')}: {exc}")
+        err = RuntimeError("Модель сейчас не отвечает. Попробуйте через минуту.")
+        err.raw = str(exc)
+        raise err
     if response.status_code in (401, 403):
         raise RuntimeError("Эта модель пока не подключена")
     try:
@@ -4881,6 +4900,158 @@ def _kie_chat_call(spec: dict, prompt: str, history=None) -> str:
         body = dict(built["body"])
         body["model"] = alt
         return _kie_chat_exchange(built["path"], body, style)
+
+
+_giga_token = {"value": "", "until": 0.0}
+
+
+def site_giga_ids():
+    return {item["id"] for item in site_giga.MODELS}
+
+
+def _giga_live(slug: str):
+    base = site_giga.by_id(slug)
+    if not base:
+        return None
+    return site_giga.apply_saved(base, _GIGA_SAVED.get(slug))
+
+
+def _giga_access() -> str:
+    if _giga_token["value"] and time.time() < _giga_token["until"]:
+        return _giga_token["value"]
+    if not GIGACHAT_AUTH_KEY:
+        raise RuntimeError("Эта модель пока не подключена")
+    auth = GIGACHAT_AUTH_KEY if GIGACHAT_AUTH_KEY.startswith("Basic ") else f"Basic {GIGACHAT_AUTH_KEY}"
+    response = requests.post(
+        "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
+        data=f"scope={GIGACHAT_SCOPE}",
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+                 "RqUID": str(uuid.uuid4()), "Authorization": auth},
+        timeout=20, verify=False,
+    )
+    if response.status_code >= 400:
+        print(f"Giga вход: {response.status_code} {response.text[:160]}")
+        raise RuntimeError("Эта модель пока не подключена")
+    token = (response.json() or {}).get("access_token") or ""
+    if not token:
+        raise RuntimeError("Эта модель пока не подключена")
+    _giga_token["value"] = token
+    _giga_token["until"] = time.time() + 25 * 60
+    return token
+
+
+def _giga_call(api_model: str, prompt: str, history) -> str:
+    turns = site_giga.messages(prompt, history, 3500)
+    response = requests.post(
+        "https://api.giga.chat/v1/chat/completions",
+        json={"model": api_model, "messages": turns, "temperature": 0.7},
+        headers={"Content-Type": "application/json", "Accept": "application/json",
+                 "Authorization": f"Bearer {_giga_access()}"},
+        timeout=60, verify=False,
+    )
+    if response.status_code in (401, 403):
+        _giga_token["value"] = ""
+        raise RuntimeError("Эта модель пока не подключена")
+    try:
+        data = response.json()
+    except Exception:
+        data = {}
+    if response.status_code >= 400:
+        print(f"Giga чат {api_model}: {response.status_code} {response.text[:180]}")
+        raise RuntimeError("Модель сейчас не отвечает. Попробуйте через минуту.")
+    text = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")).strip()
+    if not text:
+        raise RuntimeError("Пустой ответ")
+    return text
+
+
+async def _giga_take(email: str, model: str, limit: int) -> bool:
+    if limit <= 0 or not db_ready():
+        return False
+    async with db_pool.acquire() as con:
+        row = await con.fetchrow(
+            """INSERT INTO giga_day (email, model, day, count)
+               VALUES ($1, $2, (timezone('Europe/Moscow', now()))::date, 1)
+               ON CONFLICT (email, model, day) DO UPDATE
+               SET count = giga_day.count + 1
+               WHERE giga_day.count < $3
+               RETURNING count""",
+            email, model, limit,
+        )
+    return row is not None
+
+
+async def _giga_give(email: str, model: str):
+    if not db_ready():
+        return
+    async with db_pool.acquire() as con:
+        await con.execute(
+            """UPDATE giga_day SET count = GREATEST(0, count - 1)
+               WHERE email=$1 AND model=$2 AND day=(timezone('Europe/Moscow', now()))::date""",
+            email, model,
+        )
+
+
+async def _giga_chat(websocket, email, model_key, prompt, history_list, file_objs, balance):
+    await ensure_site_models()
+    spec = _giga_live(model_key)
+    if not spec or not site_model_on(model_key):
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель выключена. Кредиты не списаны."})
+        return balance
+    if file_objs:
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
+        return balance
+    if not prompt:
+        await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
+        return balance
+    if not GIGACHAT_AUTH_KEY:
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель пока не подключена. Кредиты не списаны."})
+        return balance
+    taken = False
+    limit = spec.get("limit")
+    if limit is not None:
+        if not db_ready():
+            await safe_send(websocket, {"type": "text", "credits": balance,
+                                        "text": "Не удалось связаться с сервером. Кредиты не списаны, попробуйте ещё раз через минуту."})
+            return balance
+        if not await _giga_take(email, model_key, int(limit)):
+            cap = int(limit)
+            text = ("Лимит на сегодня исчерпан. Кредиты не списаны." if cap <= 0
+                    else f"Лимит на сегодня исчерпан: {cap} в день. Завтра по Москве счётчик обнулится. Кредиты не списаны.")
+            await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
+            return balance
+        taken = True
+    cost = int(spec.get("credits") or 0)
+    current = balance
+    if cost > 0:
+        credit_result = await check_and_deduct_credits(email, cost, spec["name"], "chat")
+        current = credit_result.get("credits", balance)
+        if not credit_result.get("success"):
+            if taken:
+                await _giga_give(email, model_key)
+            if credit_result.get("error"):
+                text = "Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуйте ещё раз через минуту."
+                current = balance
+            else:
+                text = f"Недостаточно кредитов. Нужно {cost}, на балансе {current}."
+            await safe_send(websocket, {"type": "text", "credits": current, "text": text})
+            return current
+    try:
+        answer = await asyncio.to_thread(_giga_call, spec["api"], prompt, history_list)
+        await safe_send(websocket, {"type": "text", "credits": current, "text": answer})
+        return current
+    except Exception as e:
+        print(f"Ошибка Giga {model_key}: {e}")
+        if cost > 0:
+            current = await refund_credits(email, cost, current, "chat")
+        if taken:
+            await _giga_give(email, model_key)
+        tail = " Кредиты вернула." if cost > 0 else ""
+        await safe_send(websocket, {"type": "text", "credits": current, "text": f"{kie_site.for_chat(e)}{tail}"})
+        return current
 
 
 async def _kie_poll(task_id: str) -> str:
@@ -5051,8 +5222,12 @@ async def _video_worker(job_id: str):
         balance = await refund_credits(job["email"], job["cost"], job.get("balance", 0),
                                        {"image": "image", "audio": "audio"}.get(VIDEO_MODELS[job["model"]].get("kind"), "video"))
         what = "Картинка" if VIDEO_MODELS[job["model"]].get("kind") == "image" else "Видео"
-        job.update(credits=balance,
-                   error=f"{what} не получилось ({str(e)[:160]}). Кредиты вернула, попробуйте изменить описание.")
+        raw = str(e)
+        if kie_site.for_chat(raw) != raw.strip():
+            shown = f"{kie_site.for_chat(raw)} Кредиты вернула."
+        else:
+            shown = f"{what} не получилось ({raw[:160]}). Кредиты вернула, попробуйте изменить описание."
+        job.update(credits=balance, error=shown)
         await _remember_chat(job)
         job["status"] = "error"
     finally:
@@ -5125,6 +5300,7 @@ def _min_price(slug: str) -> int:
 
 _SITE_OFF = set()
 _SITE_READY = False
+_GIGA_SAVED = {}
 _OWN_SITE_MODELS = (
     ("flash", "text", "Чат", "Flash", "Быстрые ответы на любые вопросы", 4),
     ("pro", "text", "Чат", "Pro", "Сложные задачи, анализ и длинные тексты", 15),
@@ -5147,6 +5323,10 @@ def site_model_rows():
     for slug, spec in KIE_CHAT_MODELS.items():
         rows.append({"id": slug, "kind": "text", "group": "Чат дешевле", "name": spec["name"],
                      "desc": spec.get("desc") or "", "credits": spec["credits"], "source": "kie"})
+    for spec in site_giga.MODELS:
+        live = _giga_live(spec["id"])
+        rows.append({"id": spec["id"], "kind": "text", "group": "Сбер", "name": live["name"],
+                     "desc": live["desc"], "credits": live["credits"], "limit": live["limit"], "source": "giga"})
     return rows
 
 
@@ -5155,12 +5335,14 @@ def site_model_on(slug: str) -> bool:
 
 
 def site_public_models():
-    rows = _visible_models(site_model_rows(), _SITE_OFF, bool(BRATUKHA_API_KEY), bool(KIE_API_KEY))
+    rows = _visible_models(site_model_rows(), _SITE_OFF, bool(BRATUKHA_API_KEY), bool(KIE_API_KEY), bool(GIGACHAT_AUTH_KEY))
     models = []
     for row in rows:
         if row["source"] == "own":
             models.append({"id": row["id"], "kind": row["kind"], "name": row["name"], "desc": row["desc"],
                            "credits": row["credits"], "min_price": row["credits"], "own": True})
+        elif row["source"] == "giga":
+            models.append(site_giga.public_row(_giga_live(row["id"])))
         elif row["id"] in KIE_CHAT_MODELS:
             models.append(_public_kie_chat(row["id"]))
         else:
@@ -5170,17 +5352,23 @@ def site_public_models():
 
 
 async def ensure_site_models():
-    global _SITE_OFF, _SITE_READY
+    global _SITE_OFF, _SITE_READY, _GIGA_SAVED
     if _SITE_READY or not db_ready():
         return
     try:
         async with db_pool.acquire() as con:
             raw = await _get_setting(con, "site_models")
+            giga_raw = await _get_setting(con, "site_giga")
     except Exception as e:
         print(f"Модели сайта не прочитались: {e}")
         return
     known = {row["id"] for row in site_model_rows()}
     _SITE_OFF = {item for item in _parse_model_off(raw) if item in known}
+    try:
+        parsed = json.loads(giga_raw or "{}")
+    except Exception:
+        parsed = {}
+    _GIGA_SAVED = site_giga.sanitize(parsed if isinstance(parsed, dict) else {})
     _SITE_READY = True
 
 
@@ -5204,12 +5392,12 @@ async def admin_site_models(request: Request):
         item = dict(row)
         item["enabled"] = row["id"] not in _SITE_OFF
         rows.append(item)
-    return {"ok": True, "models": rows}
+    return {"ok": True, "models": rows, "giga": bool(GIGACHAT_AUTH_KEY)}
 
 
 @app.post("/api/admin/site-models")
 async def admin_save_site_models(request: Request):
-    global _SITE_OFF, _SITE_READY
+    global _SITE_OFF, _SITE_READY, _GIGA_SAVED
     if not check_admin(request):
         return _admin_denied()
     if not db_ready():
@@ -5218,11 +5406,17 @@ async def admin_save_site_models(request: Request):
         data = await request.json()
     except Exception:
         data = {}
+    if not isinstance(data, dict):
+        data = {}
     flags = data.get("models") if isinstance(data.get("models"), dict) else {}
     known = {row["id"] for row in site_model_rows()}
     off = {str(key) for key, value in flags.items() if str(key) in known and value is False}
     async with db_pool.acquire() as con:
         await _set_setting(con, "site_models", _dump_model_off(off))
+        if "giga" in data:
+            saved = site_giga.sanitize(data.get("giga") if isinstance(data.get("giga"), dict) else {})
+            await _set_setting(con, "site_giga", json.dumps(saved, ensure_ascii=False))
+            _GIGA_SAVED = saved
     _SITE_OFF = off
     _SITE_READY = True
     return await admin_site_models(request)

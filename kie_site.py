@@ -218,6 +218,19 @@ def error_text(data):
     return ""
 
 
+def for_chat(text):
+    raw = str(text or "").strip()
+    told = explain_failure(raw)
+    if told:
+        return told
+    low = raw.lower()
+    if any(mark in low for mark in ("connectionpool", "traceback", "read timed out", "max retries", "https://", "http://")):
+        return "Модель сейчас не отвечает. Попробуйте через минуту."
+    if raw and len(raw) <= 180 and any("а" <= ch <= "я" or "А" <= ch <= "Я" for ch in raw):
+        return raw
+    return "Модель сейчас не отвечает. Попробуйте через минуту."
+
+
 def explain_failure(text):
     raw = str(text or "")
     low = raw.lower()
