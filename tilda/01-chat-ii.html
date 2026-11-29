@@ -626,6 +626,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
     opts.headers = headers;
     var url = API + path;
     if (S.token && url.indexOf('token=') < 0) url += (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(S.token);
+    if (S.email && url.indexOf('email=') < 0) url += (url.indexOf('?') < 0 ? '?' : '&') + 'email=' + encodeURIComponent(S.email);
     return fetch(url, opts).then(function (r) {
       clearTimeout(tm);
       if (r.status === 401) { logout(true); throw { auth: true }; }

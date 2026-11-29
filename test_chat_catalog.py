@@ -41,6 +41,7 @@ class ChatCatalogTest(unittest.TestCase):
         end = text.find("function toast", start)
         body = text[start:end]
         self.assertIn("headers['Content-Type'] = 'text/plain'", body)
+        self.assertIn("email=' + encodeURIComponent(S.email)", body)
         self.assertNotIn("application/json", body)
         self.assertNotIn("Authorization", body)
 

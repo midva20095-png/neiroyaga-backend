@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 import kie_site
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
+import site_session
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, visible as _visible_models
 
 load_dotenv()
@@ -179,6 +180,29 @@ def token_from_request(request: Request, body: dict = None):
     if body and body.get("token"):
         return body.get("token")
     return request.query_params.get("token")
+
+
+def token_subject(token: str) -> str:
+    """Почта из действующего пропуска. Пусто, если пропуска нет или подпись не сходится."""
+    return site_session.subject(token, APP_SECRET)
+
+
+def session_user(request: Request, data: dict = None):
+    """Почта и пропуск из тела, адреса и заголовка.
+
+    Тело с фото иногда до сервера не доходит, а заголовок с пропуском остаётся.
+    Тогда почту берём из пропуска, иначе запуск видео отвечает 401 и до модели дело не доходит.
+    """
+    data = data if isinstance(data, dict) else {}
+    return site_session.pick_user(
+        request.headers.get("authorization") or "",
+        data.get("email"),
+        data.get("token"),
+        request.query_params.get("email"),
+        request.query_params.get("token"),
+        APP_SECRET,
+        REQUIRE_TOKEN,
+    )
 
 
 # ==================== База данных PostgreSQL ====================
@@ -5130,12 +5154,13 @@ async def video_start(request: Request):
     try:
         data = await request.json()
     except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = str(data.get("email") or "").strip()
-    if not email:
-        return JSONResponse({"ok": False, "error": "Войдите в аккаунт"}, status_code=401)
-    if not is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    email, token = session_user(request, data)
+    if not email or not is_authorized(email, token):
+        print("Видео не запущено: в запросе нет почты" if not email else "Видео не запущено: пропуск не подошёл")
+        return JSONResponse({"ok": False, "error": "Войдите в аккаунт" if not email else "Нужно войти заново"}, status_code=401)
 
     slug = str(data.get("model") or "")
     if slug not in VIDEO_MODELS:
