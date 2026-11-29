@@ -50,6 +50,11 @@ def build_image_task(spec, prompt, aspect, quality, image_urls):
     return {"model": model, "input": payload}
 
 
+def chat_fallback(model):
+    """Запасная модель на том же адресе, если основная отвечает сбоем сервера."""
+    return {"claude-haiku-5-5": "claude-haiku-4-5"}.get(model or "", "")
+
+
 def build_chat(spec, prompt):
     chat = spec.get("kieChat") or {}
     text = str(prompt or "").strip()[: chat.get("maxChars") or 3500]

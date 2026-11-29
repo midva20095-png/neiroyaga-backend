@@ -4845,11 +4845,10 @@ def _kie_download(url: str):
     return data, mime
 
 
-def _kie_chat_call(spec: dict, prompt: str) -> str:
-    built = kie_site.build_chat(spec, prompt)
-    response = requests.post(f"{KIE_API_URL}{built['path']}", headers=_kie_headers(), timeout=90, json=built["body"])
-    if response.status_code == 400 and built.get("retry") and "max_output_tokens" in response.text:
-        response = requests.post(f"{KIE_API_URL}{built['path']}", headers=_kie_headers(), timeout=90, json=built["retry"])
+def _kie_chat_exchange(path: str, body: dict, style: str, retry: dict = None) -> str:
+    response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=body)
+    if response.status_code == 400 and retry and "max_output_tokens" in response.text:
+        response = requests.post(f"{KIE_API_URL}{path}", headers=_kie_headers(), timeout=90, json=retry)
     if response.status_code in (401, 403):
         raise RuntimeError("Эта модель пока не подключена")
     try:
@@ -4857,11 +4856,31 @@ def _kie_chat_call(spec: dict, prompt: str) -> str:
     except Exception:
         data = {}
     if response.status_code >= 400:
-        raise RuntimeError(kie_site.explain_failure(kie_site.error_text(data)) or "Ответ не получился")
-    text = kie_site.text_from_response((spec.get("kieChat") or {}).get("style"), data)
+        raw = kie_site.error_text(data) or str(response.status_code)
+        print(f"Kie чат {body.get('model')}: {response.status_code} {raw[:180]}")
+        err = RuntimeError(kie_site.explain_failure(raw) or "Ответ не получился")
+        err.raw = raw
+        raise err
+    text = kie_site.text_from_response(style, data)
     if not text:
         raise RuntimeError("Пустой ответ")
     return text
+
+
+def _kie_chat_call(spec: dict, prompt: str) -> str:
+    built = kie_site.build_chat(spec, prompt)
+    style = (spec.get("kieChat") or {}).get("style")
+    try:
+        return _kie_chat_exchange(built["path"], built["body"], style, built.get("retry"))
+    except RuntimeError as err:
+        alt = kie_site.chat_fallback((built.get("body") or {}).get("model"))
+        raw = getattr(err, "raw", "") or str(err)
+        if not alt or not kie_site.retryable_failure(raw):
+            raise
+        print(f"Kie {built['body'].get('model')} не ответил, пробую {alt}")
+        body = dict(built["body"])
+        body["model"] = alt
+        return _kie_chat_exchange(built["path"], body, style)
 
 
 async def _kie_poll(task_id: str) -> str:

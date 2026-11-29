@@ -1,6 +1,6 @@
 import unittest
 
-from kie_site import build_chat, build_image_task, compact_prompt, explain_failure, image_mime, retryable_failure, task_view, text_from_response, upload_view
+from kie_site import build_chat, build_image_task, chat_fallback, compact_prompt, explain_failure, image_mime, retryable_failure, task_view, text_from_response, upload_view
 
 FLUX = {
     "kieModel": "flux-3/klein-text-to-image",
@@ -57,6 +57,8 @@ class KieSiteTests(unittest.TestCase):
         self.assertIn("retry", deep)
         haiku = build_chat({"kieChat": {"style": "claude", "path": "/claude/v1/messages", "model": "claude-haiku-5-5", "maxTokens": 700}}, "привет")
         self.assertEqual(haiku["body"]["messages"][0]["content"], "привет")
+        self.assertEqual(chat_fallback("claude-haiku-5-5"), "claude-haiku-4-5")
+        self.assertEqual(chat_fallback("deepseek-v4-1-flash"), "")
 
     def test_text_and_task_views(self):
         text = text_from_response("responses", {"output": [{"type": "reasoning"}, {"type": "message", "content": [{"type": "output_text", "text": "готово"}]}]})
