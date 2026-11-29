@@ -19,6 +19,7 @@ from google import genai
 from dotenv import load_dotenv
 
 import kie_site
+import kling_job
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, visible as _visible_models
@@ -4227,6 +4228,28 @@ async def chat_message(request: Request):
     return {"ok": bool(d and d.get("ok"))}
 
 
+async def _chat_note(email: str, chat_id: str, text: str) -> bool:
+    """Кладёт результат в чат на сервере, даже если страница уже закрылась."""
+    email = norm_email(email)
+    chat_id = str(chat_id or "")
+    text = str(text or "")[:MAX_CHAT_TEXT]
+    if not email or not text or not CHAT_ID_RE.match(chat_id) or not db_ready():
+        return False
+    try:
+        async with db_pool.acquire() as con:
+            async with con.transaction():
+                await con.execute("INSERT INTO chats(email, id, title) VALUES($1,$2,$3) "
+                                  "ON CONFLICT (email, id) DO UPDATE SET updated_at=now()", email, chat_id, "Новый чат")
+                await con.execute("INSERT INTO chat_msgs(email, chat_id, role, text) VALUES($1,$2,'bot',$3)", email, chat_id, text)
+            await con.execute("DELETE FROM chat_msgs WHERE email=$1 AND chat_id=$2 AND id NOT IN "
+                              "(SELECT id FROM chat_msgs WHERE email=$1 AND chat_id=$2 ORDER BY created_at DESC, id DESC LIMIT $3)",
+                              email, chat_id, CHAT_MSGS_MAX)
+        return True
+    except Exception as e:
+        print(f"Чат не записал результат: {e}")
+        return False
+
+
 @app.post("/api/chats/delete")
 async def chat_delete(request: Request):
     try:
@@ -4335,13 +4358,13 @@ VIDEO_MODELS = {
                          "desc": "Seedance 2.5 в 720p", "photo": None, "durations": [4, 6, 8, 10], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
     # ---- Kling 2.1 (цена за ролик 5 или 10 сек) ----
     "kling-2-1-standard": {"tool": "kling-2-1", "kmodel": "kling/v2-1-standard", "name": "Kling 2.1 Standard", "credits": 75,
-                           "desc": "Оживляет фото — прикрепите фото 📎", "photo": "required", "durations": [5, 10],
+                           "desc": "Оживляет фото. Нужно фото, ролик 5 или 10 сек", "photo": "required", "durations": [5, 10],
                            "duration_prices": {"5": 75, "10": 150}, "no_aspect": True},
     "kling-2-1-pro":      {"tool": "kling-2-1", "kmodel": "kling/v2-1-pro", "name": "Kling 2.1 Pro", "credits": 120,
-                           "desc": "Оживляет фото качественнее — прикрепите фото 📎", "photo": "required", "durations": [5, 10],
+                           "desc": "Оживляет фото. Второе фото — кадр, к которому придёт ролик", "photo": "required", "durations": [5, 10],
                            "duration_prices": {"5": 120, "10": 270}, "no_aspect": True},
     "kling-2-1-master":   {"tool": "kling-2-1", "kmodel": "master", "name": "Kling 2.1 Master", "credits": 420,
-                           "desc": "Топ-качество Kling, по тексту или из фото", "photo": None, "durations": [5, 10],
+                           "desc": "По тексту или по фото. Размер кадра только у ролика по тексту", "photo": None, "durations": [5, 10],
                            "duration_prices": {"5": 420, "10": 840}, "aspects": ["16:9", "9:16", "1:1"]},
     # ---- Gemini Omni (со звуком) ----
     "gemini-omni": {"tool": "gemini-omni", "name": "Gemini Omni", "credits": 180, "photo": None,
@@ -4587,16 +4610,8 @@ def _bh_create(slug: str, prompt: str, image_url, aspect: str, duration):
             inp["image_urls"] = images
         return _bh_post_operation(tool, inp)
     if tool == "kling-2-1":
-        km = m["kmodel"]
-        if km == "master":
-            km = "kling/v2-1-master-image-to-video" if image_url else "kling/v2-1-master-text-to-video"
-        inp = {"mode": "image" if image_url else "text", "model": km, "prompt": full[:5000],
-               "duration": str(duration or 5), "cfg_scale": 0.5, "negative_prompt": "blur, low quality, artifacts, text, watermark"}
-        if image_url:
-            inp["image_url"] = image_url
-        else:
-            inp["aspect_ratio"] = asp
-        return _bh_post_operation(tool, inp)
+        tail = images[1] if len(images) > 1 else None
+        return _bh_post_operation(tool, kling_job.build_input(m.get("kmodel"), prompt, image_url, tail, asp, duration))
     if tool == "veo-3-1":
         inp = {"generation_type": "image" if image_url else "text", "model": m["vmodel"], "prompt": full[:4000],
                "aspect_ratio": asp if asp in ("16:9", "9:16") else "16:9", "resolution": "1080p"}
@@ -4717,12 +4732,23 @@ def _bh_all_urls(d: dict) -> list:
     return out
 
 
-async def _bh_wait(op_id: str, timeout: int, every: int) -> str:
-    return (await _bh_wait_all(op_id, timeout, every))[0]
+def _running_percent(payload, started: float, timeout: int) -> int:
+    if isinstance(payload, dict):
+        for key in ("progress", "percent"):
+            val = payload.get(key)
+            if isinstance(val, (int, float)) and val >= 1:
+                return max(1, min(99, int(val)))
+    gone = max(0, time.time() - started)
+    return max(1, min(95, 5 + int(gone / max(timeout, 1) * 90)))
 
 
-async def _bh_wait_all(op_id: str, timeout: int, every: int) -> list:
+async def _bh_wait(op_id: str, timeout: int, every: int, job: dict = None) -> str:
+    return (await _bh_wait_all(op_id, timeout, every, job))[0]
+
+
+async def _bh_wait_all(op_id: str, timeout: int, every: int, job: dict = None) -> list:
     deadline = time.time() + timeout
+    started = time.time()
     last = ""
     empty_ready = 0
     while time.time() < deadline:
@@ -4730,7 +4756,11 @@ async def _bh_wait_all(op_id: str, timeout: int, every: int) -> list:
         try:
             d = await asyncio.to_thread(_bh_status, op_id)
         except Exception:
+            if job is not None:
+                job["progress"] = _running_percent({}, started, timeout)
             continue
+        if job is not None:
+            job["progress"] = _running_percent(d, started, timeout)
         st = str(d.get("status") or "").lower()
         if st and st != last:
             print(f"Братуха {op_id}: {st}")
@@ -4862,9 +4892,11 @@ async def _kie_image_once(job: dict):
     print(f"🖼 {job['model']} для {job['email']}: задача {task_id}, {task['model']}, {task['input'].get('aspect_ratio') or task['input'].get('image_size') or '—'}, {task['input'].get('resolution') or '—'}")
     file_url = await _kie_poll(task_id)
     data, mime = await asyncio.to_thread(_kie_download, file_url)
-    job.update(status="done", url=file_url)
+    job["url"] = file_url
     remember_work(job["email"], "image", (job.get("prompt") or spec["name"])[:120], spec["name"],
                   data=data, mime=mime, origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
+    await _remember_chat(job)
+    job["status"] = "done"
     print(f"✅ {job['model']} готово для {job['email']}")
 
 
@@ -4883,6 +4915,24 @@ async def _kie_image_job(job: dict):
             raise
 
 
+def _result_text(job: dict) -> str:
+    kind = VIDEO_MODELS[job["model"]].get("kind") or "video"
+    if job.get("error") and job.get("status") != "done":
+        return "⚠️ " + str(job.get("error") or "Не получилось")
+    if kind == "audio":
+        urls = [u for u in (job.get("urls") or [job.get("url")]) if u]
+        return "🎵 Музыка готова\n" + "\n".join(urls)
+    if kind == "image":
+        return "🖼 Картинка готова\n" + str(job.get("url") or "")
+    return "🎬 Видео готово\n" + str(job.get("url") or "")
+
+
+async def _remember_chat(job: dict):
+    if not job.get("error"):
+        job["progress"] = 100
+    job["chat_saved"] = await _chat_note(job.get("email"), job.get("chat"), _result_text(job))
+
+
 async def _video_worker(job_id: str):
     job = _video_jobs[job_id]
     if VIDEO_MODELS[job["model"]].get("provider") == "kie":
@@ -4893,7 +4943,9 @@ async def _video_worker(job_id: str):
             print(f"❌ {job['model']} для {job['email']} не получилось: {raw}")
             balance = await refund_credits(job["email"], job["cost"], job.get("balance", 0), "image")
             told = kie_site.explain_failure(raw) or "Картинка не получилась. Попробуйте ещё раз или выберите другую модель."
-            job.update(status="error", credits=balance, error=f"{told} Кредиты вернула.")
+            job.update(credits=balance, error=f"{told} Кредиты вернула.")
+            await _remember_chat(job)
+            job["status"] = "error"
         finally:
             job.pop("image", None)
             job.pop("images", None)
@@ -4912,12 +4964,14 @@ async def _video_worker(job_id: str):
         if m.get("kind") == "audio":
             op_id = await asyncio.to_thread(_bh_create_music, job["prompt"], job.get("quality") or "song")
             print(f"🎵 suno ({job.get('quality')}) для {job['email']}: операция {op_id}")
-            urls = await _bh_wait_all(op_id, 8 * 60, 8)
+            urls = await _bh_wait_all(op_id, 8 * 60, 8, job)
             _bh_err_state["streak"] = 0
-            job.update(status="done", url=urls[0], urls=urls)
+            job.update(url=urls[0], urls=urls)
             for i, u in enumerate(urls):
                 remember_work(job["email"], "audio", (job.get("prompt") or "Песня")[:110] + (f" · вариант {i + 1}" if len(urls) > 1 else ""),
                               m["name"], url=u, origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
+            await _remember_chat(job)
+            job["status"] = "done"
             print(f"✅ suno готово для {job['email']}")
             return
         if m.get("audio"):
@@ -4928,11 +4982,13 @@ async def _video_worker(job_id: str):
             resolution = "720p" if str(job.get("quality") or "").lower() == "720p" else "480p"
             op_id = await asyncio.to_thread(_bh_create_avatar, urls[0], audio_url, job.get("prompt"), resolution)
             print(f"🎙 {job['model']} ({job.get('quality')}, {job.get('duration')} сек) для {job['email']}: операция {op_id}")
-            url = await _bh_wait(op_id, 25 * 60, 10)
+            url = await _bh_wait(op_id, 25 * 60, 10, job)
             _bh_err_state["streak"] = 0
-            job.update(status="done", url=url)
+            job["url"] = url
             remember_work(job["email"], "video", (job.get("prompt") or "Говорящее фото")[:120], m["name"], url=url,
                           origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
+            await _remember_chat(job)
+            job["status"] = "done"
             print(f"✅ {job['model']} готово для {job['email']}")
             return
         is_image = m.get("kind") == "image"
@@ -4950,11 +5006,13 @@ async def _video_worker(job_id: str):
                 else:
                     op_id = await asyncio.to_thread(_bh_create, job["model"], job["prompt"], urls, job.get("aspect"), job.get("duration"))
                 print(f"🎬 {job['model']}{' (' + mode + ')' if mode else ''} для {job['email']}: операция {op_id}")
-                url = await _bh_wait(op_id, 5 * 60 if is_image else VIDEO_TIMEOUT_SEC, 3 if is_image else 5)
+                url = await _bh_wait(op_id, 5 * 60 if is_image else VIDEO_TIMEOUT_SEC, 3 if is_image else 5, job)
                 _bh_err_state["streak"] = 0
-                job.update(status="done", url=url)
+                job["url"] = url
                 remember_work(job["email"], "image" if is_image else "video", (job.get("prompt") or m["name"])[:120], m["name"], url=url,
                               origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
+                await _remember_chat(job)
+                job["status"] = "done"
                 print(f"✅ {job['model']} готово для {job['email']}")
                 return
             except Exception as e:
@@ -4974,8 +5032,10 @@ async def _video_worker(job_id: str):
         balance = await refund_credits(job["email"], job["cost"], job.get("balance", 0),
                                        {"image": "image", "audio": "audio"}.get(VIDEO_MODELS[job["model"]].get("kind"), "video"))
         what = "Картинка" if VIDEO_MODELS[job["model"]].get("kind") == "image" else "Видео"
-        job.update(status="error", credits=balance,
+        job.update(credits=balance,
                    error=f"{what} не получилось ({str(e)[:160]}). Кредиты вернула, попробуйте изменить описание.")
+        await _remember_chat(job)
+        job["status"] = "error"
     finally:
         job.pop("image", None)
         job.pop("images", None)
@@ -5267,6 +5327,7 @@ async def video_start(request: Request):
     job_id = uuid.uuid4().hex
     _video_jobs[job_id] = {"email": email, "model": slug, "prompt": prompt, "aspect": aspect, "duration": duration,
                            "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime, "cost": cost, "quality": quality, "balance": credit.get("credits", 0),
+                           "chat": str(data.get("chat") or ""), "progress": 1,
                            "status": "running", "created": now}
     asyncio.create_task(_video_worker(job_id))
     return {"ok": True, "job_id": job_id, "credits": credit.get("credits", 0), "cost": cost, "seconds": duration}
@@ -5280,7 +5341,8 @@ async def video_status(job_id: str, request: Request):
         return {"ok": False, "status": "lost", "error": "Задача не найдена. Возможно, сервер перезапускался — если кредиты списались, напишите в поддержку"}
     if not is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    out = {"ok": True, "status": job["status"]}
+    out = {"ok": True, "status": job["status"], "progress": int(job.get("progress") or 1),
+           "chat_saved": bool(job.get("chat_saved"))}
     if job["status"] == "done":
         out["url"] = job["url"]
         out["urls"] = job.get("urls") or [job["url"]]

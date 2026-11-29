@@ -49,6 +49,9 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertEqual([q["id"] for q in avatar["qualities"]], ["480p", "720p"])
         self.assertNotIn("application/json", body)
         self.assertNotIn("Authorization", body)
+        self.assertIn("function showPct", text)
+        self.assertIn("chat: cid", text)
+        self.assertIn("r.status !== 'lost'", text)
 
 
 if __name__ == "__main__":
