@@ -55,9 +55,52 @@ def chat_fallback(model):
     return {"claude-haiku-5-5": "claude-haiku-4-5"}.get(model or "", "")
 
 
-def build_chat(spec, prompt):
+def chat_turns(prompt, history, limit=3500):
+    """Прошлая переписка чата и текущий вопрос. Последняя реплика не отрезается."""
+    turns = []
+    for item in history or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        role = "user" if item.get("role") == "user" else "assistant"
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] = (turns[-1]["content"] + "\n" + text).strip()
+        else:
+            turns.append({"role": role, "content": text})
+    question = str(prompt or "").strip()
+    if question and not (turns and turns[-1]["role"] == "user" and turns[-1]["content"] == question):
+        if turns and turns[-1]["role"] == "user":
+            turns[-1]["content"] = (turns[-1]["content"] + "\n" + question).strip()
+        else:
+            turns.append({"role": "user", "content": question})
+    kept = []
+    size = 0
+    for turn in reversed(turns):
+        content = turn["content"]
+        if size >= limit and kept:
+            break
+        room = limit - size
+        if len(content) > room:
+            content = content[-room:]
+        if not content:
+            continue
+        kept.append({"role": turn["role"], "content": content})
+        size += len(content)
+    kept.reverse()
+    while kept and kept[0]["role"] != "user":
+        kept.pop(0)
+    if not kept:
+        kept = [{"role": "user", "content": question or "Здравствуйте"}]
+    return kept
+
+
+def build_chat(spec, prompt, history=None):
     chat = spec.get("kieChat") or {}
-    text = str(prompt or "").strip()[: chat.get("maxChars") or 3500]
+    turns = chat_turns(prompt, history, chat.get("maxChars") or 3500)
+    text = "\n".join(("Пользователь: " if turn["role"] == "user" else "НейроЯга: ") + turn["content"] for turn in turns)
+    text = text[: chat.get("maxChars") or 3500]
     if chat.get("style") == "responses":
         body = {
             "model": chat.get("model"),
@@ -75,7 +118,7 @@ def build_chat(spec, prompt):
                 "model": chat.get("model"),
                 "stream": False,
                 "max_tokens": chat.get("maxTokens") or 700,
-                "messages": [{"role": "user", "content": text}],
+                "messages": turns,
             },
         }
     return {"path": chat.get("path"), "body": {"messages": [{"role": "user", "content": text}]}}

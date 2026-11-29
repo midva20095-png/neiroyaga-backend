@@ -3062,7 +3062,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                     await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
                     continue
                 try:
-                    answer = await asyncio.to_thread(_kie_chat_call, spec, kie_site.compact_prompt(prompt, history_list))
+                    answer = await asyncio.to_thread(_kie_chat_call, spec, prompt, history_list)
                     await safe_send(websocket, {"type": "text", "credits": current_balance, "text": answer})
                 except Exception as e:
                     print(f"Ошибка Kie {model_key}: {e}")
@@ -4867,8 +4867,8 @@ def _kie_chat_exchange(path: str, body: dict, style: str, retry: dict = None) ->
     return text
 
 
-def _kie_chat_call(spec: dict, prompt: str) -> str:
-    built = kie_site.build_chat(spec, prompt)
+def _kie_chat_call(spec: dict, prompt: str, history=None) -> str:
+    built = kie_site.build_chat(spec, prompt, history)
     style = (spec.get("kieChat") or {}).get("style")
     try:
         return _kie_chat_exchange(built["path"], built["body"], style, built.get("retry"))
