@@ -5,7 +5,7 @@ import unittest
 
 PAGE = pathlib.Path(__file__).with_name("tilda") / "01-chat-ii.html"
 GOOGLE = {"flash", "pro", "nanobanana", "nanobanana_pro"}
-NEED = {"veo-3-1-fast", "suno", "kie-flux", "kie-haiku", "kling-2-1-master", "giga-lite", "giga-ultra"}
+NEED = {"veo-3-1-fast", "suno", "kie-flux", "kling-2-1-master", "giga-lite", "giga-ultra"}
 
 
 def extra_models():
@@ -54,6 +54,12 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertIn("function showPct", text)
         self.assertIn("chat: cid", text)
         self.assertIn("r.status !== 'lost'", text)
+        self.assertNotIn("kie-haiku", text)
+        self.assertNotIn("Claude Haiku", text)
+        server = pathlib.Path(__file__).with_name("main.py").read_text(encoding="utf-8")
+        start = server.find("KIE_CHAT_MODELS = {")
+        end = server.find("VIDEO_MODELS.update", start)
+        self.assertNotIn("haiku", server[start:end].lower())
 
 
 if __name__ == "__main__":

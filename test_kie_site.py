@@ -1,6 +1,6 @@
 import unittest
 
-from kie_site import build_chat, build_image_task, chat_fallback, chat_turns, compact_prompt, explain_failure, image_mime, retryable_failure, task_view, text_from_response, upload_view
+from kie_site import build_chat, build_image_task, chat_turns, compact_prompt, explain_failure, image_mime, retryable_failure, task_view, text_from_response, upload_view
 
 FLUX = {
     "kieModel": "flux-3/klein-text-to-image",
@@ -55,16 +55,14 @@ class KieSiteTests(unittest.TestCase):
         self.assertEqual(deep["path"], "/openai/v1/responses")
         self.assertEqual(len(deep["body"]["input"]), 20)
         self.assertIn("retry", deep)
-        haiku = build_chat(
-            {"kieChat": {"style": "claude", "path": "/claude/v1/messages", "model": "claude-haiku-5-5", "maxTokens": 700}},
+        claude = build_chat(
+            {"kieChat": {"style": "claude", "path": "/claude/v1/messages", "model": "claude-test", "maxTokens": 700}},
             "как меня зовут",
             [{"role": "user", "text": "меня зовут Влад"}, {"role": "model", "text": "Запомнила"}],
         )
-        self.assertEqual([item["role"] for item in haiku["body"]["messages"]], ["user", "assistant", "user"])
-        self.assertEqual(haiku["body"]["messages"][-1]["content"], "как меня зовут")
-        self.assertIn("Влад", haiku["body"]["messages"][0]["content"])
-        self.assertEqual(chat_fallback("claude-haiku-5-5"), "claude-haiku-4-5")
-        self.assertEqual(chat_fallback("deepseek-v4-1-flash"), "")
+        self.assertEqual([item["role"] for item in claude["body"]["messages"]], ["user", "assistant", "user"])
+        self.assertEqual(claude["body"]["messages"][-1]["content"], "как меня зовут")
+        self.assertIn("Влад", claude["body"]["messages"][0]["content"])
 
     def test_text_and_task_views(self):
         text = text_from_response("responses", {"output": [{"type": "reasoning"}, {"type": "message", "content": [{"type": "output_text", "text": "готово"}]}]})

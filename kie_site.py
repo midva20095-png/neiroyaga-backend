@@ -50,11 +50,6 @@ def build_image_task(spec, prompt, aspect, quality, image_urls):
     return {"model": model, "input": payload}
 
 
-def chat_fallback(model):
-    """Запасная модель на том же адресе, если основная отвечает сбоем сервера."""
-    return {"claude-haiku-5-5": "claude-haiku-4-5"}.get(model or "", "")
-
-
 def chat_turns(prompt, history, limit=3500):
     """Прошлая переписка чата и текущий вопрос. Последняя реплика не отрезается."""
     turns = []

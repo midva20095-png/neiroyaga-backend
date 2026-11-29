@@ -25,7 +25,7 @@ class SiteModelsTest(unittest.TestCase):
     def test_missing_key_hides_its_models(self):
         rows = [
             {"id": "suno", "source": "bratukha"},
-            {"id": "kie-haiku", "source": "kie"},
+            {"id": "kie-deepseek", "source": "kie"},
             {"id": "pro", "source": "own"},
         ]
         shown = [row["id"] for row in visible(rows, set(), False, False)]

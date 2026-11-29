@@ -36,12 +36,12 @@ class SiteGigaTest(unittest.TestCase):
         rows = [
             {"id": "flash", "source": "own"},
             {"id": "giga-lite", "source": "giga"},
-            {"id": "kie-haiku", "source": "kie"},
+            {"id": "kie-deepseek", "source": "kie"},
         ]
         shown = [row["id"] for row in visible(rows, set(), True, True, False)]
-        self.assertEqual(shown, ["flash", "kie-haiku"])
+        self.assertEqual(shown, ["flash", "kie-deepseek"])
         shown = [row["id"] for row in visible(rows, {"giga-lite"}, True, True, True)]
-        self.assertEqual(shown, ["flash", "kie-haiku"])
+        self.assertEqual(shown, ["flash", "kie-deepseek"])
 
     def test_site_admin_keeps_old_toggles_and_adds_sber_fields(self):
         text = ADMIN.read_text(encoding="utf-8")

@@ -3043,6 +3043,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
             if model_key in site_giga_ids():
                 balance = await _giga_chat(websocket, email, model_key, prompt, history_list, file_objs, balance)
                 continue
+            if model_key == "kie-haiku":
+                await safe_send(websocket, {"type": "text", "credits": balance,
+                                            "text": "Эта модель выключена. Кредиты не списаны."})
+                continue
             if model_key in KIE_CHAT_MODELS:
                 if not site_model_on(model_key):
                     await safe_send(websocket, {"type": "text", "credits": balance,
@@ -4475,10 +4479,6 @@ KIE_CHAT_MODELS = {
                      "desc": "Дешёвый короткий ответ. Без фото.",
                      "kieChat": {"style": "responses", "path": "/openai/v1/responses", "model": "deepseek-v4-1-flash",
                                  "maxTokens": 800, "maxChars": 3500}},
-    "kie-haiku": {"kind": "text", "name": "Claude Haiku", "credits": 2,
-                  "desc": "Дешёвый короткий ответ. Без фото.",
-                  "kieChat": {"style": "claude", "path": "/claude/v1/messages", "model": "claude-haiku-5-5",
-                              "maxTokens": 700, "maxChars": 3500}},
 }
 VIDEO_MODELS.update(KIE_IMAGE_MODELS)
 _HIDDEN_MODEL_KEYS = {"provider", "kieModel", "kieEdit", "kieImage", "kieAspect", "kieSize", "kieSizeValue", "kieExtra", "kieChat", "maxChars"}
@@ -4889,17 +4889,7 @@ def _kie_chat_exchange(path: str, body: dict, style: str, retry: dict = None) ->
 def _kie_chat_call(spec: dict, prompt: str, history=None) -> str:
     built = kie_site.build_chat(spec, prompt, history)
     style = (spec.get("kieChat") or {}).get("style")
-    try:
-        return _kie_chat_exchange(built["path"], built["body"], style, built.get("retry"))
-    except RuntimeError as err:
-        alt = kie_site.chat_fallback((built.get("body") or {}).get("model"))
-        raw = getattr(err, "raw", "") or str(err)
-        if not alt or not kie_site.retryable_failure(raw):
-            raise
-        print(f"Kie {built['body'].get('model')} не ответил, пробую {alt}")
-        body = dict(built["body"])
-        body["model"] = alt
-        return _kie_chat_exchange(built["path"], body, style)
+    return _kie_chat_exchange(built["path"], built["body"], style, built.get("retry"))
 
 
 _giga_token = {"value": "", "until": 0.0}
