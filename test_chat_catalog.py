@@ -42,6 +42,9 @@ class ChatCatalogTest(unittest.TestCase):
         body = text[start:end]
         self.assertIn("headers['Content-Type'] = 'text/plain'", body)
         self.assertIn("email=' + encodeURIComponent(S.email)", body)
+        self.assertIn("isAud ? 'Размер '", text)
+        avatar = next(item for item in extra_models() if item["id"] == "wan-2-2-avatar")
+        self.assertEqual([q["id"] for q in avatar["qualities"]], ["480p", "720p"])
         self.assertNotIn("application/json", body)
         self.assertNotIn("Authorization", body)
 

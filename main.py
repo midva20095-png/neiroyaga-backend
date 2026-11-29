@@ -4366,8 +4366,8 @@ VIDEO_MODELS = {
     "wan-2-2-avatar":         {"name": "Wan 2.2 Avatar", "desc": "Говорящее фото: фото 📎 + голосовая запись 🎙", "credits": 18,
                                "photo": "required", "audio": True, "no_aspect": True, "max_audio_sec": 60,
                                "qualities": [
-                                   {"id": "480p", "name": "480p", "desc": "Быстрее и дешевле", "credits": 18, "per_sec": True},
-                                   {"id": "720p", "name": "720p", "desc": "Чётче, но в 2–3 раза дольше", "credits": 30, "per_sec": True},
+                                   {"id": "480p", "name": "480p", "desc": "Быстрее и дешевле. Кадр берётся из фото", "credits": 18, "per_sec": True},
+                                   {"id": "720p", "name": "720p", "desc": "Крупнее и чётче, в 2–3 раза дольше", "credits": 30, "per_sec": True},
                                ], "quality": "480p"},
     "sora-2":                 {"name": "Sora 2", "desc": "Видео со звуком по тексту или из фото, до 20 сек", "credits": 30,
                                "per_sec": True, "photo": None, "durations": [4, 8, 12, 16, 20], "aspects": ["9:16", "16:9"]},
