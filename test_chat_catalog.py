@@ -1,0 +1,49 @@
+import json
+import pathlib
+import unittest
+
+
+PAGE = pathlib.Path(__file__).with_name("tilda") / "01-chat-ii.html"
+GOOGLE = {"flash", "pro", "nanobanana", "nanobanana_pro"}
+NEED = {"veo-3-1-fast", "suno", "kie-flux", "kie-haiku", "kling-2-1-master"}
+
+
+def extra_models():
+    text = PAGE.read_text(encoding="utf-8")
+    mark = "var EXTRA = "
+    start = text.find(mark)
+    if start < 0:
+        raise AssertionError("в чате нет запасного списка моделей")
+    start += len(mark)
+    end = text.find(";\n", start)
+    return json.loads(text[start:end])
+
+
+class ChatCatalogTest(unittest.TestCase):
+    def test_page_keeps_non_google_models_without_server(self):
+        models = extra_models()
+        ids = {item["id"] for item in models}
+        self.assertTrue(NEED <= ids)
+        self.assertTrue(ids.isdisjoint(GOOGLE))
+        self.assertGreaterEqual(len(models), 30)
+        for item in models:
+            self.assertTrue(item.get("id") and item.get("name"))
+
+    def test_menu_uses_the_saved_list_before_the_request(self):
+        text = PAGE.read_text(encoding="utf-8")
+        self.assertIn("S.vmodels = EXTRA.slice()", text)
+        self.assertIn("fetch(API + '/api/video/models'", text)
+        self.assertNotIn("req('/api/video/models')", text)
+
+    def test_launch_does_not_ask_permission_first(self):
+        text = PAGE.read_text(encoding="utf-8")
+        start = text.find("function req(")
+        end = text.find("function toast", start)
+        body = text[start:end]
+        self.assertIn("headers['Content-Type'] = 'text/plain'", body)
+        self.assertNotIn("application/json", body)
+        self.assertNotIn("Authorization", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
