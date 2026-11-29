@@ -1202,37 +1202,21 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
   }
   function closeSheet() { var sh = $('nya-sheet'); if (sh) sh.classList.remove('on'); }
   function drawSheet() {
-    var mode = S.shMode, list = modeModels(mode), f = S.shFlt || 'all';
+    var sections = [['chat', 'Чат'], ['image', 'Картинки'], ['video', 'Видео'], ['audio', 'Музыка']];
     var h = '<div class="nya-sh-top"><h3>Выберите модель</h3><button type="button" class="nya-sh-x" data-act="shclose" aria-label="Закрыть">✕</button></div>';
-    h += '<p class="nya-dim">Сначала раздел, потом одна модель. Цена справа. Кредиты списываются, когда результат готов, и возвращаются, если не вышло.</p>';
-    h += '<div class="nya-sh-modes">' + modesAvail().map(function (k) {
-      return '<button type="button" class="nya-mode' + (k === mode ? ' on' : '') + '" data-act="shmode" data-mode="' + k + '">' + MODE[k][0] + ' ' + MODE[k][1] + '</button>';
-    }).join('') + '</div>';
-    if (mode === 'video') {
-      h += '<div class="nya-sh-flt">' + [['all', 'Все'], ['photo', '📷 Из фото'], ['text', '✍️ По тексту'], ['sound', '🔊 Со звуком']].map(function (x) {
-        return '<button type="button" data-act="shflt" data-f="' + x[0] + '" class="' + (f === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
-      }).join('') + '</div>';
-      list = list.filter(function (m) {
-        var t = m.tags.join(' ');
-        return f === 'all' || (f === 'photo' && /фото/.test(t) && !/только текст/.test(t)) || (f === 'text' && !/нужно фото/.test(t)) || (f === 'sound' && /звуком/.test(t));
-      });
-    }
-    var used = {};
-    TIERS[mode].forEach(function (tr) {
-      var part = list.filter(function (m) { return !used[m.id] && m.price <= tr[0]; });
-      if (!part.length) return;
-      part.forEach(function (m) { used[m.id] = 1; });
-      if (TIERS[mode].length > 1) h += '<div class="nya-tier">' + tr[1] + (tr[2] ? '<span>· ' + tr[2] + '</span>' : '') + '</div>';
-      h += '<div class="nya-mgrid">' + part.map(function (m) {
-        var on = m.id === S.model, rec = m.id === REC[mode];
+    h += '<p class="nya-dim">Все модели на одном экране, рядом с Flash и Pro. Цена справа. Кредиты списываются, когда результат готов, и возвращаются, если не вышло.</p>';
+    sections.forEach(function (sec) {
+      var list = modeModels(sec[0]);
+      if (!list.length) return;
+      h += '<div class="nya-tier">' + sec[1] + '</div><div class="nya-mgrid">' + list.map(function (m) {
+        var on = m.id === S.model;
         return '<button type="button" class="nya-mc' + (on ? ' on' : '') + '" data-act="setmodel" data-id="' + esc(m.id) + '">' +
-          (on ? '<em>✓ Выбрана</em>' : rec ? '<em>⭐ Рекомендуем</em>' : '') +
+          (on ? '<em>✓ Выбрана</em>' : '') +
           '<div class="nya-mc-h"><b>' + esc(m.name) + '</b><i>' + esc(m.label) + '</i></div>' +
           (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
           (m.tags.length ? '<div class="nya-mc-t">' + m.tags.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '</button>';
       }).join('') + '</div>';
     });
-    if (!list.length) h += '<p class="nya-dim" style="margin-top:14px">Под этот фильтр моделей нет</p>';
     $('nya-sheet-in').innerHTML = h;
   }
   document.addEventListener('click', function (e) { if (e.target && e.target.id === 'nya-sheet') closeSheet(); });
@@ -1243,7 +1227,8 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       S.ownOn = {};
       r.models.forEach(function (item) { if (item.own) S.ownOn[item.id] = 1; });
       S.ownReady = true;
-      S.vmodels = r.models.filter(function (item) { return !item.own; });
+      var remote = r.models.filter(function (item) { return !item.own; });
+      if (remote.length) S.vmodels = remote;
     } else S.vmodels = r.models;
     var keep = S.pendingModel && (vmodel(S.pendingModel) || ownOk(S.pendingModel) && MODELS.some(function (x) { return x.id === S.pendingModel; }))
       ? S.pendingModel
