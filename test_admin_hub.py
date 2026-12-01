@@ -12,6 +12,8 @@ class AdminHubTest(unittest.TestCase):
         chat = (ROOT / "tilda" / "01-chat-ii.html").read_text(encoding="utf-8")
         self.assertIn('href="/admin"', hub)
         self.assertIn("neirozhiga-ai-telegram-bot-production-7ae5.up.railway.app/admin", hub)
+        self.assertIn("Клиенты, кредиты, модели", hub)
+        self.assertNotIn("сообщества ВК", hub)
         self.assertIn("vkdonutassistantbot-production.up.railway.app/admin", hub)
         self.assertIn('@app.get("/admins")', server)
         self.assertIn('href="/admins"', (ROOT / "admin_panel.html").read_text(encoding="utf-8"))
