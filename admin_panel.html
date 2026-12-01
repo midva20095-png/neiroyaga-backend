@@ -83,7 +83,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
 </style>
 </head>
 <body>
-<p class="hubline"><a href="/admins">Все админки</a></p>
+<p class="hubline"><a href="/admins">← Все проекты</a></p>
 <div class="wrap" id="app"></div>
 <div class="toast" id="toast"></div>
 <script>
@@ -151,7 +151,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
   /* ---------- каркас ---------- */
   function main() {
     app.innerHTML = '<div class="top"><h1>🛠 Админ-панель <i>НейроЯги</i></h1><button class="ghost" id="logout">Выйти</button></div>' +
-      '<div class="tabs"><button data-t="sum">📊 Сводка</button><button data-t="users">👥 Клиенты</button><button data-t="models">🤖 Модели</button><button data-t="tpl">✨ Шаблоны</button><button data-t="forum">📰 Лента</button><button data-t="hall">💬 Чат</button><button data-t="promo">🎟 Промокоды</button></div><p class="dim hint" id="hint"></p><div id="view"></div>';
+      '<div class="tabs"><button data-t="sum">📊 Сводка</button><button data-t="users">👥 Клиенты</button><button data-t="ban">🚫 ЧС</button><button data-t="models">🤖 Модели</button><button data-t="tpl">✨ Шаблоны</button><button data-t="forum">📰 Лента</button><button data-t="hall">💬 Чат</button><button data-t="promo">🎟 Промокоды</button></div><p class="dim hint" id="hint"></p><div id="view"></div>';
     document.getElementById('logout').onclick = function () { sessionStorage.removeItem('ny_admin'); T = ''; login(); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () { S.tab = b.getAttribute('data-t'); S.user = null; show(); }; });
     show();
@@ -161,7 +161,7 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else users();
+    if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -430,6 +430,40 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
     };
     document.getElementById('fgo').onclick = run;
     document.getElementById('fq').onkeydown = function (e) { if (e.key === 'Enter') run(); };
+    run();
+  }
+
+  /* ---------- чёрный список ---------- */
+  function banList() {
+    view('<div class="card"><div class="row"><input class="in" id="banq" placeholder="Почта" style="max-width:320px"><button class="btn" id="banadd">В список</button></div></div><div id="banbox"><p class="dim">Загружаю…</p></div>');
+    var run = function () {
+      api('/api/admin/users?blocked=1').then(function (r) {
+        var rows = (r.users || []).filter(function (u) { return u.blocked; });
+        document.getElementById('banbox').innerHTML = '<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Последний вход</th><th></th></tr>' +
+          (rows.map(function (u) {
+            return '<tr><td>' + esc(u.email) + '</td><td>' + esc(u.nick || '—') + '</td><td>' + dt(u.last || u.created) + '</td><td><button class="ghost" data-free="' + esc(u.email) + '">Убрать</button></td></tr>';
+          }).join('') || '<tr><td colspan="4" class="dim">Список пуст</td></tr>') + '</table></div>';
+        document.querySelectorAll('[data-free]').forEach(function (b) {
+          b.onclick = function () {
+            var email = b.getAttribute('data-free');
+            if (!confirm('Убрать ' + email + ' из чёрного списка?')) return;
+            api('/api/admin/block', { email: email, blocked: false }).then(function (x) {
+              toast(x.ok ? 'Убран из списка' : (x.error || 'Ошибка'));
+              if (x.ok) run();
+            });
+          };
+        });
+      }).catch(function () {});
+    };
+    document.getElementById('banadd').onclick = function () {
+      var email = document.getElementById('banq').value.trim();
+      if (!email) return;
+      if (!confirm('В чёрный список: ' + email + '?')) return;
+      api('/api/admin/block', { email: email, blocked: true }).then(function (x) {
+        toast(x.ok ? 'В списке' : (x.error || 'Не вышло'));
+        if (x.ok) run();
+      });
+    };
     run();
   }
 

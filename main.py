@@ -1899,17 +1899,20 @@ async def admin_stats(request: Request):
 
 
 @app.get("/api/admin/users")
-async def admin_users(request: Request, q: str = ""):
+async def admin_users(request: Request, q: str = "", blocked: str = ""):
     if not check_admin(request):
         return _admin_denied()
     q = str(q or "").strip().lower()[:80]
+    only_blocked = str(blocked or "") == "1"
     async with db_pool.acquire() as con:
         rows = await con.fetch(
             "SELECT u.email, u.nick, u.credits, u.created_at, u.last_login, u.blocked, v.until AS vip, "
             " (SELECT COALESCE(SUM(amount_rub),0) FROM payments p WHERE p.email=u.email) AS paid "
             "FROM users u LEFT JOIN vip_subs v ON v.email=u.email "
             "WHERE ($1 = '' OR u.email LIKE '%' || $1 || '%' OR lower(COALESCE(u.nick, '')) LIKE '%' || $1 || '%') "
-            "ORDER BY COALESCE(u.last_login, u.created_at) DESC LIMIT 50", q)
+            "AND ($2 = FALSE OR u.blocked) "
+            "ORDER BY COALESCE(u.last_login, u.created_at) DESC LIMIT $3",
+            q, only_blocked, 200 if only_blocked else 50)
     return {"ok": True, "users": [{"email": r["email"], "nick": r["nick"], "credits": r["credits"], "created": r["created_at"].isoformat(),
                                    "last": r["last_login"].isoformat() if r["last_login"] else None, "blocked": bool(r["blocked"]),
                                    "vip": r["vip"].strftime("%d.%m.%Y") if r["vip"] and r["vip"].timestamp() > time.time() else None,
