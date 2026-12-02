@@ -52,6 +52,11 @@ tr.click:hover td{background:rgba(157,77,255,.08)}
 .chart i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:var(--grad);min-height:2px}
 .chart span{font-size:10.5px;color:var(--mut)}
 .chart em{font-style:normal;font-size:10.5px;color:var(--tx)}
+.periods{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.periods button{padding:7px 12px;border-radius:999px;border:1px solid var(--ln2);color:var(--mut);font-weight:700}
+.periods button.on{background:linear-gradient(135deg,#9d4edd,#ff007f);color:#fff;border-color:transparent}
+.legend{display:flex;gap:12px;align-items:center;color:var(--mut);font-size:12px;margin-top:6px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
 .bar{display:grid;grid-template-columns:minmax(72px,120px) minmax(0,1fr) auto;gap:10px;align-items:center;margin:7px 0;font-size:13.5px}
 .bar div{height:9px;background:rgba(255,255,255,.07);border-radius:9px;overflow:hidden}
 .bar div i{display:block;height:100%;background:var(--grad)}
@@ -145,7 +150,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   'use strict';
   var app = document.getElementById('app');
   var T = sessionStorage.getItem('ny_admin') || '';
-  var S = { tab: 'sum', q: '', user: null, tplShow: 'all', tplPhoto: '', tplPhotoTouched: false };
+  var S = { tab: 'sum', q: '', user: null, period: '30', tplShow: 'all', tplPhoto: '', tplPhotoTouched: false };
   var HINT = {
     sum: 'Деньги, новые клиенты и что они покупают.',
     users: 'Баланс, VIP, пароль и чёрный список. Нажмите строку клиента.',
@@ -281,36 +286,75 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   }
 
   /* ---------- сводка ---------- */
+  function pct(v) { return v == null ? '—' : String(v) + '%'; }
+  function periodBar() {
+    return '<div class="periods">' + [['today', 'Сегодня'], ['7', '7 дней'], ['30', '30 дней'], ['all', 'Всё время']].map(function (item) {
+      return '<button type="button" data-period="' + item[0] + '"' + (S.period === item[0] ? ' class="on"' : '') + '>' + item[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function svgChart(rows) {
+    var list = rows || [];
+    var w = 640, h = 160, pad = 16, max = 1;
+    list.forEach(function (row) { ['revenue', 'regs', 'gens'].forEach(function (key) { if (Number(row[key]) > max) max = Number(row[key]); }); });
+    function path(key, color) {
+      var d = list.map(function (row, i) {
+        var x = pad + (list.length < 2 ? (w - pad * 2) / 2 : i * (w - pad * 2) / (list.length - 1));
+        var y = h - pad - (Number(row[key]) / max) * (h - pad * 2);
+        return (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+      }).join(' ');
+      return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>';
+    }
+    if (!list.length) return '<p class="dim">За период пусто</p>';
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="160">' + path('revenue', '#ff007f') + path('regs', '#9d4edd') + path('gens', '#3ee08f') + '</svg>' +
+      '<div class="legend"><i style="background:#ff007f"></i>Выручка <i style="background:#9d4edd"></i>Регистрации <i style="background:#3ee08f"></i>Генерации</div>';
+  }
+  function miniTable(title, rows, heads, cells) {
+    return '<div class="card"><h3>' + title + '</h3>' + (rows.length ? '<table><tr>' + heads.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' + rows.map(cells).join('') + '</table>' : '<p class="dim">Пока пусто</p>') + '</div>';
+  }
   function summary() {
     view('<p class="dim">Загружаю…</p>');
-    api('/api/admin/stats').then(function (r) {
+    Promise.all([api('/api/admin/stats'), api('/api/admin/analytics?period=' + encodeURIComponent(S.period || '30'))]).then(function (pair) {
+      var r = pair[0], a = pair[1];
       if (!r.ok) { view('<p>' + esc(r.error) + '</p>'); return; }
-      var rv = r.revenue, u = r.users;
-      var h = '<div class="grid">' +
-        '<div class="kpi hot"><small>Выручка сегодня</small><b>' + n(rv.today) + ' ₽</b></div>' +
-        '<div class="kpi"><small>За 7 дней</small><b>' + n(rv.d7) + ' ₽</b></div>' +
-        '<div class="kpi"><small>За 30 дней</small><b>' + n(rv.d30) + ' ₽</b><small>' + rv.n30 + ' платежей</small></div>' +
-        '<div class="kpi"><small>Всего с начала</small><b>' + n(rv.total) + ' ₽</b></div>' +
-        '<div class="kpi"><small>Клиентов всего</small><b>' + n(u.total) + '</b><small>активны за 7 дней: ' + n(u.active7) + '</small></div>' +
-        '<div class="kpi"><small>Новые: сегодня / 7 / 30 дней</small><b>' + u.d1 + ' / ' + u.d7 + ' / ' + u.d30 + '</b></div>' +
-        '<div class="kpi"><small>Кредитов на балансах</small><b>' + n(u.credits) + '</b><small>это ваш долг перед клиентами</small></div>' +
-        '<div class="kpi"><small>👑 VIP / 💾 Хранилище</small><b>' + r.vip + ' / ' + r.storage + '</b><small>в поддержке сейчас: ' + r.support_online + '</small></div></div>';
-      var mx = Math.max.apply(null, r.days.map(function (d) { return d.s; }).concat([1]));
-      h += '<div class="card"><h3>Выручка за 14 дней</h3>' + (r.days.length ? '<div class="chart">' + r.days.map(function (d) {
-        return '<div><em>' + (d.s ? n(d.s) : '') + '</em><i style="height:' + Math.max(2, Math.round(d.s / mx * 110)) + 'px"></i><span>' + esc(d.d) + '</span></div>';
-      }).join('') + '</div>' : '<p class="dim">Платежей пока нет</p>') + '</div>';
-      var cm = Math.max.apply(null, r.categories.map(function (c) { return c.s; }).concat([1]));
-      h += '<div class="two"><div class="card"><h3>Траты клиентов за 30 дней</h3>' + (r.categories.length ? r.categories.map(function (c) {
-        return '<div class="bar"><span>' + esc(CAT[c.c] || c.c) + '</span><div><i style="width:' + Math.max(3, Math.round(c.s / cm * 100)) + '%"></i></div><b>' + n(c.s) + ' кр.</b></div>';
-      }).join('') : '<p class="dim">Пока пусто</p>') + '</div>' +
-        '<div class="card"><h3>Популярные шаблоны за 30 дней</h3>' + (r.templates.length ? '<table><tr><th>Шаблон</th><th>Запусков</th><th>Кредитов</th></tr>' + r.templates.map(function (t) {
-          return '<tr><td>' + esc(t.t) + '</td><td>' + t.n + '</td><td>' + n(t.s) + '</td></tr>';
-        }).join('') + '</table>' : '<p class="dim">Пока пусто</p>') + '</div></div>';
+      if (!a.ok) { view('<p>' + esc(a.error || 'Аналитика не открылась') + '</p>'); return; }
+      var u = r.users;
+      var h = periodBar() + '<div class="grid">' +
+        '<div class="kpi hot"><small>Выручка</small><b>' + n(a.revenue) + ' ₽</b></div>' +
+        '<div class="kpi"><small>Оплат</small><b>' + n(a.payments) + '</b></div>' +
+        '<div class="kpi"><small>Средний чек</small><b>' + n(a.average) + ' ₽</b></div>' +
+        '<div class="kpi"><small>Новые регистрации</small><b>' + n(a.registrations) + '</b></div>' +
+        '<div class="kpi"><small>Входы 1 / 7 / 30 дней</small><b>' + a.active.day + ' / ' + a.active.week + ' / ' + a.active.month + '</b></div>' +
+        '<div class="kpi"><small>Генерировали</small><b>' + n(a.generators) + '</b></div>' +
+        '<div class="kpi"><small>В первую генерацию</small><b>' + pct(a.toGeneration) + '</b></div>' +
+        '<div class="kpi"><small>В первую оплату</small><b>' + pct(a.toPayment) + '</b></div>' +
+        '<div class="kpi"><small>Повторные оплаты</small><b>' + n(a.repeatBuyers) + '</b><small>' + pct(a.repeatShare) + '</small></div>' +
+        '<div class="kpi"><small>Ошибки генерации</small><b>' + pct(a.errorRate) + '</b></div>' +
+        '<div class="kpi"><small>Кредитов на балансах</small><b>' + n(u.credits) + '</b></div>' +
+        '<div class="kpi"><small>VIP / Хранилище</small><b>' + r.vip + ' / ' + r.storage + '</b></div>' +
+        '<div class="kpi"><small>Клиентов всего</small><b>' + n(u.total) + '</b><small>активны за 7 дней: ' + n(u.active7) + '</small></div></div>';
+      h += '<div class="card"><h3>Динамика</h3>' + svgChart(a.chart) + '</div>';
+      h += '<div class="two">' + miniTable('Пакеты', a.packages || [], ['Пакет', 'Оплат', 'Сумма'], function (row) {
+        return '<tr><td>' + esc(row.title) + '</td><td>' + row.count + '</td><td>' + n(row.rub) + ' ₽</td></tr>';
+      }) + miniTable('Модели', a.models || [], ['Модель', 'Запусков', 'Кредитов'], function (row) {
+        return '<tr><td>' + esc(row.title) + '</td><td>' + row.count + '</td><td>' + n(row.credits) + '</td></tr>';
+      }) + '</div>';
+      h += '<div class="two">' + miniTable('Шаблоны', a.templates || [], ['Шаблон', 'Запусков', 'Кредитов'], function (row) {
+        return '<tr><td>' + esc(row.title) + '</td><td>' + row.count + '</td><td>' + n(row.credits) + '</td></tr>';
+      }) + miniTable('Кто платит', a.payers || [], ['Клиент', 'Сумма', 'Оплат'], function (row) {
+        return '<tr class="click" data-u="' + esc(row.title) + '"><td>' + esc(row.title) + '</td><td>' + n(row.rub) + ' ₽</td><td>' + row.count + '</td></tr>';
+      }) + '</div>';
+      h += miniTable('Кто чаще генерирует', a.activeClients || [], ['Клиент', 'Запусков', 'Кредитов'], function (row) {
+        return '<tr class="click" data-u="' + esc(row.title) + '"><td>' + esc(row.title) + '</td><td>' + row.count + '</td><td>' + n(row.credits) + '</td></tr>';
+      });
       h += '<div class="card"><h3>Последние платежи</h3><div class="tbl"><table><tr><th>Когда</th><th>Клиент</th><th>Сумма</th><th>Кредитов</th></tr>' +
         (r.payments.map(function (p) { return '<tr class="click" data-u="' + esc(p.email) + '"><td>' + dt(p.at) + '</td><td>' + esc(p.email) + '</td><td class="p">' + n(p.rub) + ' ₽</td><td>' + n(p.credits) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="dim">Платежей пока нет</td></tr>') +
         '</table></div></div>';
-      h += '<p class="dim" style="font-size:12.5px">Бот Telegram: ' + (r.bot ? '✅ подключён' : '❌ не настроен') + ' · Чеки 54-ФЗ: ' + (r.receipts ? '✅ передаются в ЮKassa' : '⚪ не передаются (YOOKASSA_RECEIPT)') + '</p>';
-      view(h); bindUsers();
+      h += '<p class="dim" style="font-size:12.5px">Бот Telegram: ' + (r.bot ? '✅ подключён' : '❌ не настроен') + ' · Чеки 54-ФЗ: ' + (r.receipts ? '✅ передаются в ЮKassa' : '⚪ не передаются (YOOKASSA_RECEIPT)') + ' · в поддержке сейчас: ' + r.support_online + '</p>';
+      view(h);
+      bindUsers();
+      document.querySelectorAll('#view [data-period]').forEach(function (b) {
+        b.onclick = function () { S.period = b.getAttribute('data-period'); summary(); };
+      });
     }).catch(function () {});
   }
 

@@ -1898,6 +1898,141 @@ async def admin_stats(request: Request):
             "bot": bool(TG_BOT_TOKEN), "receipts": YOOKASSA_RECEIPT, "support_online": len(support_conns)}
 
 
+def _analytics_period(period: str):
+    key = period if period in ("today", "7", "30", "all") else "30"
+    starts = {
+        "today": "date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'",
+        "7": "now() - interval '7 days'",
+        "30": "now() - interval '30 days'",
+    }
+    start = starts.get(key)
+    def span(column):
+        return "TRUE" if start is None else f"{column} >= ({start})"
+    if key == "today":
+        label = "to_char({col} AT TIME ZONE 'Europe/Moscow', 'HH24')"
+        axis = """SELECT to_char(gs, 'HH24') AS label FROM generate_series(
+            date_trunc('day', now() AT TIME ZONE 'Europe/Moscow'),
+            date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + interval '23 hours',
+            interval '1 hour') gs"""
+    elif key == "all":
+        label = "to_char(date_trunc('month', {col} AT TIME ZONE 'Europe/Moscow'), 'YYYY-MM')"
+        axis = None
+    else:
+        days = 6 if key == "7" else 29
+        label = "to_char(date_trunc('day', {col} AT TIME ZONE 'Europe/Moscow'), 'DD.MM')"
+        axis = f"""SELECT to_char(gs, 'DD.MM') AS label FROM generate_series(
+            date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') - interval '{days} days',
+            date_trunc('day', now() AT TIME ZONE 'Europe/Moscow'),
+            interval '1 day') gs"""
+    return key, span, label, axis
+
+
+def _pct(part, whole):
+    if not whole:
+        return None
+    return round(part * 1000 / whole) / 10
+
+
+@app.get("/api/admin/analytics")
+async def admin_analytics(request: Request, period: str = "30"):
+    if not check_admin(request):
+        return _admin_denied()
+    if not db_ready():
+        return {"ok": False, "error": "База недоступна"}
+    key, span, label, axis = _analytics_period(period)
+    async with db_pool.acquire() as con:
+        money = await con.fetchrow(
+            f"SELECT COALESCE(SUM(amount_rub),0) AS rub, COUNT(*) AS n FROM payments WHERE {span('created_at')}")
+        packs = await con.fetch(
+            f"""SELECT amount_rub, credits, COUNT(*) AS n, COALESCE(SUM(amount_rub),0) AS rub
+                FROM payments WHERE {span('created_at')}
+                GROUP BY amount_rub, credits ORDER BY rub DESC""")
+        fresh = await con.fetchval(f"SELECT COUNT(*) FROM users WHERE {span('created_at')}")
+        active = await con.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE last_login >= now() - interval '1 day') AS d1,
+                      COUNT(*) FILTER (WHERE last_login >= now() - interval '7 days') AS d7,
+                      COUNT(*) FILTER (WHERE last_login >= now() - interval '30 days') AS d30
+               FROM users""")
+        generators = await con.fetchval(
+            f"SELECT COUNT(DISTINCT email) FROM transactions WHERE kind='spend' AND {span('created_at')}")
+        funnel = await con.fetchrow(
+            f"""SELECT COUNT(*) AS regs,
+                       COUNT(*) FILTER (WHERE EXISTS (
+                         SELECT 1 FROM transactions t WHERE t.email=u.email AND t.kind='spend')) AS gens,
+                       COUNT(*) FILTER (WHERE EXISTS (
+                         SELECT 1 FROM payments p WHERE p.email=u.email)) AS pays
+                FROM users u WHERE {span('u.created_at')}""")
+        repeat = await con.fetchrow(
+            f"""SELECT COUNT(*) AS buyers, COUNT(*) FILTER (WHERE n > 1) AS repeat FROM (
+                  SELECT email, COUNT(*) AS n FROM payments WHERE {span('created_at')} GROUP BY email) s""")
+        models = await con.fetch(
+            f"""SELECT note, category, COUNT(*) AS n, COALESCE(-SUM(delta),0) AS credits
+                FROM transactions
+                WHERE kind='spend' AND category IN ('chat','image','video','audio') AND {span('created_at')}
+                GROUP BY note, category ORDER BY n DESC, credits DESC LIMIT 5""")
+        templates = await con.fetch(
+            f"""SELECT note, COUNT(*) AS n, COALESCE(-SUM(delta),0) AS credits
+                FROM transactions
+                WHERE kind='spend' AND category='template' AND {span('created_at')}
+                GROUP BY note ORDER BY n DESC LIMIT 10""")
+        faults = await con.fetchrow(
+            f"""SELECT COUNT(*) FILTER (WHERE kind='spend') AS spends,
+                       COUNT(*) FILTER (WHERE kind='refund' AND note='Возврат за неудачную генерацию') AS fails
+                FROM transactions
+                WHERE {span('created_at')} AND (kind='spend' OR (kind='refund' AND note='Возврат за неудачную генерацию'))""")
+        payers = await con.fetch(
+            f"""SELECT email, COALESCE(SUM(amount_rub),0) AS rub, COUNT(*) AS n
+                FROM payments WHERE {span('created_at')}
+                GROUP BY email ORDER BY rub DESC LIMIT 10""")
+        busy = await con.fetch(
+            f"""SELECT email, COUNT(*) AS n, COALESCE(-SUM(delta),0) AS credits
+                FROM transactions WHERE kind='spend' AND {span('created_at')}
+                GROUP BY email ORDER BY n DESC LIMIT 10""")
+        pay_days = await con.fetch(
+            f"""SELECT {label.format(col='created_at')} AS label, COALESCE(SUM(amount_rub),0) AS value
+                FROM payments WHERE {span('created_at')} GROUP BY 1""")
+        reg_days = await con.fetch(
+            f"""SELECT {label.format(col='created_at')} AS label, COUNT(*) AS value
+                FROM users WHERE {span('created_at')} GROUP BY 1""")
+        gen_days = await con.fetch(
+            f"""SELECT {label.format(col='created_at')} AS label, COUNT(*) AS value
+                FROM transactions WHERE kind='spend' AND {span('created_at')} GROUP BY 1""")
+        axis_rows = await con.fetch(axis) if axis else None
+    rub = float(money["rub"] or 0)
+    count = int(money["n"] or 0)
+    spends = int(faults["spends"] or 0)
+    fails = int(faults["fails"] or 0)
+    labels = [r["label"] for r in axis_rows] if axis_rows is not None else sorted({
+        r["label"] for r in list(pay_days) + list(reg_days) + list(gen_days)})
+    def series(rows):
+        found = {r["label"]: float(r["value"] or 0) for r in rows}
+        return found
+    pay_map, reg_map, gen_map = series(pay_days), series(reg_days), series(gen_days)
+    def clean_template(note):
+        text = note or ""
+        if text.startswith("Шаблон «") and text.endswith("»"):
+            return text[len("Шаблон «"):-1]
+        if text.startswith("Шаблон "):
+            return text[len("Шаблон "):]
+        return text or "Шаблон"
+    return {"ok": True, "period": key,
+            "revenue": rub, "payments": count, "average": round(rub / count, 2) if count else 0,
+            "packages": [{"title": f"{float(r['amount_rub']):g} ₽ · {int(r['credits'])} кр.", "count": int(r["n"]), "rub": float(r["rub"] or 0)} for r in packs],
+            "registrations": int(fresh or 0),
+            "active": {"day": int(active["d1"] or 0), "week": int(active["d7"] or 0), "month": int(active["d30"] or 0)},
+            "generators": int(generators or 0),
+            "toGeneration": _pct(int(funnel["gens"] or 0), int(funnel["regs"] or 0)),
+            "toPayment": _pct(int(funnel["pays"] or 0), int(funnel["regs"] or 0)),
+            "repeatShare": _pct(int(repeat["repeat"] or 0), int(repeat["buyers"] or 0)),
+            "repeatBuyers": int(repeat["repeat"] or 0),
+            "models": [{"title": r["note"] or "Модель", "category": r["category"] or "", "count": int(r["n"]), "credits": int(r["credits"] or 0)} for r in models],
+            "templates": [{"title": clean_template(r["note"]), "count": int(r["n"]), "credits": int(r["credits"] or 0)} for r in templates],
+            "errorRate": _pct(fails, spends),
+            "chart": [{"label": item, "revenue": pay_map.get(item, 0), "regs": reg_map.get(item, 0), "gens": gen_map.get(item, 0)} for item in labels],
+            "payers": [{"title": r["email"], "rub": float(r["rub"] or 0), "count": int(r["n"])} for r in payers],
+            "activeClients": [{"title": r["email"], "count": int(r["n"]), "credits": int(r["credits"] or 0)} for r in busy]}
+
+
 @app.get("/api/admin/users")
 async def admin_users(request: Request, q: str = "", blocked: str = ""):
     if not check_admin(request):
