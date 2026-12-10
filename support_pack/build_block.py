@@ -84,22 +84,60 @@ def preview(data: dict) -> str:
 <title>НейроЯга AI — предпросмотр справки поддержки</title>
 <link rel="stylesheet" href="kb.css">
 <style>
-body{margin:0;background:#090710;color:#f8f3ff;font:16px/1.45 system-ui,sans-serif}
-#nyhelp{max-width:720px;margin:0 auto;padding:16px}
-#nyhelp .log{display:flex;flex-direction:column;gap:12px;min-height:240px}
-#nyhelp textarea{width:100%;min-height:52px;margin-top:12px;border-radius:12px;border:1px solid #523768;background:#0c0914;color:#f8f3ff;padding:8px;font:inherit}
-#nyhelp .send{min-height:44px;margin-top:8px;border:0;border-radius:12px;padding:8px 14px;background:linear-gradient(110deg,#ffeb89,#ffca34);color:#1c1324;font-weight:800}
-.demoflag{color:#ffdc4c;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+body{margin:0;background:#090710;color:#f8f3ff}
+#nyhelp{--bg:#090710;--panel:#14101f;--line:#342448;--text:#f8f3ff;--mut:#c1b4d2;--gold:#ffdc4c;--violet:#b76bff;--cyan:#6be8ff;position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 12% 4%,#47206b55,transparent 38%),radial-gradient(ellipse at 90% 27%,#71175a30,transparent 35%),var(--bg);color:var(--text);font:400 15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh;padding:0 24px 34px}
+#nyhelp *,#nyhelp *:before,#nyhelp *:after{box-sizing:border-box}
+#nyhelp h1,#nyhelp p{margin:0}
+#nyhelp button,#nyhelp textarea{font:inherit;color:inherit}
+#nyhelp button{cursor:pointer}
+#nyhelp .wrap{max-width:860px;margin:auto}
+#nyhelp .eyebrow{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--violet);text-transform:uppercase;padding-top:28px}
+#nyhelp h1{font-size:clamp(32px,4.7vw,52px);letter-spacing:-.055em;line-height:1.06;margin:9px 0 12px;font-weight:850}
+#nyhelp h1 span{color:var(--gold)}
+#nyhelp .sub{color:var(--mut);max-width:640px}
+#nyhelp .chat{display:flex;flex-direction:column;height:clamp(540px,68dvh,720px);margin-top:22px;overflow:hidden;position:relative;border:1px solid #8950ba80;border-radius:22px;background:linear-gradient(160deg,#1c142c,#100c19 68%);box-shadow:0 0 36px #9d32ff19}
+#nyhelp .chat:before{content:"";height:2px;position:absolute;inset:0 0 auto;background:linear-gradient(90deg,transparent,#d554ff,var(--cyan),transparent)}
+#nyhelp .chathead{display:flex;align-items:center;gap:12px;padding:18px;border-bottom:1px solid var(--line)}
+#nyhelp .avatar{width:54px;height:54px;border-radius:17px;border:1px solid #c77aff;background:radial-gradient(circle at 30% 30%,#b76bff,#3a1760);box-shadow:0 0 16px #a53aff50}
+#nyhelp .chatname b{display:block;font-size:17px}
+#nyhelp .status{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:12px}
+#nyhelp .status i{width:8px;height:8px;border-radius:50%;background:#77edb1;box-shadow:0 0 10px #77edb1}
+#nyhelp .log{min-height:0;flex:1;overflow:auto;padding:22px 18px;display:flex;flex-direction:column;gap:15px;background:radial-gradient(ellipse at 10% 20%,#51207b20,transparent 70%)}
+#nyhelp .row{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+#nyhelp .row.outgoing{align-items:flex-end}
+#nyhelp .bubble{padding:12px 15px;background:#21182f;border:1px solid #3d2b54;border-radius:4px 17px 17px 17px;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere}
+#nyhelp .outgoing .bubble{background:linear-gradient(125deg,#502680,#6a2375);border-color:#9c4fce;border-radius:17px 4px 17px 17px}
+#nyhelp .compose{padding:12px 16px 16px;border-top:1px solid var(--line);background:#15101f}
+#nyhelp .inputbox{border:1px solid #523768;border-radius:16px;background:#0c0914;padding:9px}
+#nyhelp .inputbox:focus-within{border-color:var(--violet);box-shadow:0 0 18px #9d32ff26}
+#nyhelp textarea{display:block;width:100%;resize:vertical;min-height:52px;max-height:140px;padding:8px;border:0;outline:0;background:transparent;font-size:16px}
+#nyhelp textarea::placeholder{color:#9e8bb4}
+#nyhelp .tools{display:flex;align-items:center;gap:8px}
+#nyhelp .spacer{flex:1}
+#nyhelp .send{appearance:none;display:flex;align-items:center;min-height:44px;border:0;border-radius:12px;padding:9px 15px;background:linear-gradient(110deg,#ffeb89,#ffca34);color:#1c1324;font-weight:850}
+#nyhelp .kbopen{appearance:none;min-height:44px;border:1px solid #654384;background:#241634;color:#ffdc4c;border-radius:12px;padding:8px 12px;font-weight:750}
+@media(max-width:760px){#nyhelp{padding:0 12px 16px}#nyhelp .eyebrow{padding-top:16px}#nyhelp h1{font-size:32px;margin:6px 0 8px}#nyhelp .chat{height:min(560px,62dvh);margin-top:14px}#nyhelp .chathead{padding:12px}#nyhelp .avatar{width:43px;height:43px}#nyhelp .log{padding:14px 12px}}
+@media(prefers-reduced-motion:reduce){#nyhelp *,#nyhelp *:before,#nyhelp *:after{animation:none!important}}
 </style>
 </head>
 <body>
-<p class="demoflag">Демонстрация · сообщения оператору не отправляются</p>
-<section id="nyhelp" data-demo="1" lang="ru" aria-label="Справка поддержки">
+<section id="nyhelp" data-demo="1" data-state="online" lang="ru" aria-labelledby="nyhelp-title">
+<div class="wrap">
+<div class="eyebrow">Центр помощи</div>
+<h1 id="nyhelp-title">Чем можем <span>помочь?</span></h1>
+<p class="sub">Демонстрационный экран. Сообщения оператору не отправляются.</p>
+<div class="chat">
+<div class="chathead"><div class="avatar" aria-hidden="true"></div><div class="chatname"><b>Чат поддержки</b><div class="status"><i></i>Демонстрация справки</div></div></div>
 <div class="log" role="log" aria-label="Справка"></div>
-<div class="draft" hidden></div>
+<div class="compose">
+<div class="inputbox">
 <textarea maxlength="3000" aria-label="Вопрос в справку" placeholder="Напишите вопрос или выберите тему"></textarea>
-<button type="button" class="send">Отправить</button>
-<button type="button" class="kbopen" hidden>Справка</button>
+<div class="draft" hidden></div>
+<div class="tools"><button type="button" class="kbopen" hidden>Справка</button><span class="spacer"></span><button type="button" class="send">Отправить</button></div>
+</div>
+</div>
+</div>
+</div>
 </section>
 <script type="application/json" id="nyhelp-kb-data">""" + payload + """</script>
 <script src="kb-client.js"></script>
@@ -110,7 +148,10 @@ document.querySelector("#nyhelp .send").addEventListener("click", function () {
   if (!text) return;
   var row = document.createElement("div");
   row.className = "row outgoing";
-  row.textContent = text;
+  var bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = text;
+  row.appendChild(bubble);
   document.querySelector("#nyhelp .log").appendChild(row);
   document.querySelector("#nyhelp textarea").value = "";
 });

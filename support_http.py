@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import uuid
 
@@ -163,6 +164,76 @@ async def archive_guest_session():
     }
 
 
+def _attachment_dir():
+    return os.getenv("SUPPORT_ATTACHMENT_DIR", "").strip()
+
+
+def _attachment_from(data: dict):
+    raw = data.get("attachment")
+    if not raw:
+        return None
+    directory = _attachment_dir()
+    if not directory:
+        raise LookupError("dir")
+    mime, blob = support_archive.parse_data_url(str(raw))
+    key = support_archive.save_attachment(directory, mime, blob)
+    with open(os.path.join(directory, key + ".type"), "w", encoding="utf-8") as handle:
+        handle.write(mime)
+    return key
+
+
+def _owns(case, authorization: str) -> bool:
+    session_id, secret = support_archive.parse_guest_header(authorization)
+    if session_id:
+        return (
+            case["owner_kind"] == "guest"
+            and case["owner_key"] == session_id
+            and support_archive.secret_matches(secret, case["guest_secret_hash"] or "")
+        )
+    owner = _account_owner(authorization)
+    return bool(owner) and case["owner_kind"] == "account" and support_archive._same(case["owner_key"], owner)
+
+
+async def _open_pool_case(request: Request, case_id: str):
+    pool = await _pg_pool()
+    if not pool:
+        return None, None
+    auth = request.headers.get("authorization", "")
+    session_id, secret = support_archive.parse_guest_header(auth)
+    async with pool.acquire() as con:
+        if session_id:
+            case = await support_archive.pg_case_for_guest(con, session_id, secret)
+            if case is None or (case_id and case["id"] != case_id):
+                return pool, None
+            return pool, case
+        owner = _account_owner(auth)
+        if owner and case_id:
+            return pool, await support_archive.pg_case_for_account(con, owner, case_id)
+    return pool, None
+
+
+@router.post("/api/support/v2/account-case")
+async def archive_account_case(request: Request):
+    if not support_archive.enabled():
+        return _archive_off()
+    owner = _account_owner(request.headers.get("authorization", ""))
+    if not owner:
+        return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
+    if support_archive.memory_mode():
+        store = support_archive.memory_store()
+        case = store.active_account(owner)
+        if case:
+            return {"ok": True, "case_id": case["id"], "created": False, "status": case["status"]}
+        case_id = store.create_account(owner)
+        return {"ok": True, "case_id": case_id, "created": True, "status": "active"}
+    pool = await _pg_pool()
+    if not pool:
+        return _unavailable()
+    async with pool.acquire() as con:
+        opened = await support_archive.pg_open_account(con, owner)
+    return {"ok": True, "case_id": opened["case_id"], "created": opened["created"], "status": opened["status"]}
+
+
 @router.get("/api/support/v2/history")
 async def archive_history(request: Request, case_id: str = "", cursor: int = 0, limit: int = 40):
     if not support_archive.enabled():
@@ -174,14 +245,12 @@ async def archive_history(request: Request, case_id: str = "", cursor: int = 0, 
             return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
         rows, nxt = store.page(case, cursor, limit)
         return _history_body(case["id"], case["status"], rows, nxt)
-    pool = await _pg_pool()
+    pool, case = await _open_pool_case(request, case_id)
     if not pool:
         return _unavailable()
-    session_id, secret = support_archive.parse_guest_header(request.headers.get("authorization", ""))
+    if case is None:
+        return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     async with pool.acquire() as con:
-        case = await support_archive.pg_case_for_guest(con, session_id, secret) if session_id else None
-        if case is None or (case_id and case["id"] != case_id):
-            return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
         rows, nxt = await support_archive.pg_page(con, case["id"], cursor, limit)
     return _history_body(case["id"], case["status"], rows, nxt)
 
@@ -198,28 +267,38 @@ async def archive_message(request: Request):
     client_message_id = str(data.get("client_message_id") or "")
     body = str(data.get("body") or "")
     live = data.get("channel") == "live"
+    try:
+        attachment_key = _attachment_from(data)
+    except LookupError:
+        return JSONResponse({"ok": False, "error": "Каталог вложений v2 не включён"}, status_code=503)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "Вложение не принято"}, status_code=400)
     if not support_archive.memory_mode():
-        pool = await _pg_pool()
+        pool, case = await _open_pool_case(request, case_id)
         if not pool:
             return _unavailable()
-        session_id, secret = support_archive.parse_guest_header(request.headers.get("authorization", ""))
+        if case is None or case["id"] != case_id:
+            return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
         async with pool.acquire() as con:
-            case = await support_archive.pg_case_for_guest(con, session_id, secret) if session_id else None
-            if case is None or case["id"] != case_id:
-                return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
             try:
-                message, created = await support_archive.pg_add_message(con, case_id, client_message_id, body, live)
+                message, created = await support_archive.pg_add_message(
+                    con, case_id, client_message_id, body, live, attachment_key)
             except ValueError:
                 return JSONResponse({"ok": False, "error": "Сообщение не принято"}, status_code=400)
+            if live:
+                await _drain(con)
         return _ack_body(message, created, case_id)
     store = support_archive.memory_store()
     case = _owned_case(request, store, case_id)
     if case is None:
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     try:
-        message, created = store.add_message(case, client_message_id, "user", body, live)
+        message, created = store.add_message(
+            case, client_message_id, "user", body, live, attachment_key)
     except ValueError:
         return JSONResponse({"ok": False, "error": "Сообщение не принято"}, status_code=400)
+    if live:
+        await _drain(store)
     return _ack_body(message, created, case["id"])
 
 
@@ -233,14 +312,12 @@ async def archive_close(request: Request):
         data = {}
     case_id = str((data or {}).get("case_id") or "")
     if not support_archive.memory_mode():
-        pool = await _pg_pool()
+        pool, case = await _open_pool_case(request, case_id)
         if not pool:
             return _unavailable()
-        session_id, secret = support_archive.parse_guest_header(request.headers.get("authorization", ""))
+        if case is None or case["id"] != case_id:
+            return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
         async with pool.acquire() as con:
-            case = await support_archive.pg_case_for_guest(con, session_id, secret) if session_id else None
-            if case is None or case["id"] != case_id:
-                return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
             await support_archive.pg_close(con, case_id)
         return {"ok": True, "status": "closed", "case_id": case_id}
     store = support_archive.memory_store()
@@ -249,6 +326,41 @@ async def archive_close(request: Request):
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     store.close(case)
     return {"ok": True, "status": "closed", "case_id": case["id"]}
+
+
+@router.get("/api/support/v2/attachments/{key}")
+async def archive_attachment(request: Request, key: str):
+    if not support_archive.enabled():
+        return _archive_off()
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return JSONResponse({"ok": False}, status_code=404)
+    directory = _attachment_dir()
+    if not directory:
+        return JSONResponse({"ok": False}, status_code=404)
+    path = os.path.join(directory, key)
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(directory) or not os.path.isfile(path):
+        return JSONResponse({"ok": False}, status_code=404)
+    auth = request.headers.get("authorization", "")
+    if support_archive.memory_mode():
+        store = support_archive.memory_store()
+        message = next((item for item in store.messages if item.get("attachment_key") == key), None)
+        case = store.cases.get(message["case_id"]) if message else None
+        if not case or not _owns(case, auth):
+            return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
+    else:
+        pool = await _pg_pool()
+        if not pool:
+            return _unavailable()
+        async with pool.acquire() as con:
+            case = await support_archive.pg_attachment_case(con, key)
+        if not case or not _owns(case, auth):
+            return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
+    mime = "application/octet-stream"
+    type_path = path + ".type"
+    if os.path.isfile(type_path):
+        with open(type_path, encoding="utf-8") as handle:
+            mime = handle.read().strip() or mime
+    return FileResponse(path, media_type=mime)
 
 
 def _owned_case(request: Request, store, case_id: str):
@@ -272,16 +384,18 @@ async def archive_ws(websocket: WebSocket):
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    if not support_archive.memory_mode():
-        await websocket.send_json({"type": "unavailable", "ok": False})
-        await websocket.close(code=1011)
-        return
-    store = support_archive.memory_store()
+    memory = support_archive.memory_mode()
+    pool = None
+    if not memory:
+        pool = await _pg_pool()
+        if not pool:
+            await websocket.send_json({"type": "unavailable", "ok": False})
+            await websocket.close(code=1011)
+            return
+    store = support_archive.memory_store() if memory else None
     try:
         hello = await websocket.receive_json()
-        session_id = str(hello.get("session_id") or "")
-        secret = str(hello.get("secret") or "")
-        case = store.case_for_guest(session_id, secret)
+        case = await _ws_case(hello, memory, pool, store)
         if not case:
             await websocket.send_json({"type": "error", "ok": False})
             await websocket.close(code=1008)
@@ -290,12 +404,31 @@ async def archive_ws(websocket: WebSocket):
         while True:
             data = await websocket.receive_json()
             if data.get("type") == "close":
-                store.close(case)
+                if memory:
+                    store.close(case)
+                else:
+                    async with pool.acquire() as con:
+                        await support_archive.pg_close(con, case["id"])
                 await websocket.send_json({"type": "closed", "ok": True, "case_id": case["id"]})
                 break
             try:
-                message, created = store.add_message(
-                    case, str(data.get("client_message_id") or ""), "user", str(data.get("body") or ""), False)
+                attachment_key = _attachment_from(data)
+            except LookupError:
+                await websocket.send_json({"type": "error", "ok": False, "error": "Каталог вложений v2 не включён"})
+                continue
+            except ValueError:
+                await websocket.send_json({"type": "error", "ok": False})
+                continue
+            try:
+                if memory:
+                    message, created = store.add_message(
+                        case, str(data.get("client_message_id") or ""), "user",
+                        str(data.get("body") or ""), False, attachment_key)
+                else:
+                    async with pool.acquire() as con:
+                        message, created = await support_archive.pg_add_message(
+                            con, case["id"], str(data.get("client_message_id") or ""),
+                            str(data.get("body") or ""), False, attachment_key)
             except ValueError:
                 await websocket.send_json({"type": "error", "ok": False})
                 continue
@@ -312,6 +445,41 @@ async def archive_ws(websocket: WebSocket):
             return
 
 
+async def _ws_case(hello, memory, pool, store):
+    session_id = str(hello.get("session_id") or "")
+    secret = str(hello.get("secret") or "")
+    token = str(hello.get("token") or "")
+    if session_id:
+        if memory:
+            return store.case_for_guest(session_id, secret)
+        async with pool.acquire() as con:
+            return await support_archive.pg_case_for_guest(con, session_id, secret)
+    if not token:
+        return None
+    owner = _account_owner("Bearer " + token)
+    if not owner:
+        return None
+    if memory:
+        case = store.active_account(owner)
+        if case:
+            return case
+        case_id = store.create_account(owner)
+        return store.cases[case_id]
+    async with pool.acquire() as con:
+        opened = await support_archive.pg_open_account(con, owner)
+        return await support_archive.pg_case_for_account(con, owner, opened["case_id"])
+
+
+async def _drain(target):
+    """Забирает telegram-outbox только если включены и доставка, и явный отправитель. Сам в бот не ходит."""
+    sender = support_archive.telegram_sender
+    if not support_archive.deliver_enabled() or sender is None:
+        return None
+    if isinstance(target, support_archive.MemoryArchive):
+        return support_archive.deliver_telegram(target, sender)
+    return await support_archive.pg_deliver_telegram(target, sender)
+
+
 def new_client_message_id() -> str:
     return str(uuid.uuid4())
 
@@ -320,14 +488,17 @@ def _history_body(case_id, status, rows, nxt):
     messages = []
     for row in rows:
         created = row["created_at"]
-        messages.append({
+        item = {
             "id": row["id"],
             "client_message_id": row["client_message_id"],
             "role": row["role"],
-            "body": row["body"],
+            "body": row["body"] or "",
             "ts": created if isinstance(created, str) else created.isoformat(),
             "status": row["status"] if "status" in row.keys() else "accepted",
-        })
+        }
+        if "attachment_key" in row.keys() and row["attachment_key"]:
+            item["attachment_key"] = row["attachment_key"]
+        messages.append(item)
     return {"ok": True, "case_id": case_id, "status": status, "messages": messages, "next_cursor": nxt}
 
 
