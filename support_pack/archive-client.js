@@ -1,13 +1,14 @@
 /* Копия переписки в архив v2. При выключенном флаге запрос получает 404 и чат остаётся прежним.
    В Telegram эта копия не отправляется: канал live здесь не ставится.
-   После переподключения история, фото и голос возвращаются в тот же чат. */
+   После переподключения история, фото и голос возвращаются в тот же чат.
+   Вошедший пользователь пишется в дело аккаунта по действующему пропуску. Без пропуска остаётся гость. */
 (function () {
   var root = document.querySelector("#nyhelp");
   if (!root || root.getAttribute("data-demo") === "1") return;
   var api = root.getAttribute("data-api") || "";
   if (!api) return;
   var key = "nyhelp-v2";
-  var state = { on: false, caseId: "", sessionId: "", secret: "", cursor: 0, busy: false };
+  var state = { on: false, account: false, caseId: "", sessionId: "", secret: "", cursor: 0, busy: false };
 
   function read() {
     try { return JSON.parse(localStorage.getItem(key) || "null"); }
@@ -15,12 +16,23 @@
   }
   function write() {
     try {
-      localStorage.setItem(key, JSON.stringify({
-        caseId: state.caseId, sessionId: state.sessionId, secret: state.secret, cursor: state.cursor
-      }));
+      var saved = { account: !!state.account, caseId: state.caseId, cursor: state.cursor };
+      if (!state.account) {
+        saved.sessionId = state.sessionId;
+        saved.secret = state.secret;
+      }
+      localStorage.setItem(key, JSON.stringify(saved));
     } catch (e) {}
   }
+  function siteToken() {
+    try { return localStorage.getItem("nyt_token") || ""; }
+    catch (e) { return ""; }
+  }
   function auth() {
+    if (state.account) {
+      var token = siteToken();
+      return token ? "Bearer " + token : "";
+    }
     return "Guest " + state.sessionId + "." + state.secret;
   }
   function uuid() {
@@ -31,7 +43,7 @@
     });
   }
   function postMessage(pending, role) {
-    if (!state.on || !pending) return;
+    if (!state.on || !pending || !auth()) return;
     var id = pending.archiveId || uuid();
     pending.archiveId = id;
     if (window.nyhelpStampLast) window.nyhelpStampLast(id);
@@ -60,7 +72,7 @@
     postMessage({ text: text, media: !!isMedia }, "operator");
   };
   window.nyhelpArchiveClose = function () {
-    if (!state.on) return;
+    if (!state.on || !auth()) return;
     fetch(api + "/api/support/v2/close", {
       method: "POST",
       credentials: "omit",
@@ -126,9 +138,11 @@
     try { socket = new WebSocket(url); }
     catch (e) { return; }
     socket.onopen = function () {
-      socket.send(JSON.stringify({
-        session_id: state.sessionId, secret: state.secret, cursor: state.cursor
-      }));
+      var hello = { cursor: state.cursor };
+      if (state.account) hello.token = siteToken();
+      else { hello.session_id = state.sessionId; hello.secret = state.secret; }
+      if (state.account && !hello.token) { try { socket.close(); } catch (e) {} return; }
+      socket.send(JSON.stringify(hello));
     };
     socket.onmessage = function (event) {
       var data;
@@ -144,7 +158,8 @@
       if (!data.next_cursor) { try { socket.close(); } catch (e) {} }
     };
   }
-  function arm(saved) {
+  function armGuest(saved) {
+    state.account = false;
     state.on = true;
     state.caseId = saved.case_id || saved.caseId;
     state.sessionId = saved.session_id || saved.sessionId;
@@ -154,17 +169,45 @@
     syncSocket();
   }
   window.nyhelpArchiveSync = function () { if (state.on) pull(); };
-  function boot() {
+  function guestBoot() {
     var saved = read();
-    if (saved && saved.sessionId && saved.secret && saved.caseId) { arm(saved); return; }
+    if (saved && !saved.account && saved.sessionId && saved.secret && saved.caseId) { armGuest(saved); return; }
     fetch(api + "/api/support/v2/guest-session", { method: "POST", credentials: "omit" })
       .then(function (r) { return r.status === 404 ? null : r.json(); })
       .then(function (data) {
         if (!data || !data.ok) return;
-        arm(data);
+        armGuest(data);
         write();
       })
       .catch(function () {});
+  }
+  function accountBoot() {
+    fetch(api + "/api/support/v2/account-case", {
+      method: "POST",
+      credentials: "omit",
+      headers: { authorization: "Bearer " + siteToken() }
+    }).then(function (r) {
+      if (r.status === 404) return { off: true };
+      if (r.status === 403) return null;
+      return r.ok ? r.json() : null;
+    }).then(function (data) {
+      if (data && data.off) return;
+      if (!data || !data.ok || !data.case_id) { guestBoot(); return; }
+      var saved = read();
+      state.account = true;
+      state.on = true;
+      state.caseId = data.case_id;
+      state.sessionId = "";
+      state.secret = "";
+      state.cursor = saved && saved.account && saved.caseId === data.case_id ? (saved.cursor || 0) : 0;
+      write();
+      pull();
+      syncSocket();
+    }).catch(function () { guestBoot(); });
+  }
+  function boot() {
+    if (siteToken()) { accountBoot(); return; }
+    guestBoot();
   }
   boot();
 })();
