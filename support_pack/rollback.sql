@@ -1,0 +1,11 @@
+-- Откат архива поддержки v2 и справочника.
+-- По умолчанию ничего не удалять: выключить флаги SUPPORT_KB_ENABLED и SUPPORT_ARCHIVE_V2_ENABLED.
+-- Таблицы и старые support_msgs остаются.
+-- DROP ниже не выполнять, пока нет проверенной копии и отдельного разрешения владельца.
+
+-- DROP TABLE IF EXISTS support_delivery_outbox_v2;
+-- DROP TABLE IF EXISTS support_case_message_v2;
+-- DROP TABLE IF EXISTS support_case_v2;
+-- DROP TABLE IF EXISTS support_kb_article;
+-- DROP INDEX IF EXISTS support_kb_one_published;
+-- DROP TABLE IF EXISTS support_kb_revision;
