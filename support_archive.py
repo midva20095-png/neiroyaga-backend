@@ -13,6 +13,7 @@ import hmac
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -192,6 +193,13 @@ class MemoryArchive:
                 return row
         return None
 
+    def ack_client(self, case, cursor: int):
+        ids = {message["id"] for message in self.messages if message["case_id"] == case["id"] and message["id"] <= int(cursor)}
+        for row in self.outbox:
+            if row["target"] == "client" and row["message_id"] in ids and row["status"] == "queued":
+                row["status"] = "delivered"
+                row["lease_until"] = None
+
     def message_by_id(self, message_id: int):
         for message in self.messages:
             if message["id"] == message_id:
@@ -240,6 +248,21 @@ def memory_store() -> MemoryArchive:
 def reset_memory():
     global _MEMORY
     _MEMORY = MemoryArchive()
+    _limits.clear()
+
+
+_limits = {}
+
+
+def allow(key: str, limit: int = 30, window: int = 60) -> bool:
+    now = time.monotonic()
+    hits = [stamp for stamp in _limits.get(key, []) if now - stamp < window]
+    if len(hits) >= limit:
+        _limits[key] = hits
+        return False
+    hits.append(now)
+    _limits[key] = hits
+    return True
 
 
 async def pg_create_guest(con):
@@ -394,6 +417,14 @@ class IsolatedSqlConn:
                 if case["id"] == args[0]:
                     case["status"] = "closed"
             return None
+        if text.startswith("UPDATE support_delivery_outbox_v2 SET status='delivered'") and "target='client'" in text:
+            limit = int(args[1])
+            ids = {message["id"] for message in self.messages if message["case_id"] == args[0] and message["id"] <= limit}
+            for row in self.outbox:
+                if row["target"] == "client" and row["message_id"] in ids and row["status"] == "queued":
+                    row["status"] = "delivered"
+                    row["lease_until"] = None
+            return None
         if text.startswith("UPDATE support_delivery_outbox_v2 SET status='delivered'"):
             for row in self.outbox:
                 if row["message_id"] == args[1] and row["target"] == "telegram":
@@ -521,6 +552,15 @@ async def pg_page(con, case_id: str, cursor: int = 0, limit: int = PAGE):
     chunk = rows[:limit]
     nxt = chunk[-1]["id"] if len(rows) > limit else None
     return chunk, nxt
+
+
+async def pg_ack_client(con, case_id: str, cursor: int):
+    await con.execute(
+        """UPDATE support_delivery_outbox_v2 SET status='delivered'
+           WHERE target='client' AND status='queued' AND message_id IN
+           (SELECT id FROM support_case_message_v2 WHERE case_id=$1::uuid AND id<=$2)""",
+        case_id, int(cursor),
+    )
 
 
 async def pg_close(con, case_id: str):

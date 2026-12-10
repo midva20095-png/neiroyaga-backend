@@ -144,10 +144,16 @@ def _account_owner(authorization: str):
     return main.support_acc_id(email)
 
 
+def _caller(request: Request) -> str:
+    return request.client.host if request.client else "local"
+
+
 @router.post("/api/support/v2/guest-session")
-async def archive_guest_session():
+async def archive_guest_session(request: Request):
     if not support_archive.enabled():
         return _archive_off()
+    if not support_archive.allow("guest:" + _caller(request), limit=20):
+        return JSONResponse({"ok": False, "error": "Слишком много запросов"}, status_code=429)
     if support_archive.memory_mode():
         guest = support_archive.memory_store().create_guest()
     else:
@@ -267,6 +273,8 @@ async def archive_message(request: Request):
     client_message_id = str(data.get("client_message_id") or "")
     body = str(data.get("body") or "")
     live = data.get("channel") == "live"
+    if not support_archive.allow("msg:" + _caller(request)):
+        return JSONResponse({"ok": False, "error": "Слишком много запросов"}, status_code=429)
     try:
         attachment_key = _attachment_from(data)
     except LookupError:
@@ -401,8 +409,26 @@ async def archive_ws(websocket: WebSocket):
             await websocket.close(code=1008)
             return
         await websocket.send_json({"type": "ready", "ok": True, "case_id": case["id"], "status": case["status"]})
+        if "cursor" in hello:
+            await _send_replay(websocket, memory, pool, store, case, hello.get("cursor"))
         while True:
             data = await websocket.receive_json()
+            if data.get("type") == "sync":
+                await _send_replay(websocket, memory, pool, store, case, data.get("cursor"))
+                continue
+            if data.get("type") == "delivered":
+                try:
+                    cursor = int(data.get("cursor") or 0)
+                except (TypeError, ValueError):
+                    await websocket.send_json({"type": "error", "ok": False})
+                    continue
+                if memory:
+                    store.ack_client(case, cursor)
+                else:
+                    async with pool.acquire() as con:
+                        await support_archive.pg_ack_client(con, case["id"], cursor)
+                await websocket.send_json({"type": "delivery", "ok": True, "cursor": cursor})
+                continue
             if data.get("type") == "close":
                 if memory:
                     store.close(case)
@@ -443,6 +469,34 @@ async def archive_ws(websocket: WebSocket):
             await websocket.close(code=1011)
         except Exception:
             return
+
+
+async def _send_replay(websocket, memory, pool, store, case, cursor):
+    try:
+        cursor = int(cursor or 0)
+    except (TypeError, ValueError):
+        cursor = 0
+    if memory:
+        rows, nxt = store.page(case, cursor, 40)
+    else:
+        async with pool.acquire() as con:
+            rows, nxt = await support_archive.pg_page(con, case["id"], cursor, 40)
+    await websocket.send_json({
+        "type": "replay",
+        "messages": [_replay_item(row) for row in rows],
+        "next_cursor": nxt,
+    })
+
+
+def _replay_item(row):
+    created = row["created_at"]
+    return {
+        "id": row["id"],
+        "client_message_id": row["client_message_id"],
+        "role": row["role"],
+        "body": row["body"] or "",
+        "ts": created if isinstance(created, str) else created.isoformat(),
+    }
 
 
 async def _ws_case(hello, memory, pool, store):

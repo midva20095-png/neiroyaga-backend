@@ -311,6 +311,15 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(saved.status_code, 200)
         denied = client.get("/api/support/v2/history", headers={"Authorization": "Bearer other"}, params={"case_id": account["case_id"]})
         self.assertEqual(denied.status_code, 403)
+        with client.websocket_connect("/support/v2/ws") as socket:
+            socket.send_json({"session_id": guest["session_id"], "secret": guest["secret"], "cursor": 0})
+            self.assertEqual(socket.receive_json()["type"], "ready")
+            replay = socket.receive_json()
+            self.assertEqual(replay["type"], "replay")
+            self.assertEqual(replay["messages"][0]["body"], "из сокета")
+            socket.send_json({"type": "delivered", "cursor": replay["messages"][0]["id"]})
+            self.assertTrue(socket.receive_json()["ok"])
+        self.assertEqual(next(row for row in conn.outbox if row["target"] == "client")["status"], "delivered")
         calls = []
         support_archive.telegram_sender = lambda message: calls.append(message["body"]) or "ext"
         os.environ["SUPPORT_ARCHIVE_V2_DELIVER"] = "1"
@@ -347,6 +356,11 @@ class GuardTest(unittest.TestCase):
         self.assertIn("SYSTEM_ACK:", block)
         self.assertIn('class="kbopen"', block)
         self.assertIn('data-api="https://neiroyaga-backend-production.up.railway.app"', block)
+        self.assertIn("nyhelpArchiveAck", block)
+        self.assertIn("nyhelpArchiveClose", block)
+        archive = open("support_pack/archive-client.js", encoding="utf-8").read()
+        self.assertNotIn("channel", archive)
+        self.assertNotIn("innerHTML", archive)
         script = open("support_pack/kb-client.js", encoding="utf-8").read()
         self.assertNotIn("innerHTML", script)
         self.assertNotIn("new WebSocket", script)

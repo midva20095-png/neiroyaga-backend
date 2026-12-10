@@ -8,6 +8,7 @@ PACK = ROOT / "support_pack"
 PAGE = pathlib.Path("/tmp/support-page.html")
 CSS = (PACK / "kb.css").read_text(encoding="utf-8")
 JS = (PACK / "kb-client.js").read_text(encoding="utf-8")
+ARCHIVE = (PACK / "archive-client.js").read_text(encoding="utf-8")
 
 
 def catalog():
@@ -67,7 +68,17 @@ def tilda_block(page_html: str) -> str:
     if old_end not in block:
         raise SystemExit("конец renderHistory не найден")
     block = block.replace(old_end, new_end, 1)
-    extra = "<style>\n" + CSS + "</style><script>\n" + JS + "\n</script>"
+    old_ack = "add(p.text,'outgoing',p.media);if(p.media)setAttachment(null);"
+    new_ack = "add(p.text,'outgoing',p.media);if(window.nyhelpArchiveAck)window.nyhelpArchiveAck(p);if(p.media)setAttachment(null);"
+    if old_ack not in block:
+        raise SystemExit("подтверждение отправки не найдено")
+    block = block.replace(old_ack, new_ack, 1)
+    old_close = "if(d==='SYSTEM_CLOSE_DIALOG'){end();return}"
+    new_close = "if(d==='SYSTEM_CLOSE_DIALOG'){if(window.nyhelpArchiveClose)window.nyhelpArchiveClose();end();return}"
+    if old_close not in block:
+        raise SystemExit("закрытие диалога не найдено")
+    block = block.replace(old_close, new_close, 1)
+    extra = "<style>\n" + CSS + "</style><script>\n" + JS + "\n</script><script>\n" + ARCHIVE + "\n</script>"
     needle = "</script></section>"
     if needle not in block:
         raise SystemExit("конец блока не найден")
