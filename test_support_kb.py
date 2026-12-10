@@ -30,6 +30,16 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(info["articles"], 43)
         self.assertEqual(info["categories"], 9)
         self.assertEqual(info["status"], "draft_review_required")
+        games = [a for a in support_kb.source()["articles"] if a["category"] == "games"]
+        self.assertEqual(len(games), 5)
+        for article in games:
+            images = [step.get("image") for step in article["steps"] if step.get("image")]
+            self.assertTrue(images, article["id"])
+            for image in images:
+                self.assertTrue((support_kb.PACK / image).is_file(), image)
+        invite = next(a for a in support_kb.source()["articles"] if a["id"] == "account-ref")
+        self.assertEqual(invite["steps"][0]["image"], "images/cab-ref.png")
+        self.assertTrue((support_kb.PACK / "images/cab-ref.png").is_file())
 
     def test_draft_stays_hidden(self):
         self.assertFalse(support_kb.is_public())
@@ -224,6 +234,30 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(own.status_code, 200)
             self.assertEqual(own.headers["content-type"], "image/png")
             self.assertEqual(client.get("/api/support/v2/attachments/../" + key, headers=headers).status_code, 404)
+            voice_id = str(uuid.uuid4())
+            voice = client.post(
+                "/api/support/v2/messages",
+                headers=headers,
+                json={"case_id": opened["case_id"], "client_message_id": voice_id, "attachment": "data:audio/webm;base64," + png},
+            )
+            self.assertEqual(voice.status_code, 200)
+            operator_id = str(uuid.uuid4())
+            operator = client.post(
+                "/api/support/v2/messages",
+                headers=headers,
+                json={"case_id": opened["case_id"], "client_message_id": operator_id, "role": "operator", "channel": "live", "body": "Ответ оператора"},
+            )
+            self.assertEqual(operator.status_code, 200)
+            history = client.get("/api/support/v2/history", headers=headers, params={"case_id": opened["case_id"]}).json()["messages"]
+            by_id = {item["client_message_id"]: item for item in history}
+            self.assertTrue(by_id[voice_id]["attachment_key"])
+            heard = client.get("/api/support/v2/attachments/" + by_id[voice_id]["attachment_key"], headers=headers)
+            self.assertEqual(heard.status_code, 200)
+            self.assertEqual(heard.headers["content-type"], "audio/webm")
+            self.assertEqual(by_id[operator_id]["role"], "operator")
+            self.assertEqual(by_id[operator_id]["body"], "Ответ оператора")
+            targets = [row["target"] for row in support_archive.memory_store().outbox]
+            self.assertNotIn("telegram", targets)
 
     def test_outbox_does_not_send_until_deliver_is_on(self):
         from fastapi import FastAPI
@@ -358,9 +392,15 @@ class GuardTest(unittest.TestCase):
         self.assertIn('data-api="https://neiroyaga-backend-production.up.railway.app"', block)
         self.assertIn("nyhelpArchiveAck", block)
         self.assertIn("nyhelpArchiveClose", block)
+        self.assertIn("nyhelpArchiveIncoming", block)
+        self.assertIn("nyhelpArchiveSync", block)
+        self.assertIn("nyhelpRestoreMessages", block)
+        self.assertIn("!m.archiveId&&m.text===text", block)
         archive = open("support_pack/archive-client.js", encoding="utf-8").read()
         self.assertNotIn("channel", archive)
         self.assertNotIn("innerHTML", archive)
+        self.assertIn("nyhelpRestoreMessages", archive)
+        self.assertIn("/api/support/v2/attachments/", archive)
         script = open("support_pack/kb-client.js", encoding="utf-8").read()
         self.assertNotIn("innerHTML", script)
         self.assertNotIn("new WebSocket", script)

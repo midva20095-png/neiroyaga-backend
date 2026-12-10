@@ -272,7 +272,10 @@ async def archive_message(request: Request):
     case_id = str(data.get("case_id") or "")
     client_message_id = str(data.get("client_message_id") or "")
     body = str(data.get("body") or "")
-    live = data.get("channel") == "live"
+    role = str(data.get("role") or "user")
+    if role not in {"user", "operator"}:
+        return JSONResponse({"ok": False, "error": "Сообщение не принято"}, status_code=400)
+    live = data.get("channel") == "live" and role == "user"
     if not support_archive.allow("msg:" + _caller(request)):
         return JSONResponse({"ok": False, "error": "Слишком много запросов"}, status_code=429)
     try:
@@ -290,7 +293,7 @@ async def archive_message(request: Request):
         async with pool.acquire() as con:
             try:
                 message, created = await support_archive.pg_add_message(
-                    con, case_id, client_message_id, body, live, attachment_key)
+                    con, case_id, client_message_id, body, live, attachment_key, role)
             except ValueError:
                 return JSONResponse({"ok": False, "error": "Сообщение не принято"}, status_code=400)
             if live:
@@ -302,7 +305,7 @@ async def archive_message(request: Request):
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     try:
         message, created = store.add_message(
-            case, client_message_id, "user", body, live, attachment_key)
+            case, client_message_id, role, body, live, attachment_key)
     except ValueError:
         return JSONResponse({"ok": False, "error": "Сообщение не принято"}, status_code=400)
     if live:
@@ -496,6 +499,7 @@ def _replay_item(row):
         "role": row["role"],
         "body": row["body"] or "",
         "ts": created if isinstance(created, str) else created.isoformat(),
+        "attachment_key": row["attachment_key"] if "attachment_key" in row.keys() and row["attachment_key"] else "",
     }
 
 

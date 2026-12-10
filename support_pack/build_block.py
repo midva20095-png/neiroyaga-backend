@@ -78,6 +78,25 @@ def tilda_block(page_html: str) -> str:
     if old_close not in block:
         raise SystemExit("закрытие диалога не найдено")
     block = block.replace(old_close, new_close, 1)
+    old_in = "add(d,'incoming',!!media(d));play()"
+    new_in = "add(d,'incoming',!!media(d));if(window.nyhelpArchiveIncoming)window.nyhelpArchiveIncoming(d,!!media(d));play()"
+    if old_in not in block:
+        raise SystemExit("входящее сообщение не найдено")
+    block = block.replace(old_in, new_in, 1)
+    old_online = "state('online','Связь с сервером');dispatch();"
+    new_online = "state('online','Связь с сервером');if(window.nyhelpArchiveSync)window.nyhelpArchiveSync();dispatch();"
+    if old_online not in block:
+        raise SystemExit("повторное подключение не найдено")
+    block = block.replace(old_online, new_online, 1)
+    old_add = "if(type==='outgoing')$('.quick').hidden=true}"
+    new_add = (
+        "if(type==='outgoing')$('.quick').hidden=true}"
+        "window.nyhelpStampLast=function(id){var m=history[history.length-1];if(!m||!id||m.archiveId)return;m.archiveId=id;put('chat_history',JSON.stringify(history));};"
+        "window.nyhelpRestoreMessages=function(items){if(!items||!items.length)return;var used={};items.forEach(function(item){if(!item||!item.client_message_id)return;if(history.some(function(m){return m.archiveId===item.client_message_id;}))return;var text=item.text||'';if(!text)return;var type=item.type==='incoming'?'incoming':'outgoing',slot=-1;history.forEach(function(m,i){if(slot<0&&!used[i]&&!m.archiveId&&m.text===text&&m.type===type)slot=i;});if(slot>=0){history[slot].archiveId=item.client_message_id;used[slot]=1;return;}history.push({text:text,type:type,time:item.time||time(),isMedia:!!item.media,archiveId:item.client_message_id});render(history[history.length-1]);});put('chat_history',JSON.stringify(history));if(history.some(function(m){return m.type==='outgoing';}))$('.quick').hidden=true;};"
+    )
+    if old_add not in block:
+        raise SystemExit("функция add не найдена")
+    block = block.replace(old_add, new_add, 1)
     extra = "<style>\n" + CSS + "</style><script>\n" + JS + "\n</script><script>\n" + ARCHIVE + "\n</script>"
     needle = "</script></section>"
     if needle not in block:

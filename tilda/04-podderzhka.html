@@ -79,7 +79,7 @@ function read(){try{var a=JSON.parse(get('chat_history')||'[]');return Array.isA
 var history=read();function media(t){if(/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(t))return 'img';if(/^data:audio\/[a-z0-9.+-]+(?:;codecs=[a-z0-9., _-]+)?;base64,[A-Za-z0-9+/=]+$/i.test(t))return 'audio';return ''}
 function render(m){var visible=r.dataset.view==='chat',follow=visible&&(nearBottom()||m.type==='outgoing');if(!visible&&m.type==='outgoing')chatFollow=true;var row=document.createElement('div'),b=document.createElement('div'),tm=document.createElement('span'),kind=m.isMedia&&media(m.text);row.className='row '+(m.type==='outgoing'?'outgoing':'incoming');b.className='bubble';if(kind){var el=document.createElement(kind);el.src=m.text;if(kind==='audio'){el.controls=true;el.preload='none'}else{el.alt='Фото в переписке';el.addEventListener('load',function(){if(follow&&r.dataset.view==='chat'&&nearBottom())bottom();else historyUI()})}b.appendChild(el)}else b.textContent=m.text;tm.className='time';tm.textContent=m.time||'';row.appendChild(b);row.appendChild(tm);log.appendChild(row);if(follow)bottom();else historyUI()}
 function renderHistory(){if(window.nyhelpKbDetach)window.nyhelpKbDetach();$('.historynav').hidden=true;log.textContent='';if(!history.length)render({text:'Здравствуйте! Опишите, что произошло. Мы передадим ваше обращение в службу поддержки. Для начала можно выбрать тему ниже.',type:'incoming'});else history.forEach(render);requestAnimationFrame(bottom);$('.quick').hidden=history.some(function(m){return m.type==='outgoing'});if(window.nyhelpKbRefresh)window.nyhelpKbRefresh()}
-function add(t,type,isMedia){var m={text:t,type:type,time:time(),isMedia:!!isMedia};history.push(m);render(m);if(!put('chat_history',JSON.stringify(history)))notify('Хранилище браузера заполнено. Новое сообщение может не сохраниться после перезагрузки.');if(type==='outgoing')$('.quick').hidden=true}
+function add(t,type,isMedia){var m={text:t,type:type,time:time(),isMedia:!!isMedia};history.push(m);render(m);if(!put('chat_history',JSON.stringify(history)))notify('Хранилище браузера заполнено. Новое сообщение может не сохраниться после перезагрузки.');if(type==='outgoing')$('.quick').hidden=true}window.nyhelpStampLast=function(id){var m=history[history.length-1];if(!m||!id||m.archiveId)return;m.archiveId=id;put('chat_history',JSON.stringify(history));};window.nyhelpRestoreMessages=function(items){if(!items||!items.length)return;var used={};items.forEach(function(item){if(!item||!item.client_message_id)return;if(history.some(function(m){return m.archiveId===item.client_message_id;}))return;var text=item.text||'';if(!text)return;var type=item.type==='incoming'?'incoming':'outgoing',slot=-1;history.forEach(function(m,i){if(slot<0&&!used[i]&&!m.archiveId&&m.text===text&&m.type===type)slot=i;});if(slot>=0){history[slot].archiveId=item.client_message_id;used[slot]=1;return;}history.push({text:text,type:type,time:item.time||time(),isMedia:!!item.media,archiveId:item.client_message_id});render(history[history.length-1]);});put('chat_history',JSON.stringify(history));if(history.some(function(m){return m.type==='outgoing';}))$('.quick').hidden=true;};
 function busy(){send.disabled=!!pending||preparing||!!record||asking||closing;$('.attach').disabled=!!pending||preparing||!!record||asking||closing;mic.disabled=!!pending||preparing||asking||closing;$('.remove').disabled=!!pending;$('.finish').disabled=!!pending||!!record||asking||preparing||closing||closed}
 function setAttachment(t,name){attachment=t?{text:t,name:name}:null;draft.hidden=!attachment;draft.querySelector('span').textContent=attachment?name:''}
 function play(){if(!sound||!ac||ac.state!=='running')return;try{var o=ac.createOscillator(),g=ac.createGain();o.connect(g);g.connect(ac.destination);o.frequency.setValueAtTime(540,ac.currentTime);o.frequency.exponentialRampToValueAtTime(790,ac.currentTime+.12);g.gain.setValueAtTime(.06,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.2);o.start();o.stop(ac.currentTime+.2)}catch(e){}}
@@ -88,7 +88,7 @@ function clearPending(msg){clearTimeout(ackTimer);var p=pending;pending=null;bus
 function schedule(){if(!active||closed||retryTimer)return;retryTimer=setTimeout(function(){retryTimer=0;connect()},Math.min(30000,1500*Math.pow(2,Math.min(retry++,5))))}
 function disconnect(){clearTimeout(retryTimer);retryTimer=0;clearTimeout(connectTimer);if(ws){var x=ws;ws=null;try{x.close()}catch(e){}}}
 function end(){closed=true;closing=false;clearTimeout(closeTimer);put('nys-closed',cid);disconnect();clearPending();state('closed','Диалог завершён');notify('Чтобы начать новое обращение, отправьте сообщение.');busy()}
-function connect(){if(!active||closed||ws&&(ws.readyState===0||ws.readyState===1))return;clearTimeout(retryTimer);retryTimer=0;state('connecting','Подключение…');var x;try{x=new WebSocket(WS+cid)}catch(e){state('offline','Нет связи');schedule();return}ws=x;connectTimer=setTimeout(function(){if(ws===x&&r.dataset.state!=='online'){try{x.close()}catch(e){}}},12000);x.onmessage=function(e){if(ws!==x||typeof e.data!=='string')return;var d=e.data;if(d==='SYSTEM_CONNECTED'){clearTimeout(connectTimer);retry=0;state('online','Связь с сервером');dispatch();return}if(d==='SYSTEM_CLOSE_DIALOG'){if(window.nyhelpArchiveClose)window.nyhelpArchiveClose();end();return}if(d.indexOf('SYSTEM_ACK:')===0){if(pending&&pending.sent&&d.slice(11)===Array.from(pending.text).slice(0,20).join('')){var p=clearPending();notify('');add(p.text,'outgoing',p.media);if(window.nyhelpArchiveAck)window.nyhelpArchiveAck(p);if(p.media)setAttachment(null);else if(input.value.trim()===p.text)input.value='';play()}return}if(d==='SYSTEM_SLOW'||d==='SYSTEM_TOO_BIG'){clearPending(d==='SYSTEM_SLOW'?'Слишком много сообщений. Попробуйте позже.':'Слишком большой файл.');if(closing){closing=false;clearTimeout(closeTimer);busy()}return}if(d.indexOf('SYSTEM_')===0)return;add(d,'incoming',!!media(d));play()};x.onclose=function(){if(ws!==x)return;ws=null;clearTimeout(connectTimer);if(pending&&pending.sent)clearPending('Связь прервалась. Приём не подтверждён.');if(closing){closing=false;clearTimeout(closeTimer);busy();notify('Завершение не подтверждено.')}if(!closed){state('offline','Нет связи · повторяем');schedule()}};x.onerror=function(){try{x.close()}catch(e){}}}
+function connect(){if(!active||closed||ws&&(ws.readyState===0||ws.readyState===1))return;clearTimeout(retryTimer);retryTimer=0;state('connecting','Подключение…');var x;try{x=new WebSocket(WS+cid)}catch(e){state('offline','Нет связи');schedule();return}ws=x;connectTimer=setTimeout(function(){if(ws===x&&r.dataset.state!=='online'){try{x.close()}catch(e){}}},12000);x.onmessage=function(e){if(ws!==x||typeof e.data!=='string')return;var d=e.data;if(d==='SYSTEM_CONNECTED'){clearTimeout(connectTimer);retry=0;state('online','Связь с сервером');if(window.nyhelpArchiveSync)window.nyhelpArchiveSync();dispatch();return}if(d==='SYSTEM_CLOSE_DIALOG'){if(window.nyhelpArchiveClose)window.nyhelpArchiveClose();end();return}if(d.indexOf('SYSTEM_ACK:')===0){if(pending&&pending.sent&&d.slice(11)===Array.from(pending.text).slice(0,20).join('')){var p=clearPending();notify('');add(p.text,'outgoing',p.media);if(window.nyhelpArchiveAck)window.nyhelpArchiveAck(p);if(p.media)setAttachment(null);else if(input.value.trim()===p.text)input.value='';play()}return}if(d==='SYSTEM_SLOW'||d==='SYSTEM_TOO_BIG'){clearPending(d==='SYSTEM_SLOW'?'Слишком много сообщений. Попробуйте позже.':'Слишком большой файл.');if(closing){closing=false;clearTimeout(closeTimer);busy()}return}if(d.indexOf('SYSTEM_')===0)return;add(d,'incoming',!!media(d));if(window.nyhelpArchiveIncoming)window.nyhelpArchiveIncoming(d,!!media(d));play()};x.onclose=function(){if(ws!==x)return;ws=null;clearTimeout(connectTimer);if(pending&&pending.sent)clearPending('Связь прервалась. Приём не подтверждён.');if(closing){closing=false;clearTimeout(closeTimer);busy();notify('Завершение не подтверждено.')}if(!closed){state('offline','Нет связи · повторяем');schedule()}};x.onerror=function(){try{x.close()}catch(e){}}}
 function submit(){if(window.nyhelpKbIntercept&&window.nyhelpKbIntercept())return;if(send.disabled)return;var t=attachment?attachment.text:input.value.trim(),isMedia=!!attachment;if(!t)return;if(!isMedia&&/^(SYSTEM_|CLIENT_CLOSED_DIALOG$|data:)/.test(t)){notify('Такое сообщение нельзя отправить.');return}if(isMedia&&t.length>8*1024*1024){notify('Файл слишком большой.');return}closed=false;put('nys-closed','');active=true;pending={text:t,media:isMedia,sent:false};busy();notify('Отправка…');ackTimer=setTimeout(function(){clearPending('Не удалось подключиться. Сообщение осталось в поле ввода.');},15000);connect();dispatch()}
 send.onclick=submit;input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer:coarse)').matches){e.preventDefault();submit()}});$('.reconnect').onclick=function(){if(closing){notify('Дождитесь завершения диалога.');return}if(pending){notify('Дождитесь результата отправки.');return}if(closed){notify('Отправьте сообщение, чтобы начать новый диалог.');return}disconnect();active=true;connect()};$('.finish').onclick=function(){if(!ws||ws.readyState!==1||r.dataset.state!=='online'){notify('Нет связи с сервером.');return}if(!confirm('Завершить диалог с поддержкой?'))return;try{ws.send('CLIENT_CLOSED_DIALOG');closing=true;busy();notify('Завершение…');closeTimer=setTimeout(function(){closing=false;busy();notify('Сервер не подтвердил завершение.')},12000)}catch(e){notify('Не удалось завершить диалог.')}};
 all('[data-topic]').forEach(function(b){b.onclick=function(){if(!input.value.trim())input.value=b.dataset.topic;else if(!input.value.startsWith(b.dataset.topic))input.value=(b.dataset.topic+input.value).slice(0,3000);input.focus()}});$('.remove').onclick=function(){setAttachment(null)};$('.attach').onclick=function(){file.click()};file.onchange=function(){var f=file.files[0];file.value='';if(!f)return;if(!/^image\//.test(f.type)||f.size>25*1024*1024){notify('Выберите изображение до 25 МБ.');return}preparing=true;busy();var u=URL.createObjectURL(f),im=new Image();function done(){URL.revokeObjectURL(u);preparing=false;busy()}im.onload=function(){try{var k=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));c.getContext('2d').drawImage(im,0,0,c.width,c.height);setAttachment(c.toDataURL('image/jpeg',.85),'Фото: '+f.name);notify('Фото готово. Текст можно отправить отдельно после фото.')}catch(e){notify('Не удалось обработать фото.')}done()};im.onerror=function(){done();notify('Не удалось открыть фото.')};im.src=u};
@@ -435,14 +435,15 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
 
 </script><script>
 /* Копия переписки в архив v2. При выключенном флаге запрос получает 404 и чат остаётся прежним.
-   В Telegram эта копия не отправляется: канал live здесь не ставится. */
+   В Telegram эта копия не отправляется: канал live здесь не ставится.
+   После переподключения история, фото и голос возвращаются в тот же чат. */
 (function () {
   var root = document.querySelector("#nyhelp");
   if (!root || root.getAttribute("data-demo") === "1") return;
   var api = root.getAttribute("data-api") || "";
   if (!api) return;
   var key = "nyhelp-v2";
-  var state = { on: false, caseId: "", sessionId: "", secret: "", cursor: 0 };
+  var state = { on: false, caseId: "", sessionId: "", secret: "", cursor: 0, busy: false };
 
   function read() {
     try { return JSON.parse(localStorage.getItem(key) || "null"); }
@@ -465,35 +466,18 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
       return (c === "x" ? n : (n & 3 | 8)).toString(16);
     });
   }
-  function arm(saved) {
-    state.on = true;
-    state.caseId = saved.case_id || saved.caseId;
-    state.sessionId = saved.session_id || saved.sessionId;
-    state.secret = saved.secret;
-    state.cursor = saved.cursor || 0;
-    sync();
-  }
-  function boot() {
-    var saved = read();
-    if (saved && saved.sessionId && saved.secret && saved.caseId) {
-      arm(saved);
-      return;
-    }
-    fetch(api + "/api/support/v2/guest-session", { method: "POST", credentials: "omit" })
-      .then(function (r) { return r.status === 404 ? null : r.json(); })
-      .then(function (data) {
-        if (!data || !data.ok) return;
-        arm(data);
-        write();
-      })
-      .catch(function () {});
-  }
-  window.nyhelpArchiveAck = function (pending) {
+  function postMessage(pending, role) {
     if (!state.on || !pending) return;
     var id = pending.archiveId || uuid();
     pending.archiveId = id;
+    if (window.nyhelpStampLast) window.nyhelpStampLast(id);
     var text = String(pending.text || "");
-    var body = { case_id: state.caseId, client_message_id: id, body: pending.media ? "" : text.slice(0, 3000) };
+    var body = {
+      case_id: state.caseId,
+      client_message_id: id,
+      role: role,
+      body: pending.media ? "" : text.slice(0, 3000)
+    };
     if (pending.media && text.indexOf("data:") === 0) body.attachment = text;
     if (!body.body && !body.attachment) return;
     fetch(api + "/api/support/v2/messages", {
@@ -506,6 +490,10 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
       state.cursor = data.message_id;
       write();
     }).catch(function () {});
+  }
+  window.nyhelpArchiveAck = function (pending) { postMessage(pending, "user"); };
+  window.nyhelpArchiveIncoming = function (text, isMedia) {
+    postMessage({ text: text, media: !!isMedia }, "operator");
   };
   window.nyhelpArchiveClose = function () {
     if (!state.on) return;
@@ -516,7 +504,59 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
       body: JSON.stringify({ case_id: state.caseId })
     }).catch(function () {});
   };
-  function sync() {
+  function fileToText(message) {
+    if (!message.attachment_key) return Promise.resolve(message.body || "");
+    return fetch(api + "/api/support/v2/attachments/" + message.attachment_key, {
+      credentials: "omit",
+      headers: { authorization: auth() }
+    }).then(function (response) {
+      if (!response.ok) return message.body || "";
+      return response.blob().then(function (blob) {
+        return new Promise(function (resolve) {
+          var reader = new FileReader();
+          reader.onload = function () { resolve(String(reader.result || "")); };
+          reader.onerror = function () { resolve(message.body || ""); };
+          reader.readAsDataURL(blob);
+        });
+      });
+    }).catch(function () { return message.body || ""; });
+  }
+  function pull() {
+    if (!state.on || state.busy || !window.nyhelpRestoreMessages) return;
+    state.busy = true;
+    var cursor = 0;
+    function page() {
+      var url = api + "/api/support/v2/history?case_id=" + encodeURIComponent(state.caseId) + "&cursor=" + cursor;
+      return fetch(url, { credentials: "omit", headers: { authorization: auth() } }).then(function (response) {
+        if (response.status === 404) { state.on = false; return null; }
+        return response.ok ? response.json() : null;
+      }).then(function (data) {
+        if (!data || !data.ok) return;
+        var pending = data.messages || [];
+        return pending.reduce(function (chain, message) {
+          return chain.then(function (list) {
+            return fileToText(message).then(function (text) {
+              list.push({
+                client_message_id: message.client_message_id,
+                text: text,
+                type: message.role === "operator" ? "incoming" : "outgoing",
+                time: message.ts ? String(message.ts).slice(11, 16) : "",
+                media: !!(message.attachment_key && text.indexOf("data:") === 0)
+              });
+              if (message.id > state.cursor) state.cursor = message.id;
+              return list;
+            });
+          });
+        }, Promise.resolve([])).then(function (list) {
+          window.nyhelpRestoreMessages(list);
+          write();
+          if (data.next_cursor) { cursor = data.next_cursor; return page(); }
+        });
+      });
+    }
+    page().catch(function () {}).then(function () { state.busy = false; });
+  }
+  function syncSocket() {
     var url = api.replace(/^http/i, "ws") + "/support/v2/ws";
     var socket;
     try { socket = new WebSocket(url); }
@@ -531,24 +571,37 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
       try { data = JSON.parse(event.data); }
       catch (e) { return; }
       if (data.type !== "replay") return;
-      var last = 0;
-      (data.messages || []).forEach(function (message) {
-        if (message.id > last) last = message.id;
-      });
+      var last = state.cursor;
+      (data.messages || []).forEach(function (message) { if (message.id > last) last = message.id; });
       if (last > state.cursor) state.cursor = last;
       write();
       try { socket.send(JSON.stringify({ type: "delivered", cursor: state.cursor })); }
       catch (e) { return; }
-      if (data.next_cursor) {
-        try { socket.send(JSON.stringify({ type: "sync", cursor: state.cursor })); }
-        catch (e) {}
-        return;
-      }
-      try { socket.close(); }
-      catch (e) {}
+      if (!data.next_cursor) { try { socket.close(); } catch (e) {} }
     };
+  }
+  function arm(saved) {
+    state.on = true;
+    state.caseId = saved.case_id || saved.caseId;
+    state.sessionId = saved.session_id || saved.sessionId;
+    state.secret = saved.secret;
+    state.cursor = saved.cursor || 0;
+    pull();
+    syncSocket();
+  }
+  window.nyhelpArchiveSync = function () { if (state.on) pull(); };
+  function boot() {
+    var saved = read();
+    if (saved && saved.sessionId && saved.secret && saved.caseId) { arm(saved); return; }
+    fetch(api + "/api/support/v2/guest-session", { method: "POST", credentials: "omit" })
+      .then(function (r) { return r.status === 404 ? null : r.json(); })
+      .then(function (data) {
+        if (!data || !data.ok) return;
+        arm(data);
+        write();
+      })
+      .catch(function () {});
   }
   boot();
 })();
-
 </script></section>

@@ -153,8 +153,8 @@ def load_source(path: Path = None) -> dict:
         for rel in article.get("related") or []:
             if rel not in known:
                 raise ValueError("битая ссылка related " + rel)
-    if len(set(images)) != 32:
-        raise ValueError("ожидаются 32 картинки, сейчас " + str(len(set(images))))
+    if len(set(images)) != 33:
+        raise ValueError("ожидаются 33 картинки, сейчас " + str(len(set(images))))
     raw["content_sha256"] = hashlib.sha256(
         json.dumps(raw, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()

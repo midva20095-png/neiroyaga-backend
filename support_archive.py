@@ -286,7 +286,9 @@ async def pg_case_for_guest(con, session_id: str, secret: str):
     return row
 
 
-async def pg_add_message(con, case_id: str, client_message_id: str, body: str, live_telegram: bool, attachment_key: str = None):
+async def pg_add_message(con, case_id: str, client_message_id: str, body: str, live_telegram: bool, attachment_key: str = None, role: str = "user"):
+    if role not in {"user", "operator", "system"}:
+        raise ValueError("role")
     if not re.fullmatch(r"[0-9a-f-]{36}", client_message_id or ""):
         raise ValueError("client_message_id")
     body = (body or "").strip()
@@ -298,10 +300,10 @@ async def pg_add_message(con, case_id: str, client_message_id: str, body: str, l
     async with con.transaction():
         row = await con.fetchrow(
             """INSERT INTO support_case_message_v2 (case_id, client_message_id, role, body, attachment_key)
-               VALUES ($1::uuid, $2::uuid, 'user', $3, $4)
+               VALUES ($1::uuid, $2::uuid, $3, $4, $5)
                ON CONFLICT (case_id, client_message_id) DO NOTHING
                RETURNING id""",
-            case_id, client_message_id, stored_body, attachment_key,
+            case_id, client_message_id, role, stored_body, attachment_key,
         )
         created = row is not None
         if row is None:
@@ -314,7 +316,7 @@ async def pg_add_message(con, case_id: str, client_message_id: str, body: str, l
                VALUES ($1, 'client') ON CONFLICT (message_id, target) DO NOTHING""",
             row["id"],
         )
-        if live_telegram:
+        if live_telegram and role == "user":
             await con.execute(
                 """INSERT INTO support_delivery_outbox_v2 (message_id, target)
                    VALUES ($1, 'telegram') ON CONFLICT (message_id, target) DO NOTHING""",
@@ -386,7 +388,7 @@ class IsolatedSqlConn:
             self._seq += 1
             message = {
                 "id": self._seq, "case_id": args[0], "client_message_id": args[1],
-                "role": "user", "body": args[2], "attachment_key": args[3],
+                "role": args[2], "body": args[3], "attachment_key": args[4],
                 "created_at": _now(), "status": "accepted",
             }
             self.messages.append(message)
