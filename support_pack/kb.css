@@ -1,0 +1,21 @@
+/* Стили справки только внутри блока поддержки. */
+#nyhelp .kbopen[hidden]{display:none!important}
+#nyhelp .kbopen{min-height:44px;border:1px solid #654384;background:#241634;color:#ffdc4c;border-radius:12px;padding:8px 12px;font-weight:750}
+#nyhelp .kbcard{align-items:stretch;max-width:100%}
+#nyhelp .kbcard .kb{max-width:100%;background:#1a1230;border:1px solid #6d4a96;border-radius:16px;padding:12px}
+#nyhelp .kbtitle{display:block;margin:0 0 6px;font-size:16px}
+#nyhelp .kbtext,#nyhelp .kbnote{color:#c1b4d2;font-size:13px;line-height:1.45;margin:6px 0}
+#nyhelp .kbgrid{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#nyhelp .kbbtn{min-height:44px;min-width:44px;border:1px solid #654384;background:#241634;color:#f8f3ff;border-radius:12px;padding:8px 12px;font-weight:750;text-align:left}
+#nyhelp .kbbtn.gold{background:linear-gradient(110deg,#ffeb89,#ffca34);color:#1c1324;border-color:transparent}
+#nyhelp .kbsearch{margin:8px 0}
+#nyhelp .kbsearch input{width:100%;min-height:44px;border-radius:12px;border:1px solid #523768;background:#0c0914;padding:8px 12px;font-size:16px}
+#nyhelp .kbzoom{position:relative;display:block;width:100%;margin-top:8px;padding:0;border:0;background:transparent}
+#nyhelp .kbzoom img{display:block;width:100%;max-height:320px;object-fit:contain;object-position:top center;border-radius:14px;background:#090710}
+#nyhelp .kbbadge{position:absolute;left:8px;top:8px;width:32px;height:32px;border-radius:50%;background:#ffdc4c;color:#1c1324;font-weight:800;display:grid;place-items:center}
+#nyhelp .kblink{display:inline-flex;align-items:center;min-height:44px;color:#6be8ff;font-weight:700}
+#nyhelp .nyhelp-kblight{position:fixed;inset:0;z-index:2147483000;background:#090710f2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
+#nyhelp .nyhelp-kblight img{max-width:min(1100px,100%);max-height:78vh;object-fit:contain}
+#nyhelp .nyhelp-kblight .kbbtn{position:absolute;top:12px;right:12px}
+@media (max-width:760px){#nyhelp .kbbtn{flex:1 1 calc(50% - 8px)}#nyhelp .kbzoom img{max-height:220px}}
+@media (prefers-reduced-motion:reduce){#nyhelp .kbcard{animation:none}}

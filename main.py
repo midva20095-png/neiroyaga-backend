@@ -107,6 +107,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+try:
+    from support_http import router as support_extra_router
+    app.include_router(support_extra_router)
+except Exception as _support_extra_err:
+    print(f"⚠️ Справка поддержки не подключена: {_support_extra_err}")
+
 client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
 

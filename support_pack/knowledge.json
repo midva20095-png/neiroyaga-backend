@@ -1,0 +1,1319 @@
+{
+  "schema_version": 1,
+  "revision": "2026-12-10-draft.1",
+  "locale": "ru-RU",
+  "status": "draft_review_required",
+  "categories": [
+    {
+      "id": "start",
+      "title": "Начало работы"
+    },
+    {
+      "id": "account",
+      "title": "Личный кабинет"
+    },
+    {
+      "id": "money",
+      "title": "Кредиты и оплата"
+    },
+    {
+      "id": "studio",
+      "title": "ИИ-студия"
+    },
+    {
+      "id": "social",
+      "title": "Сообщество"
+    },
+    {
+      "id": "bots",
+      "title": "Боты"
+    },
+    {
+      "id": "games",
+      "title": "Игры"
+    },
+    {
+      "id": "legal",
+      "title": "Документация"
+    },
+    {
+      "id": "trouble",
+      "title": "Решение проблем"
+    }
+  ],
+  "articles": [
+    {
+      "id": "start-home",
+      "category": "start",
+      "title": "Как начать работу",
+      "url": "https://babayagaland.ru/",
+      "keywords": [
+        "начало",
+        "как пользоваться",
+        "главная",
+        "регистрация"
+      ],
+      "steps": [
+        {
+          "text": "Откройте главную страницу.",
+          "image": "images/home.png",
+          "alt": "Демонстрационный экран: Как начать работу"
+        },
+        {
+          "text": "Выберите нужный инструмент или «Начать создавать»."
+        },
+        {
+          "text": "Для операций с аккаунтом войдите в личный кабинет."
+        }
+      ],
+      "note": "",
+      "related": [
+        "account-login",
+        "studio-chat"
+      ],
+      "source": "/",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "start-nav",
+      "category": "start",
+      "title": "Где найти нужный раздел",
+      "url": "https://babayagaland.ru/",
+      "keywords": [
+        "меню",
+        "назад",
+        "навигация",
+        "телефон"
+      ],
+      "steps": [
+        {
+          "text": "Откройте меню в шапке либо нижнюю панель текущего раздела.",
+          "image": "images/home.png",
+          "alt": "Демонстрационный экран: Где найти нужный раздел"
+        },
+        {
+          "text": "Выберите ИИ-студию, кабинет, сообщество, игры или помощь."
+        },
+        {
+          "text": "Для возврата используйте «Назад» или ссылку на нужный раздел."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-login",
+      "category": "account",
+      "title": "Вход и регистрация",
+      "url": "https://babayagaland.ru/kabinet",
+      "keywords": [
+        "войти",
+        "регистрация",
+        "почта",
+        "логин",
+        "аккаунт"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Кабинет».",
+          "image": "images/login.png",
+          "alt": "Демонстрационный экран: Вход и регистрация"
+        },
+        {
+          "text": "Выберите вход или регистрацию в доступной форме."
+        },
+        {
+          "text": "Укажите свой email и выполните указания формы."
+        }
+      ],
+      "note": "Никому не передавайте пароль, код из письма или токен. Изображение старого экрана входа — сверить перед публикацией.",
+      "related": [],
+      "source": "/kabinet",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-reset",
+      "category": "account",
+      "title": "Не могу войти или забыл пароль",
+      "url": "https://babayagaland.ru/kabinet",
+      "keywords": [
+        "пароль",
+        "забыл",
+        "вход",
+        "восстановление"
+      ],
+      "steps": [
+        {
+          "text": "Проверьте правильность адреса почты и раскладку.",
+          "image": "images/login.png",
+          "alt": "Демонстрационный экран: Не могу войти или забыл пароль"
+        },
+        {
+          "text": "Если доступна функция восстановления пароля, воспользуйтесь ей."
+        },
+        {
+          "text": "Проверьте входящие письма и спам. Если письмо не приходит, обратитесь к оператору."
+        }
+      ],
+      "note": "Не отправляйте пароль или код подтверждения.",
+      "related": [],
+      "source": "/kabinet",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-over",
+      "category": "account",
+      "title": "Обзор личного кабинета",
+      "url": "https://babayagaland.ru/kabinet",
+      "keywords": [
+        "кабинет",
+        "обзор",
+        "баланс",
+        "профиль"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Кабинет» и войдите.",
+          "image": "images/cab-overview.png",
+          "alt": "Демонстрационный экран: Обзор личного кабинета"
+        },
+        {
+          "text": "На экране «Обзор» видны баланс и быстрые переходы."
+        },
+        {
+          "text": "На телефоне используйте нижние кнопки «Обзор», «Работы», «Кошелёк», «Чаты», «Ещё»."
+        }
+      ],
+      "note": "",
+      "related": [
+        "money-wallet",
+        "account-works",
+        "account-settings"
+      ],
+      "source": "/kabinet",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-works",
+      "category": "account",
+      "title": "Мои работы: найти результат",
+      "url": "https://babayagaland.ru/kabinet?tab=works",
+      "keywords": [
+        "работы",
+        "галерея",
+        "скачать",
+        "результат"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Мои работы».",
+          "image": "images/cab-works.png",
+          "alt": "Демонстрационный экран: Мои работы: найти результат"
+        },
+        {
+          "text": "Выберите фильтр: картинки, видео, музыка или все."
+        },
+        {
+          "text": "Откройте нужную работу и воспользуйтесь доступными действиями. При необходимости сохраните файл на устройство."
+        }
+      ],
+      "note": "Хранение зависит от условий аккаунта; проверьте актуальные сроки в разделе «Хранилище».",
+      "related": [],
+      "source": "/kabinet?tab=works",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-storage",
+      "category": "account",
+      "title": "Хранилище и срок хранения",
+      "url": "https://babayagaland.ru/kabinet?tab=storage",
+      "keywords": [
+        "хранилище",
+        "место",
+        "удаление",
+        "лимит"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Хранилище» в кошельке или меню.",
+          "image": "images/cab-storage.png",
+          "alt": "Демонстрационный экран: Хранилище и срок хранения"
+        },
+        {
+          "text": "Проверьте статус, срок действия и занятое место."
+        },
+        {
+          "text": "При необходимости выберите доступный вариант продления и внимательно прочитайте условия."
+        }
+      ],
+      "note": "Суммы и сроки на демо-скриншоте не являются актуальным тарифом.",
+      "related": [],
+      "source": "/kabinet?tab=storage",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-settings",
+      "category": "account",
+      "title": "Настройки профиля",
+      "url": "https://babayagaland.ru/kabinet?tab=settings",
+      "keywords": [
+        "настройки",
+        "аватар",
+        "обложка",
+        "ник",
+        "профиль"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Ещё» → «Настройки» или соответствующий пункт меню.",
+          "image": "images/cab-settings.png",
+          "alt": "Демонстрационный экран: Настройки профиля"
+        },
+        {
+          "text": "Найдите настройку профиля, аватара или обложки."
+        },
+        {
+          "text": "Внесите изменения и сохраните их доступной кнопкой."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=settings",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-ref",
+      "category": "account",
+      "title": "Пригласить друга",
+      "url": "https://babayagaland.ru/kabinet?tab=ref",
+      "keywords": [
+        "реферал",
+        "друг",
+        "пригласить",
+        "код"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Пригласить друга»."
+        },
+        {
+          "text": "Скопируйте собственный код или ссылку и отправьте другу."
+        },
+        {
+          "text": "Условия начисления вознаграждения смотрите в этом разделе."
+        }
+      ],
+      "note": "Размер вознаграждения не обещаем; данные берутся из кабинета.",
+      "related": [],
+      "source": "/kabinet?tab=ref",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "account-support",
+      "category": "account",
+      "title": "Поддержка аккаунта и история",
+      "url": "https://babayagaland.ru/kabinet?tab=support",
+      "keywords": [
+        "поддержка аккаунта",
+        "история чата",
+        "оператор"
+      ],
+      "steps": [
+        {
+          "text": "Войдите в кабинет.",
+          "image": "images/cab-support.png",
+          "alt": "Демонстрационный экран: Поддержка аккаунта и история"
+        },
+        {
+          "text": "Откройте «Поддержка»."
+        },
+        {
+          "text": "Опишите вопрос и при необходимости прикрепите скриншот. Ответы оператора сохраняются в переписке."
+        }
+      ],
+      "note": "Не отправляйте секретные данные. Срок хранения после модернизации определяется утверждённой политикой.",
+      "related": [],
+      "source": "/kabinet?tab=support",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-wallet",
+      "category": "money",
+      "title": "Кошелёк и баланс",
+      "url": "https://babayagaland.ru/kabinet?tab=wallet",
+      "keywords": [
+        "баланс",
+        "кошелёк",
+        "кредиты",
+        "сколько"
+      ],
+      "steps": [
+        {
+          "text": "Войдите в аккаунт и откройте «Кошелёк».",
+          "image": "images/cab-wallet.png",
+          "alt": "Демонстрационный экран: Кошелёк и баланс"
+        },
+        {
+          "text": "Проверьте доступный баланс и переходы к истории, переносу, подаркам и хранилищу."
+        },
+        {
+          "text": "Для пополнения воспользуйтесь кнопкой «Пополнить баланс»."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=wallet",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-pay",
+      "category": "money",
+      "title": "Как пополнить баланс",
+      "url": "https://babayagaland.ru/kabinet?pay=1",
+      "keywords": [
+        "пополнить",
+        "оплата",
+        "купить",
+        "пакет",
+        "юкасса"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Пополнить баланс» из кабинета.",
+          "image": "images/cab-wallet.png",
+          "alt": "Демонстрационный экран: Как пополнить баланс"
+        },
+        {
+          "text": "Выберите подходящий пакет из доступных на экране; проверьте сумму и число кредитов."
+        },
+        {
+          "text": "Перейдите к оплате и выполните указания платёжной формы."
+        },
+        {
+          "text": "Вернитесь в кабинет и проверьте баланс и историю."
+        }
+      ],
+      "note": "Не вводите реквизиты карты в чат. Цена берётся из действующего интерфейса.",
+      "related": [
+        "money-missing",
+        "money-history",
+        "legal-refund"
+      ],
+      "source": "/kabinet?pay=1",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-history",
+      "category": "money",
+      "title": "История операций",
+      "url": "https://babayagaland.ru/kabinet?tab=history",
+      "keywords": [
+        "история",
+        "списания",
+        "начисления",
+        "платёж"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «История операций» в кошельке.",
+          "image": "images/cab-history.png",
+          "alt": "Демонстрационный экран: История операций"
+        },
+        {
+          "text": "Выберите «Все», «Пополнения» или «Траты»."
+        },
+        {
+          "text": "Найдите операцию по дате, сумме и типу."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=history",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-missing",
+      "category": "money",
+      "title": "Оплата прошла, но кредиты не появились",
+      "url": "https://babayagaland.ru/kabinet?tab=history",
+      "keywords": [
+        "не пришли",
+        "не начислили",
+        "оплатил",
+        "деньги",
+        "баланс"
+      ],
+      "steps": [
+        {
+          "text": "Убедитесь, что вошли в тот же аккаунт, с которого начали оплату.",
+          "image": "images/cab-history.png",
+          "alt": "Демонстрационный экран: Оплата прошла, но кредиты не появились"
+        },
+        {
+          "text": "Проверьте историю операций и статус оплаты у платёжного провайдера."
+        },
+        {
+          "text": "Если начисление отсутствует, передайте оператору дату, сумму и идентификатор платежа, если он доступен."
+        }
+      ],
+      "note": "Не оплачивайте повторно только из-за задержки. Не отправляйте номер карты, CVV и банковские коды.",
+      "related": [],
+      "source": "/kabinet?tab=history",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-move",
+      "category": "money",
+      "title": "Перенос кредитов в Telegram",
+      "url": "https://babayagaland.ru/kabinet?tab=move",
+      "keywords": [
+        "перенос",
+        "телеграм",
+        "перевод",
+        "кредиты в бота"
+      ],
+      "steps": [
+        {
+          "text": "Сначала откройте @NeyroYaga_ai_bot и нажмите /start.",
+          "image": "images/cab-move.png",
+          "alt": "Демонстрационный экран: Перенос кредитов в Telegram"
+        },
+        {
+          "text": "В кабинете выберите «Перенос в Telegram»."
+        },
+        {
+          "text": "Укажите получателя и сумму согласно форме. Проверьте данные и подтвердите, только если всё верно."
+        },
+        {
+          "text": "Проверьте баланс и историю в обеих системах."
+        }
+      ],
+      "note": "Не повторяйте перевод при неопределённом результате; обратитесь в поддержку.",
+      "related": [],
+      "source": "/kabinet?tab=move",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-promo",
+      "category": "money",
+      "title": "Промокоды и подарочные сертификаты",
+      "url": "https://babayagaland.ru/kabinet?tab=gift",
+      "keywords": [
+        "промокод",
+        "купон",
+        "сертификат",
+        "подарок"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Промокоды и подарки».",
+          "image": "images/cab-gift.png",
+          "alt": "Демонстрационный экран: Промокоды и подарочные сертификаты"
+        },
+        {
+          "text": "Введите полученный код в соответствующее поле и нажмите «Применить»."
+        },
+        {
+          "text": "Проверьте сообщение об результате и баланс."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=gift",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "money-gift",
+      "category": "money",
+      "title": "Как подарить сертификат",
+      "url": "https://babayagaland.ru/kabinet?tab=gift",
+      "keywords": [
+        "подарить",
+        "купить сертификат",
+        "подарок"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Промокоды и подарки».",
+          "image": "images/cab-gift.png",
+          "alt": "Демонстрационный экран: Как подарить сертификат"
+        },
+        {
+          "text": "Выберите доступный вариант сертификата и проверьте сумму."
+        },
+        {
+          "text": "После успешной оплаты получите код согласно указаниям кабинета и передайте получателю лично."
+        }
+      ],
+      "note": "Не публикуйте код открыто: им может воспользоваться другой человек.",
+      "related": [],
+      "source": "/kabinet?tab=gift",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-chat",
+      "category": "studio",
+      "title": "Как пользоваться ИИ-чатом",
+      "url": "https://babayagaland.ru/aiayaga?open=chat",
+      "keywords": [
+        "чат ии",
+        "текст",
+        "вопрос",
+        "диалог",
+        "промпт"
+      ],
+      "steps": [
+        {
+          "text": "Откройте ИИ-студию в режиме чата.",
+          "image": "images/chat.png",
+          "alt": "Демонстрационный экран: Как пользоваться ИИ-чатом"
+        },
+        {
+          "text": "Выберите доступную модель, если требуется."
+        },
+        {
+          "text": "Введите вопрос или задачу, при необходимости добавьте контекст."
+        },
+        {
+          "text": "Проверьте условия и отправьте запрос."
+        }
+      ],
+      "note": "Стоимость зависит от модели и параметров. Не вводите конфиденциальные данные.",
+      "related": [],
+      "source": "/aiayaga?open=chat",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-model",
+      "category": "studio",
+      "title": "Выбор модели и стоимость",
+      "url": "https://babayagaland.ru/aiayaga",
+      "keywords": [
+        "модель",
+        "цена",
+        "стоимость",
+        "нейросеть"
+      ],
+      "steps": [
+        {
+          "text": "Откройте нужный режим студии.",
+          "image": "images/models.png",
+          "alt": "Демонстрационный экран: Выбор модели и стоимость"
+        },
+        {
+          "text": "Нажмите «Выбор модели» и прочитайте описание доступных моделей."
+        },
+        {
+          "text": "Проверьте расчётную стоимость и требования к входным данным."
+        }
+      ],
+      "note": "Итоговую стоимость определяет сервер; не ориентируйтесь на старый скриншот.",
+      "related": [],
+      "source": "/aiayaga",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-image",
+      "category": "studio",
+      "title": "Создание изображения",
+      "url": "https://babayagaland.ru/aiayaga?open=image",
+      "keywords": [
+        "фото",
+        "картинка",
+        "изображение",
+        "рисунок"
+      ],
+      "steps": [
+        {
+          "text": "Откройте режим изображений.",
+          "image": "images/image.png",
+          "alt": "Демонстрационный экран: Создание изображения"
+        },
+        {
+          "text": "Выберите модель и доступные параметры, например формат."
+        },
+        {
+          "text": "Опишите сцену, стиль, детали и ограничения; добавьте исходное фото, если модель поддерживает."
+        },
+        {
+          "text": "Проверьте стоимость, запустите генерацию и дождитесь результата."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/aiayaga?open=image",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-video",
+      "category": "studio",
+      "title": "Создание видео",
+      "url": "https://babayagaland.ru/aiayaga?open=video",
+      "keywords": [
+        "видео",
+        "ролик",
+        "анимация"
+      ],
+      "steps": [
+        {
+          "text": "Откройте режим видео.",
+          "image": "images/video.png",
+          "alt": "Демонстрационный экран: Создание видео"
+        },
+        {
+          "text": "Выберите модель и доступный тип задачи: текст или исходное изображение, если поддерживается."
+        },
+        {
+          "text": "Опишите движение, сцену и параметры."
+        },
+        {
+          "text": "Проверьте стоимость и дождитесь статуса завершения."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/aiayaga?open=video",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-audio",
+      "category": "studio",
+      "title": "Создание музыки",
+      "url": "https://babayagaland.ru/aiayaga?open=audio",
+      "keywords": [
+        "музыка",
+        "аудио",
+        "песня",
+        "трек"
+      ],
+      "steps": [
+        {
+          "text": "Откройте музыкальный режим.",
+          "image": "images/studio.png",
+          "alt": "Демонстрационный экран: Создание музыки"
+        },
+        {
+          "text": "Выберите модель и доступные параметры."
+        },
+        {
+          "text": "Опишите жанр, настроение и задачу, добавьте текст при наличии такого поля."
+        },
+        {
+          "text": "Проверьте стоимость и дождитесь результата."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/aiayaga?open=audio",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-template",
+      "category": "studio",
+      "title": "Шаблоны и SMM",
+      "url": "https://babayagaland.ru/aiayaga?t=all",
+      "keywords": [
+        "шаблон",
+        "smm",
+        "маркетинг",
+        "бизнес"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Шаблоны» или раздел «Бизнес» в студии.",
+          "image": "images/studio.png",
+          "alt": "Демонстрационный экран: Шаблоны и SMM"
+        },
+        {
+          "text": "Выберите подходящую задачу."
+        },
+        {
+          "text": "Заполните требуемые поля, проверьте запрос и стоимость перед запуском."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/aiayaga?t=all",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-attach",
+      "category": "studio",
+      "title": "Как прикрепить файл или записать голос",
+      "url": "https://babayagaland.ru/aiayaga",
+      "keywords": [
+        "вложить",
+        "файл",
+        "голос",
+        "микрофон"
+      ],
+      "steps": [
+        {
+          "text": "В студии выберите «Вложить» и доступный тип файла.",
+          "image": "images/studio.png",
+          "alt": "Демонстрационный экран: Как прикрепить файл или записать голос"
+        },
+        {
+          "text": "Для голосовой записи нажмите кнопку записи и разрешите доступ к микрофону, если браузер запросит."
+        },
+        {
+          "text": "Проверьте вложение перед отправкой."
+        }
+      ],
+      "note": "Если запись не поддерживается, используйте текст или разрешённый файл.",
+      "related": [],
+      "source": "/aiayaga",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "studio-error",
+      "category": "studio",
+      "title": "Генерация зависла или завершилась ошибкой",
+      "url": "https://babayagaland.ru/aiayaga",
+      "keywords": [
+        "ошибка генерации",
+        "зависло",
+        "не работает",
+        "списали"
+      ],
+      "steps": [
+        {
+          "text": "Проверьте статус задачи и наличие результата в «Мои работы».",
+          "image": "images/studio.png",
+          "alt": "Демонстрационный экран: Генерация зависла или завершилась ошибкой"
+        },
+        {
+          "text": "Не запускайте повторно, пока не выяснен статус первой операции."
+        },
+        {
+          "text": "Если проблема сохраняется, передайте оператору модель, время, ID задачи при наличии и скриншот ошибки."
+        }
+      ],
+      "note": "Автоматический возврат или компенсация не обещаются без проверки.",
+      "related": [],
+      "source": "/aiayaga",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "social-feed",
+      "category": "social",
+      "title": "Как пользоваться лентой",
+      "url": "https://babayagaland.ru/lenta",
+      "keywords": [
+        "лента",
+        "сообщество",
+        "публикации"
+      ],
+      "steps": [
+        {
+          "text": "Откройте ленту.",
+          "image": "images/social.png",
+          "alt": "Демонстрационный экран: Как пользоваться лентой"
+        },
+        {
+          "text": "Просматривайте доступные публикации и профили."
+        },
+        {
+          "text": "Для действий, требующих аккаунта, войдите."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/lenta",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "social-post",
+      "category": "social",
+      "title": "Как опубликовать работу",
+      "url": "https://babayagaland.ru/kabinet?tab=posts",
+      "keywords": [
+        "пост",
+        "опубликовать",
+        "в ленту"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Мои посты» в кабинете.",
+          "image": "images/cab-posts.png",
+          "alt": "Демонстрационный экран: Как опубликовать работу"
+        },
+        {
+          "text": "Введите текст и при необходимости выберите свою работу."
+        },
+        {
+          "text": "Проверьте содержание и нажмите «Выложить»."
+        }
+      ],
+      "note": "Убедитесь, что имеете право публиковать материалы.",
+      "related": [],
+      "source": "/kabinet?tab=posts",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "social-friends",
+      "category": "social",
+      "title": "Друзья и заявки",
+      "url": "https://babayagaland.ru/kabinet?tab=friends",
+      "keywords": [
+        "друзья",
+        "заявка",
+        "подписка"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Друзья» в кабинете.",
+          "image": "images/cab-friends.png",
+          "alt": "Демонстрационный экран: Друзья и заявки"
+        },
+        {
+          "text": "Просмотрите входящие и исходящие заявки."
+        },
+        {
+          "text": "Выполните доступное действие с выбранной заявкой."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=friends",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "social-dm",
+      "category": "social",
+      "title": "Личные сообщения",
+      "url": "https://babayagaland.ru/kabinet?tab=mail",
+      "keywords": [
+        "личка",
+        "сообщения",
+        "чат с другом"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Сообщения» или «Чаты».",
+          "image": "images/social-chat.png",
+          "alt": "Демонстрационный экран: Личные сообщения"
+        },
+        {
+          "text": "Выберите доступный диалог или пользователя."
+        },
+        {
+          "text": "Введите сообщение и отправьте."
+        }
+      ],
+      "note": "Личный чат сообщества не является службой поддержки.",
+      "related": [],
+      "source": "/kabinet?tab=mail",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "social-notes",
+      "category": "social",
+      "title": "Уведомления",
+      "url": "https://babayagaland.ru/kabinet?tab=notes",
+      "keywords": [
+        "уведомления",
+        "колокольчик",
+        "ответы"
+      ],
+      "steps": [
+        {
+          "text": "Откройте уведомления через колокольчик или меню.",
+          "image": "images/cab-notes.png",
+          "alt": "Демонстрационный экран: Уведомления"
+        },
+        {
+          "text": "Выберите фильтр: все, личка, ответы, люди или поддержка."
+        },
+        {
+          "text": "Откройте нужное событие."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/kabinet?tab=notes",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "bots-open",
+      "category": "bots",
+      "title": "Боты Telegram, ВКонтакте и MAX",
+      "url": "https://babayagaland.ru/glavnoegeneratoraga2",
+      "keywords": [
+        "бот",
+        "вк",
+        "max",
+        "telegram",
+        "мессенджер"
+      ],
+      "steps": [
+        {
+          "text": "Откройте раздел «Боты».",
+          "image": "images/bots.png",
+          "alt": "Демонстрационный экран: Боты Telegram, ВКонтакте и MAX"
+        },
+        {
+          "text": "Выберите мессенджер и нажмите ссылку на бота."
+        },
+        {
+          "text": "Следуйте подсказкам самого бота; для переноса кредитов используйте предусмотренный раздел сайта."
+        }
+      ],
+      "note": "Не предполагайте, что балансы всех мессенджеров объединены.",
+      "related": [
+        "money-move"
+      ],
+      "source": "/glavnoegeneratoraga2",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "games-hall",
+      "category": "games",
+      "title": "Как играть в игровом зале",
+      "url": "https://babayagaland.ru/glavnaymenuigr",
+      "keywords": [
+        "игры",
+        "игровой зал",
+        "рекорд",
+        "аркады"
+      ],
+      "steps": [
+        {
+          "text": "Откройте игровой зал.",
+          "image": "images/games.png",
+          "alt": "Демонстрационный экран: Как играть в игровом зале"
+        },
+        {
+          "text": "Выберите категорию или воспользуйтесь поиском."
+        },
+        {
+          "text": "Откройте игру, прочитайте управление, включите звук при желании."
+        },
+        {
+          "text": "Возвращайтесь через «Все игры»."
+        }
+      ],
+      "note": "Количество этапов и рекорды зависят от версии игры и устройства.",
+      "related": [],
+      "source": "/glavnaymenuigr",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "games-cat",
+      "category": "games",
+      "title": "Супер Кот",
+      "url": "https://babayagaland.ru/retro-super-cat",
+      "keywords": [
+        "супер кот",
+        "игра",
+        "управление"
+      ],
+      "steps": [
+        {
+          "text": "Откройте игру и начните приключение.",
+          "image": "images/cat.png",
+          "alt": "Демонстрационный экран: Супер Кот"
+        },
+        {
+          "text": "Используйте движение, прыжок и бег согласно экранным кнопкам."
+        },
+        {
+          "text": "Исследуйте мир и секреты; возвращайтесь в зал через «Все игры»."
+        }
+      ],
+      "note": "Иллюстрация локальной расширенной версии; сверить опубликованную версию перед включением статьи.",
+      "related": [],
+      "source": "/retro-super-cat",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "games-tank",
+      "category": "games",
+      "title": "Танчики",
+      "url": "https://babayagaland.ru/retro-tank-battle",
+      "keywords": [
+        "танчики",
+        "игра",
+        "управление"
+      ],
+      "steps": [
+        {
+          "text": "Начните игру и выберите карту/сложность, если эти настройки доступны.",
+          "image": "images/tank.png",
+          "alt": "Демонстрационный экран: Танчики"
+        },
+        {
+          "text": "Двигайте танк, стреляйте, защищайте штаб и собирайте бонусы."
+        },
+        {
+          "text": "Уничтожьте противников и не допускайте разрушения штаба."
+        }
+      ],
+      "note": "Иллюстрация локальной расширенной версии; сверить опубликованную версию перед включением статьи.",
+      "related": [],
+      "source": "/retro-tank-battle",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "games-cave",
+      "category": "games",
+      "title": "Первобытные приключения",
+      "url": "https://babayagaland.ru/retro-caveman",
+      "keywords": [
+        "первобытные приключения",
+        "игра",
+        "управление"
+      ],
+      "steps": [
+        {
+          "text": "В версии с видом сверху исследуйте остров, собирайте руны и атакуйте дубинкой.",
+          "image": "images/cave.png",
+          "alt": "Демонстрационный экран: Первобытные приключения"
+        },
+        {
+          "text": "Используйте подсказки управления на экране."
+        },
+        {
+          "text": "Откройте ворота после выполнения условий этапа."
+        }
+      ],
+      "note": "Иллюстрация локальной расширенной версии; сверить опубликованную версию перед включением статьи.",
+      "related": [],
+      "source": "/retro-caveman",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "games-race",
+      "category": "games",
+      "title": "Ретро-гонки",
+      "url": "https://babayagaland.ru/retro-road-racing",
+      "keywords": [
+        "ретро-гонки",
+        "игра",
+        "управление"
+      ],
+      "steps": [
+        {
+          "text": "Выберите старт и изучите управление.",
+          "image": "images/race.png",
+          "alt": "Демонстрационный экран: Ретро-гонки"
+        },
+        {
+          "text": "Управляйте машиной, обгоняйте соперников, используйте тормоз и нитро."
+        },
+        {
+          "text": "Следите за временем и повреждениями."
+        }
+      ],
+      "note": "Иллюстрация локальной расширенной версии; сверить опубликованную версию перед включением статьи.",
+      "related": [],
+      "source": "/retro-road-racing",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "legal-docs",
+      "category": "legal",
+      "title": "Документы платформы",
+      "url": "https://babayagaland.ru/dokument_augaai",
+      "keywords": [
+        "документы",
+        "договор",
+        "правила",
+        "оферта"
+      ],
+      "steps": [
+        {
+          "text": "Откройте «Документация».",
+          "image": "images/docs.png",
+          "alt": "Демонстрационный экран: Документы платформы"
+        },
+        {
+          "text": "Выберите нужный документ."
+        },
+        {
+          "text": "Используйте содержание и поиск, если они доступны."
+        }
+      ],
+      "note": "Действующий текст документа имеет приоритет над краткой справкой.",
+      "related": [],
+      "source": "/dokument_augaai",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "legal-privacy",
+      "category": "legal",
+      "title": "Конфиденциальность и персональные данные",
+      "url": "https://babayagaland.ru/zaschita-personalnykh-dannykh",
+      "keywords": [
+        "персональные данные",
+        "конфиденциальность",
+        "удалить данные"
+      ],
+      "steps": [
+        {
+          "text": "Откройте политику конфиденциальности.",
+          "image": "images/privacy.png",
+          "alt": "Демонстрационный экран: Конфиденциальность и персональные данные"
+        },
+        {
+          "text": "Найдите раздел о нужной категории данных или правах пользователя."
+        },
+        {
+          "text": "Если требуется запрос по вашим данным, воспользуйтесь указанными в документе контактами."
+        }
+      ],
+      "note": "Не обещаем конкретный срок или результат без сверки с документом.",
+      "related": [],
+      "source": "/zaschita-personalnykh-dannykh",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "legal-copyright",
+      "category": "legal",
+      "title": "Авторские права",
+      "url": "https://babayagaland.ru/avtorskie-prava-babayagaland",
+      "keywords": [
+        "авторские права",
+        "жалоба",
+        "copyright"
+      ],
+      "steps": [
+        {
+          "text": "Откройте документ об авторских правах.",
+          "image": "images/copyright.png",
+          "alt": "Демонстрационный экран: Авторские права"
+        },
+        {
+          "text": "Изучите правила использования материалов и порядок обращения."
+        },
+        {
+          "text": "Подготовьте описание спорного материала и ссылку на него, если необходимо."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/avtorskie-prava-babayagaland",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "legal-refund",
+      "category": "legal",
+      "title": "Оплата и возврат",
+      "url": "https://babayagaland.ru/pravila-oplaty-i-nevozvrat",
+      "keywords": [
+        "возврат",
+        "не возврат",
+        "правила оплаты",
+        "деньги"
+      ],
+      "steps": [
+        {
+          "text": "Откройте правила оплаты и возврата.",
+          "image": "images/refund.png",
+          "alt": "Демонстрационный экран: Оплата и возврат"
+        },
+        {
+          "text": "Найдите положение, относящееся к вашей ситуации."
+        },
+        {
+          "text": "При спорном платеже передайте оператору идентификатор и описание, без банковских секретов."
+        }
+      ],
+      "note": "Справка не изменяет действующие правила и не решает вопрос о возврате автоматически.",
+      "related": [],
+      "source": "/pravila-oplaty-i-nevozvrat",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "trouble-browser",
+      "category": "trouble",
+      "title": "Кнопка не работает или страница не открывается",
+      "url": "https://babayagaland.ru/druzheljubnaja-podderzhka-babayagaland",
+      "keywords": [
+        "браузер",
+        "кнопка",
+        "не открывается",
+        "safari",
+        "chrome",
+        "загрузка"
+      ],
+      "steps": [
+        {
+          "text": "Сохраните введённый текст, если он важен.",
+          "image": "images/help.png",
+          "alt": "Демонстрационный экран: Кнопка не работает или страница не открывается"
+        },
+        {
+          "text": "Проверьте сеть, обновите страницу и попробуйте актуальную версию браузера."
+        },
+        {
+          "text": "Если проблема остаётся, сообщите страницу, действие, модель устройства, браузер и приложите скриншот."
+        }
+      ],
+      "note": "Не очищайте хранилище браузера без предупреждения: могут исчезнуть локальные игры и история гостевого чата.",
+      "related": [],
+      "source": "/druzheljubnaja-podderzhka-babayagaland",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "trouble-mic",
+      "category": "trouble",
+      "title": "Не работает микрофон",
+      "url": "https://babayagaland.ru/druzheljubnaja-podderzhka-babayagaland",
+      "keywords": [
+        "микрофон",
+        "звук",
+        "голосовое",
+        "разрешение"
+      ],
+      "steps": [
+        {
+          "text": "Проверьте, что сайт открыт по HTTPS и браузеру разрешён микрофон.",
+          "image": "images/help.png",
+          "alt": "Демонстрационный экран: Не работает микрофон"
+        },
+        {
+          "text": "Проверьте системные разрешения устройства и повторите запись по кнопке."
+        },
+        {
+          "text": "Если запись недоступна, отправьте текст или изображение проблемы."
+        }
+      ],
+      "note": "",
+      "related": [],
+      "source": "/druzheljubnaja-podderzhka-babayagaland",
+      "review": "verify_current_ui_before_publish"
+    },
+    {
+      "id": "trouble-operator",
+      "category": "trouble",
+      "title": "Связаться с оператором",
+      "url": "https://babayagaland.ru/druzheljubnaja-podderzhka-babayagaland",
+      "keywords": [
+        "оператор",
+        "человек",
+        "поддержка",
+        "жалоба"
+      ],
+      "steps": [
+        {
+          "text": "Выберите «Связаться с оператором».",
+          "image": "images/help.png",
+          "alt": "Демонстрационный экран: Связаться с оператором"
+        },
+        {
+          "text": "Опишите вопрос: что делали, что ожидали и что произошло."
+        },
+        {
+          "text": "Проверьте вложения и отправьте сообщение. Дождитесь подтверждения приёма."
+        }
+      ],
+      "note": "Срок ответа не обещаем. Справочные просмотры не отправляются оператору.",
+      "related": [],
+      "source": "/druzheljubnaja-podderzhka-babayagaland",
+      "review": "verify_current_ui_before_publish"
+    }
+  ]
+}
