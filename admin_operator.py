@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS admin_dialog_msg_v1 (
 );
 CREATE INDEX IF NOT EXISTS admin_dialog_msg_cursor_v1 ON admin_dialog_msg_v1(client_id,id DESC);
 CREATE INDEX IF NOT EXISTS admin_dialog_order_v1 ON admin_dialog_v1(updated_at DESC);
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS assigned_to TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS read_through BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS admin_dialog_unread_v1 ON admin_dialog_msg_v1(client_id,id) WHERE role='user';
+CREATE TABLE IF NOT EXISTS admin_dialog_reply_v1 (
+ id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_by TEXT NOT NULL
+);
 """
 CID=re.compile(r"(?:user|acc)_[a-z0-9]{4,24}")
 MEDIA=re.compile(r"data:(image/(?:jpeg|png|webp|gif)|audio/(?:ogg|webm|mpeg|mp4|wav));base64,([A-Za-z0-9+/=]+)")
@@ -118,29 +125,30 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
         return err("Диалоги временно недоступны",503)
 
     @app.get("/api/admin/dialogs")
-    async def dialogs(request:Request,q:str="",stage:str="",page:int=1):
+    async def dialogs(request:Request,q:str="",stage:str="",page:int=1,filter:str=""):
         if not check_admin(request): return denied()
         q=q.strip().lower()[:120]
-        if stage not in ("","open","resolved"): return err("Фильтр")
+        if stage not in ("","open","resolved") or filter not in ("","unread","mine","urgent","unassigned"): return err("Фильтр")
+        actor=getattr(request.state,"admin_actor","owner")
         try:
             pool=await service.pool()
             async with pool.acquire(timeout=3) as con:
                 # Include prior notification history without copying customer messages.
                 old=await con.fetchval("SELECT to_regclass('public.admin_support_alerts') IS NOT NULL")
-                source="""SELECT client_id,verified_email,stage,updated_at FROM admin_dialog_v1"""
+                source="""SELECT client_id,verified_email,stage,updated_at,priority,assigned_to,read_through FROM admin_dialog_v1"""
                 if old:
-                    source+=""" UNION ALL SELECT a.client_id,NULL,'open',MAX(a.created_at)
+                    source+=""" UNION ALL SELECT a.client_id,NULL,'open',MAX(a.created_at),'normal','',0::bigint
                         FROM admin_support_alerts a WHERE NOT EXISTS (SELECT 1 FROM admin_dialog_v1 d WHERE d.client_id=a.client_id)
                         GROUP BY a.client_id"""
-                where="""($1='' OR position($1 in lower(client_id))>0 OR position($1 in lower(COALESCE(verified_email,'')))>0) AND ($2='' OR stage=$2)"""
-                count=await con.fetchval("SELECT COUNT(*) FROM ("+source+") s WHERE "+where,q,stage,timeout=5)
+                where="""($1='' OR position($1 in lower(client_id))>0 OR position($1 in lower(COALESCE(verified_email,'')))>0) AND ($2='' OR stage=$2) AND ($3='' OR ($3='mine' AND assigned_to=$4) OR ($3='urgent' AND priority='urgent') OR ($3='unassigned' AND assigned_to='') OR ($3='unread' AND EXISTS(SELECT 1 FROM admin_dialog_msg_v1 m WHERE m.client_id=x.client_id AND m.role='user' AND m.id>x.read_through)))"""
+                count=await con.fetchval("SELECT COUNT(*) FROM ("+source+") x WHERE "+where,q,stage,filter,actor,timeout=5)
                 page=min(max(1,page),max(1,(count+29)//30))
-                rows=await con.fetch("""SELECT s.*,m.role,m.preview,m.media FROM (SELECT * FROM ("""+source+""") x WHERE """+where+"""
-                    ORDER BY updated_at DESC,client_id LIMIT 30 OFFSET $3) s LEFT JOIN LATERAL
+                rows=await con.fetch("""SELECT s.*,m.role,m.preview,m.media,(SELECT COUNT(*) FROM admin_dialog_msg_v1 u WHERE u.client_id=s.client_id AND u.role='user' AND u.id>s.read_through) AS unread FROM (SELECT * FROM ("""+source+""") x WHERE """+where+"""
+                    ORDER BY (priority='urgent') DESC,updated_at DESC,client_id LIMIT 30 OFFSET $5) s LEFT JOIN LATERAL
                     (SELECT role,CASE WHEN body LIKE 'data:%' THEN NULL ELSE left(body,120) END AS preview,
                      body LIKE 'data:%' AS media FROM admin_dialog_msg_v1 WHERE client_id=s.client_id ORDER BY id DESC LIMIT 1) m ON TRUE
-                     ORDER BY s.updated_at DESC,s.client_id""",q,stage,(page-1)*30,timeout=5)
-            return {"ok":True,"page":page,"limit":30,"total":count,"items":[{"client_id":r["client_id"],"email":service.current_email(r["client_id"]) or r["verified_email"],"stage":r["stage"],"online":service.online(r["client_id"]),"at":r["updated_at"].isoformat(),"preview":r["preview"],"media":r["media"],"role":r["role"]} for r in rows]}
+                     ORDER BY (s.priority='urgent') DESC,s.updated_at DESC,s.client_id""",q,stage,filter,actor,(page-1)*30,timeout=5)
+            return {"ok":True,"page":page,"limit":30,"total":count,"items":[{"client_id":r["client_id"],"email":service.current_email(r["client_id"]) or r["verified_email"],"stage":r["stage"],"online":service.online(r["client_id"]),"at":r["updated_at"].isoformat(),"preview":r["preview"],"media":r["media"],"role":r["role"],"unread":r["unread"],"priority":r["priority"],"assigned_to":r["assigned_to"]} for r in rows]}
         except Exception:
             return unavailable()
 
@@ -169,6 +177,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":profile,
                     "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
                     "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
+                    "priority":d["priority"] if d else "normal","assigned_to":d["assigned_to"] if d else "",
                     "more":len(rows)>50,"items":[message_row(r) for r in (rows[:50] if after else list(reversed(rows[:50])))]}
         except Exception:
             return unavailable()
@@ -253,6 +262,10 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             note=data.get("note","")
             place=data.get("reported_place","")
             version=data.get("version")
+            priority=data.get("priority")
+            assigned=data.get("assigned_to")
+            if priority is not None and priority not in ("normal","urgent"): raise ValueError()
+            if assigned is not None and (not isinstance(assigned,str) or len(assigned)>40): raise ValueError()
             if not valid_cid(cid) or stage not in ("open","resolved") or not isinstance(note,str) or len(note)>4000 or not isinstance(place,str) or len(place)>160 or type(version) is not int or not 0<=version<2147483647: raise ValueError()
         except (ValueError,TypeError,AttributeError):
             return err("Проверьте статус, заметку и местоположение")
@@ -262,10 +275,85 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
                 async with con.transaction():
                     if not await service.known(con,cid): return err("Диалог не найден",404)
                     await con.execute("INSERT INTO admin_dialog_v1(client_id,verified_email) VALUES($1,$2) ON CONFLICT DO NOTHING",cid,service.current_email(cid))
-                    row=await con.fetchrow("""UPDATE admin_dialog_v1 SET stage=$2,note=$3,reported_place=$4,version=version+1,updated_at=now()
-                        WHERE client_id=$1 AND version=$5 RETURNING version""",cid,stage,note.strip(),place.strip(),version)
+                    if assigned not in (None,"","owner"):
+                        if not await con.fetchval("SELECT to_regclass('public.admin_staff_v1') IS NOT NULL") or not await con.fetchval("SELECT 1 FROM admin_staff_v1 WHERE login=$1 AND role='support' AND enabled",assigned):
+                            return err("Оператор недоступен")
+                    row=await con.fetchrow("""UPDATE admin_dialog_v1 SET stage=$2,note=$3,reported_place=$4,priority=COALESCE($6,priority),assigned_to=COALESCE($7,assigned_to),version=version+1,updated_at=now()
+                        WHERE client_id=$1 AND version=$5 RETURNING version""",cid,stage,note.strip(),place.strip(),version,priority,assigned)
             if not row:return err("Карточка изменена другим оператором. Обновите её.",409)
             return {"ok":True,"version":row["version"]}
         except Exception:
             return unavailable()
+    @app.post("/api/admin/dialogs/read")
+    async def read(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            cid=data.get("client_id")
+            through=data.get("through")
+            if not valid_cid(cid) or type(through) is not int or not 0<through<=9223372036854775807: raise ValueError()
+        except (ValueError,TypeError,AttributeError): return err("Курсор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                # Bound cursor to an existing message of this conversation, never clear newer arrivals.
+                if not await con.fetchval("SELECT 1 FROM admin_dialog_msg_v1 WHERE client_id=$1 AND id=$2",cid,through): return err("Сообщение не найдено",404)
+                await con.execute("UPDATE admin_dialog_v1 SET read_through=GREATEST(read_through,$2) WHERE client_id=$1",cid,through)
+                return {"ok":True}
+        except Exception: return unavailable()
+
+    @app.get("/api/admin/dialogs/operators")
+    async def operators(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                rows=await con.fetch("SELECT login,display_name FROM admin_staff_v1 WHERE enabled AND role='support' ORDER BY display_name LIMIT 100") if await con.fetchval("SELECT to_regclass('public.admin_staff_v1') IS NOT NULL") else []
+            return {"ok":True,"items":[{"login":"owner","name":"Владелец"}]+[{"login":r["login"],"name":r["display_name"]} for r in rows]}
+        except Exception: return unavailable()
+
+    @app.get("/api/admin/dialogs/replies")
+    async def replies(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                rows=await con.fetch("SELECT id,title,body FROM admin_dialog_reply_v1 ORDER BY id LIMIT 100")
+            return {"ok":True,"items":[dict(r) for r in rows]}
+        except Exception: return unavailable()
+
+    @app.post("/api/admin/dialogs/replies")
+    async def add_reply(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            title=data.get("title","")
+            body=payload(data.get("body"))
+            if not isinstance(title,str) or not 1<=len(title.strip())<=80 or body.startswith("data:"): raise ValueError()
+        except (ValueError,TypeError,AttributeError): return err("Название и текст ответа")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                async with con.transaction():
+                    await con.execute("SELECT pg_advisory_xact_lock(601263140)")
+                    if await con.fetchval("SELECT COUNT(*) FROM admin_dialog_reply_v1")>=100: return err("Лимит 100 быстрых ответов",409)
+                    ident=await con.fetchval("INSERT INTO admin_dialog_reply_v1(title,body,created_by) VALUES($1,$2,$3) RETURNING id",title.strip(),body,getattr(request.state,"admin_actor","owner"))
+            return {"ok":True,"id":ident}
+        except Exception: return unavailable()
+
+    @app.post("/api/admin/dialogs/replies/delete")
+    async def delete_reply(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            ident=data.get("id")
+            if type(ident) is not int or not 0<ident<=9223372036854775807: raise ValueError()
+        except (ValueError,TypeError,AttributeError): return err("Идентификатор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                found=await con.fetchval("DELETE FROM admin_dialog_reply_v1 WHERE id=$1 RETURNING id",ident)
+            return {"ok":True} if found else err("Ответ не найден",404)
+        except Exception: return unavailable()
+
     return service
