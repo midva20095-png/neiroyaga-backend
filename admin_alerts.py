@@ -346,6 +346,27 @@ def install(app, check_admin, pool_getter, admin_page):
         except Exception:
             return unavailable()
 
+    @app.get("/api/admin/push/status")
+    async def push_status(request: Request):
+        if not check_admin(request):
+            return denied()
+        try:
+            pool = await alerts.pool()
+            async with pool.acquire(timeout=3) as con:
+                row = await con.fetchrow("""SELECT
+                  (SELECT COUNT(*) FROM admin_push_devices) AS devices,
+                  (SELECT COUNT(*) FROM admin_support_alerts WHERE seen_at IS NULL) AS unread,
+                  (SELECT COUNT(*) FROM admin_push_outbox_v1) AS queued,
+                  (SELECT COUNT(*) FROM admin_push_outbox_v1 WHERE attempts>0) AS attempted,
+                  (SELECT EXISTS(SELECT 1 FROM admin_push_identity WHERE id=1)) AS key_ready,
+                  (SELECT MIN(a.created_at) FROM admin_push_outbox_v1 o JOIN admin_support_alerts a ON a.id=o.alert_id) AS oldest
+                """, timeout=3)
+            return {"ok": True, "devices": row["devices"], "unread": row["unread"],
+                    "queued": row["queued"], "attempted": row["attempted"], "key_ready": row["key_ready"],
+                    "oldest": row["oldest"].isoformat() if row["oldest"] else None}
+        except Exception:
+            return unavailable()
+
     @app.get("/api/admin/push/key")
     async def key(request: Request):
         if not check_admin(request):
