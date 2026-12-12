@@ -266,13 +266,15 @@ def install(app, check_admin, pool_getter, admin_page):
         return Response(icon_png(size), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/admin/alerts")
-    async def list_alerts(request: Request):
+    async def list_alerts(request: Request, summary: int = 0):
         if not check_admin(request):
             return denied()
         try:
             pool = await alerts.pool()
             async with pool.acquire() as con:
                 count = await con.fetchval("SELECT COUNT(*) FROM admin_support_alerts WHERE seen_at IS NULL")
+                if summary == 1:
+                    return {"ok": True, "unread": count}
                 rows = await con.fetch("SELECT id, client_id, kind, created_at, seen_at FROM admin_support_alerts ORDER BY id DESC LIMIT 100")
             return {"ok": True, "unread": count, "items": [
                 {"id": r["id"], "client_id": r["client_id"], "kind": r["kind"],
