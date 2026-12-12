@@ -8,14 +8,30 @@ permissions:
 jobs:
   admin-tests:
     runs-on: ubuntu-latest
+    env:
+      ADMIN_CI_POSTGRES: '1'
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: admin_ci
+          POSTGRES_PASSWORD: admin_ci
+          POSTGRES_DB: admin_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin_ci -d admin_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install fastapi httpx pillow 'pywebpush>=2.0,<3'
-      - run: python -m py_compile main.py admin_alerts.py
-      - run: python -m unittest test_admin_alerts test_admin_hub -v
+      - run: pip install fastapi httpx pillow asyncpg 'pywebpush>=2.0,<3'
+      - run: python -m py_compile main.py admin_alerts.py admin_security.py
+      - run: python -m unittest test_admin_alerts test_admin_security test_admin_hub -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
