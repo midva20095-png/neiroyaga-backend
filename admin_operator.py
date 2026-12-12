@@ -65,7 +65,7 @@ def payload(value):
         if not raw or len(raw)>6*1024*1024:
             raise ValueError("media size")
         return value
-    if len(value)>3000 or value.startswith(("SYSTEM_","CLIENT_")):
+    if len(value)>3000 or value.strip().startswith(("SYSTEM_","CLIENT_","data:")):
         raise ValueError("message")
     return value.strip()
 
