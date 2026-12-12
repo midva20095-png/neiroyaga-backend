@@ -78,13 +78,14 @@ MSG_COLS="""id,role,actor,CASE WHEN body LIKE 'data:%' THEN NULL ELSE body END A
  WHEN body LIKE 'data:%' THEN 'other' ELSE NULL END AS media,state,read_at,created_at"""
 
 class OperatorChat:
-    def __init__(self,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
+    def __init__(self,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None,site_account_id=None):
         self.pool_getter=pool_getter
         self.connections=connections
         self.deliver=deliver
         self.deliver_tagged=deliver_tagged
         self.db_ready=db_ready
         self.account_id=account_id
+        self.site_account_id=site_account_id
         self.ready_pool=None
         self.lock=asyncio.Lock()
 
@@ -101,7 +102,24 @@ class OperatorChat:
         return pool
 
     def verified(self,client_id,email):
-        return email if email and client_id.startswith("acc_") and self.account_id(email)==client_id else None
+        if not email or not client_id.startswith("acc_"):
+            return None
+        if self.account_id(email)==client_id or (self.site_account_id and self.site_account_id(email)==client_id):
+            return email
+        return None
+
+    async def remember_account(self,cid,email):
+        """Remember a verified account on reconnect to an existing conversation."""
+        email=self.verified(cid,email)
+        if not email:
+            return
+        pool=await self.pool()
+        async with pool.acquire(timeout=3) as con:
+            if not await self.known(con,cid):
+                return
+            await con.execute("""INSERT INTO admin_dialog_v1(client_id,verified_email)
+                VALUES($1,$2) ON CONFLICT(client_id) DO UPDATE
+                SET verified_email=COALESCE(admin_dialog_v1.verified_email,EXCLUDED.verified_email)""",cid,email,timeout=3)
 
     async def capture(self,client_id,body,role="user",email=None,actor="",state="received",geo=None):
         if not valid_cid(client_id) or not isinstance(body,str) or len(body)>MAX_BODY:
@@ -209,8 +227,8 @@ class OperatorChat:
     def current_email(self,cid):
         return self.verified(cid,(self.connections().get(cid) or {}).get("email"))
 
-def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
-    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged)
+def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None,site_account_id=None):
+    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged,site_account_id)
     def err(message,status=400):
         return JSONResponse({"ok":False,"error":message},status_code=status)
     def denied():
