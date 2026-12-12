@@ -1433,8 +1433,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       if(busy||!selected||stage==='resolved')return;
       var body=attachment||el('dialogText').value.trim();if(!body)return;
       var cid=selected,seq=detailSeq;busy=true;el('dialogSend').disabled=true;el('dialogSendState').textContent='Отправка…';
-      if(!pending||pending.cid!==cid||pending.body!==body)pending={cid:cid,body:body,id:crypto.randomUUID()};
-      try{var r=await api('/api/admin/dialogs/send',{client_id:cid,request_id:pending.id,body:body});if(!r.ok)throw Error(r.error);
+      try{
+        if(!pending||pending.cid!==cid||pending.body!==body){var bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;var h=Array.from(bytes,function(v){return v.toString(16).padStart(2,'0');}).join('');pending={cid:cid,body:body,id:h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)};}var r=await api('/api/admin/dialogs/send',{client_id:cid,request_id:pending.id,body:body});if(!r.ok)throw Error(r.error);
         if(!alive()||seq!==detailSeq)return;pending=null;if(attachment){resetAttachment();}else el('dialogText').value='';el('dialogSendState').textContent=states[r.state]||'Отправлено';await loadDetail(false,0);await loadList(page,true);
       }catch(e){if(alive()&&seq===detailSeq)el('dialogSendState').textContent=(e.message||'Ошибка')+'. Повтор с неизменённым текстом использует тот же ID.';}
       finally{busy=false;if(alive())el('dialogSend').disabled=stage==='resolved';}
