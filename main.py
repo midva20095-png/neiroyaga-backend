@@ -1839,6 +1839,11 @@ except Exception as e:
     print(f"Admin PWA registration unavailable: {type(e).__name__}")
 
 
+# Administrative CRM and financial reporting; no public API or billing changes.
+from admin_business import install as _install_admin_business
+_admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows())
+
+
 @app.post("/api/admin/code")
 async def admin_code():
     if not (TG_BOT_TOKEN and TG_ADMIN_CHAT and APP_SECRET):
