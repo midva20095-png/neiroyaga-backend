@@ -216,6 +216,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     hall: 'Общий чат ленты.',
     promo: 'Коды на кредиты и бонус к пополнению.',
     support: 'Входящие обращения, уведомления и подключённые устройства.',
+    cases: 'Архив v2, внутренние статусы и заметки по обращениям.',
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
     security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
@@ -298,7 +299,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function main() {
     if (location.hash === '#support') S.tab = 'support';
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -330,7 +331,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -984,7 +985,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     return html;
   }
   function blankTpl() {
-    return { id: '', title: '', desc: '', image: '', price: 10, prompt: '', fields: '', cats: '', formats: '', model: 'nanobanana', trend: false, vip: false, active: true, sort: 0, fresh: true };
+    return { id: '', title: '', desc: '', image: '', price: 10, prompt: '', fields: '', cats: '', formats: '', model: 'nanobanana', trend: false, vip: false, active: false, sort: 0, fresh: true };
   }
   function tplPayload(p, extra) {
     var body = {
@@ -995,6 +996,13 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     if (extra) Object.keys(extra).forEach(function (k) { body[k] = extra[k]; });
     return body;
   }
+  function rememberTplForm(){
+    if(!document.getElementById('tid'))return;
+    var t=S.tplForm||blankTpl(),v=function(id){return document.getElementById(id).value;},on=function(id){return document.getElementById(id).checked;};
+    Object.assign(t,{id:v('tid'),title:v('ttitle'),desc:v('tdesc'),prompt:v('tprompt'),fields:v('tfields'),price:v('tprice'),model:v('tmodel'),formats:chosenSizes(),cats:v('tcats'),sort:v('tsort'),trend:on('ttrend'),vip:on('tvip'),active:on('tactive')});
+    if(!S.tplPhotoTouched&&(!t.image||/^https?:\/\//i.test(t.image)))t.image=v('timg').trim();
+    S.tplForm=t;
+  }
   function drawTpls() {
     var t = S.tplForm || blankTpl();
     var catsShown = String(t.cats || '').split(',').map(function (c) { return c.trim(); }).filter(function (c) { return c && c.toLowerCase() !== 'vip'; }).join(', ');
@@ -1003,6 +1011,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var published = S.rows.filter(function (p) { return p.active; }).length;
     var hidden = S.rows.length - published;
     var shown = S.rows.filter(function (p) {
+      var q=String(S.tplQuery||'').toLowerCase();
+      if(q&&!([p.title,p.id,p.cats,p.model].join(' ').toLowerCase().includes(q)))return false;
       if (S.tplShow === 'on') return !!p.active;
       if (S.tplShow === 'off') return !p.active;
       return true;
@@ -1035,13 +1045,14 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       (t.fresh ? '' : '<button class="ghost" id="tnew">Отмена</button>') + '</div></div>';
     h += '<div class="card"><h3>Шаблоны · ' + S.rows.length + '</h3>' +
       '<p class="dim" style="margin-top:0">На сайте ' + published + '. Скрыто ' + hidden + '.</p>' +
+      '<div class="admin-actions"><input class="in" id="tplQuery" style="max-width:340px" placeholder="Название, код, тема, модель" value="'+esc(S.tplQuery||'')+'"><button class="ghost" id="tplFind">Найти</button></div>'+
       '<div class="tabs" style="margin-bottom:12px"><button type="button" data-show="all"' + (S.tplShow === 'all' ? ' class="on"' : '') + '>Все</button>' +
       '<button type="button" data-show="on"' + (S.tplShow === 'on' ? ' class="on"' : '') + '>На сайте</button>' +
       '<button type="button" data-show="off"' + (S.tplShow === 'off' ? ' class="on"' : '') + '>Скрытые</button></div>' +
       (shown.length ? '<div class="gallery">' + shown.map(function (p) {
         var src = safeImg(p.image);
         return '<article class="tcard' + (p.active ? '' : ' off') + '">' +
-          (src ? '<img src="' + esc(src) + '" alt="">' : '<div class="ph"></div>') +
+          (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" alt="">' : '<div class="ph"></div>') +
           '<div class="tbody"><b>' + esc(p.title) + '</b><div style="margin:6px 0">' +
           (p.active ? '<span class="tag on">На сайте</span>' : '<span class="tag">Скрыт</span>') +
           (p.vip ? ' <span class="tag vip">VIP</span>' : '') +
@@ -1050,6 +1061,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
           '<div class="dim" style="font-size:12px;margin-top:4px">' + esc(modelName(p.model)) + ' · ' + esc(sizeLabel(p.formats)) + '</div>' +
           '<div class="dim" style="font-size:12px;margin-top:4px">' + esc(p.id) + '</div>' +
           '<div class="row" style="margin-top:8px"><button class="ghost" data-ed="' + esc(p.id) + '">Править</button>' +
+          '<button class="ghost" data-copy="' + esc(p.id) + '">Копировать</button>' +
           '<button class="ghost" data-pub="' + esc(p.id) + '">' + (p.active ? 'Скрыть' : 'На сайт') + '</button>' +
           '<button class="ghost danger" data-del="' + esc(p.id) + '">Удалить</button></div></div></article>';
       }).join('') + '</div>' : '<p class="dim">В этом списке пусто. Загрузите фото, напишите название и нажмите «Добавить шаблон».</p>') +
@@ -1059,6 +1071,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     if (file) file.onchange = function () { onTplPhoto(file); };
     var clear = document.getElementById('tclear');
     if (clear) clear.onclick = function () {
+      rememberTplForm();
       S.tplPhoto = '';
       S.tplPhotoTouched = true;
       if (S.tplForm) S.tplForm.image = '';
@@ -1068,12 +1081,14 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       b.onclick = function () { b.classList.toggle('on'); };
     });
     document.querySelectorAll('[data-show]').forEach(function (b) {
-      b.onclick = function () { S.tplShow = b.getAttribute('data-show') || 'all'; drawTpls(); };
+      b.onclick = function () { rememberTplForm(); S.tplShow = b.getAttribute('data-show') || 'all'; drawTpls(); };
     });
+    document.getElementById('tplFind').onclick=function(){rememberTplForm();S.tplQuery=document.getElementById('tplQuery').value.trim();drawTpls();};
+    document.getElementById('tplQuery').onkeydown=function(e){if(e.key==='Enter')document.getElementById('tplFind').click();};
     var newer = document.getElementById('tnew');
     if (newer) newer.onclick = function () { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; drawTpls(); };
     document.getElementById('tsave').onclick = function () {
-      var image = S.tplPhotoTouched ? (S.tplPhoto || '') : (document.getElementById('timg').value.trim() || t.image || '');
+      var image = S.tplPhotoTouched ? (S.tplPhoto || '') : (document.getElementById('timg').value.trim() || (/^https?:\/\//i.test(t.image||'')?'':t.image||''));
       var body = {
         id: document.getElementById('tid').value.trim(), title: document.getElementById('ttitle').value.trim(),
         desc: document.getElementById('tdesc').value.trim(), image: image,
@@ -1081,12 +1096,15 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         formats: chosenSizes(), sort: +document.getElementById('tsort').value,
         cats: document.getElementById('tcats').value.trim(), fields: document.getElementById('tfields').value,
         prompt: document.getElementById('tprompt').value, trend: document.getElementById('ttrend').checked,
-        vip: document.getElementById('tvip').checked, active: document.getElementById('tactive').checked
+        vip: document.getElementById('tvip').checked, active: document.getElementById('tactive').checked, create_only: !!t.fresh
       };
+      if(t.fresh&&S.rows.some(function(p){return p.id===body.id.toLowerCase();})){toast('Код уже занят');return;}
+      if(body.active&&(!t.active||t.fresh)&&!confirm('Опубликовать этот шаблон на сайте?'))return;
+      var save=this;save.disabled=true;
       api('/api/admin/templates', body).then(function (x) {
         toast(x.ok ? (body.active ? 'Шаблон на сайте' : 'Шаблон скрыт') : (x.error || 'Не получилось'));
-        if (x.ok) { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; siteTemplates(); }
-      });
+        if (x.ok && S.tab==='tpl'&&!S.user) { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; siteTemplates(); }
+      }).catch(function(){}).finally(function(){save.disabled=false;});
     };
     document.querySelectorAll('[data-ed]').forEach(function (b) {
       b.onclick = function () {
@@ -1099,11 +1117,21 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         window.scrollTo(0, 0);
       };
     });
+    document.querySelectorAll('[data-copy]').forEach(function(b){
+      b.onclick=function(){
+        var row=S.rows.find(function(p){return p.id===b.dataset.copy;});if(!row)return;
+        if(!confirm('Создать копию как скрытый черновик? Несохранённая форма будет заменена. Обложку добавьте отдельно.'))return;
+        S.tplForm=Object.assign({},row,{id:row.id.slice(0,28)+'-copy-'+Math.random().toString(36).slice(2,7),title:(row.title||'').slice(0,110)+' — копия',image:'',active:false,trend:false,fresh:true,runs:0});
+        S.tplPhoto='';S.tplPhotoTouched=false;drawTpls();document.getElementById('tid').scrollIntoView({block:'center'});
+      };
+    });
     document.querySelectorAll('[data-pub]').forEach(function (b) {
       b.onclick = function () {
         var id = b.getAttribute('data-pub');
         var row = S.rows.filter(function (p) { return p.id === id; })[0];
         if (!row) return;
+        if(!confirm(row.active?'Скрыть шаблон с сайта?':'Опубликовать шаблон на сайте?'))return;
+        rememberTplForm();
         api('/api/admin/templates', tplPayload(row, { active: !row.active })).then(function (x) {
           toast(x.ok ? (row.active ? 'Скрыт' : 'На сайте') : (x.error || 'Не получилось'));
           if (x.ok) siteTemplates();
@@ -1131,7 +1159,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       if (data.length > 700000) return fileToJpeg(file, 640, 0.66);
       return data;
     }).then(function (data) {
-      S.tplPhoto = data;
+      if(!input.isConnected||S.tab!=='tpl')return;
+      rememberTplForm();S.tplPhoto = data;
       S.tplPhotoTouched = true;
       drawTpls();
     }).catch(function (e) { toast(e.message || 'Не удалось прочитать фото'); });
@@ -1213,15 +1242,60 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       statusPush(devices.ok&&devices.items.some(function(d){return d.id===id;})?'Push подключён на этом устройстве. Проверьте тестовым уведомлением.':'Подписка не активна на сервере. Нажмите «Включить push» повторно.');
     }catch(e){statusPush('Не удалось проверить состояние подписки.');}
   }
+  var caseStages={new:'Новое',working:'В работе',waiting:'Ожидание',resolved:'Решено'};
+  function caseOptions(selected,all){
+    return (all?'<option value="">Все статусы</option>':'')+Object.keys(caseStages).map(function(k){return '<option value="'+k+'"'+(selected===k?' selected':'')+'>'+caseStages[k]+'</option>';}).join('');
+  }
+  function casesPage(){
+    view('<h2 class="admin-head">Архив обращений v2</h2><p class="admin-sub">Просмотр сохранённых сообщений. Статус обработки и заметки только для администратора. Ответы пока отправляются через действующий Telegram-бот; рабочий статус не закрывает чат клиента.</p><div class="card"><div class="row"><input class="in" id="caseQ" aria-label="Поиск обращений" placeholder="Номер обращения или идентификатор владельца" value="'+esc(S.caseQ||'')+'"><select class="in" id="caseStage">'+caseOptions(S.caseStage||'',true)+'</select><button class="btn" id="caseGo">Найти</button></div></div><div id="caseList"></div>');
+    var box=document.getElementById('caseList'),seq=0;
+    async function load(page){
+      var call=++seq;S.caseQ=document.getElementById('caseQ').value.trim();S.caseStage=document.getElementById('caseStage').value;
+      box.textContent='Загрузка…';
+      try{
+        var r=await api('/api/admin/support/cases?q='+encodeURIComponent(S.caseQ)+'&stage='+encodeURIComponent(S.caseStage)+'&page='+(page||1));
+        if(!box.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error);
+        S.casePage=r.page;
+        box.innerHTML=pages(r)+'<div class="card">'+(r.items.map(function(x){return '<div class="admin-device"><div><b>'+esc(x.owner_kind==='guest'?'Гость':'Клиент')+' · '+esc(caseStages[x.stage]||x.stage)+'</b><br><span class="dim">'+esc(x.owner_key)+' · '+esc(dt(x.at))+'<br>'+esc(x.id)+' · Чат: '+(x.chat_status==='closed'?'закрыт':'активен')+'</span></div><button class="ghost" data-case="'+esc(x.id)+'">Открыть</button></div>';}).join('')||'<p class="dim">Обращений не найдено.</p>')+'</div>';
+        document.getElementById('pgPrev').onclick=function(){load(r.page-1);};document.getElementById('pgNext').onclick=function(){load(r.page+1);};
+        box.querySelectorAll('[data-case]').forEach(function(b){b.onclick=function(){caseDetail(b.dataset.case);};});
+      }catch(e){if(box.isConnected&&seq===call)box.textContent=e.message||'Архив недоступен';}
+    }
+    document.getElementById('caseGo').onclick=function(){load(1);};
+    document.getElementById('caseQ').onkeydown=function(e){if(e.key==='Enter')load(1);};
+    document.getElementById('caseStage').onchange=function(){load(1);};load(S.casePage||1);
+  }
+  function caseDetail(id){
+    view('<button class="ghost" id="caseBack">← К обращениям</button><h2 class="admin-head">Карточка обращения</h2><div class="card" id="caseMeta">Загрузка…</div><div class="card" id="caseHistory"></div>');
+    document.getElementById('caseBack').onclick=casesPage;
+    var meta=document.getElementById('caseMeta'),historyBox=document.getElementById('caseHistory'),w=null,seq=0;
+    async function load(before){
+      var call=++seq;historyBox.textContent='Загрузка…';
+      try{
+        var r=await api('/api/admin/support/case/'+encodeURIComponent(id)+'?before='+(before||0));
+        if(!meta.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error);
+        if(!w){
+          w=r.workflow;
+          meta.innerHTML='<h3>'+esc(r.owner_key)+'</h3><p class="dim">'+esc(r.id)+' · '+(r.chat_status==='closed'?'Чат закрыт':'Чат активен')+'</p><label>Рабочий статус<select class="in" id="caseWorkStage">'+caseOptions(w.stage,false)+'</select></label><label>Внутренняя заметка<textarea class="in" rows="4" maxlength="4000" id="caseNote">'+esc(w.note)+'</textarea></label><div class="admin-actions"><button class="btn" id="caseSave">Сохранить</button><span id="caseMsg" role="status" class="dim"></span></div>';
+          document.getElementById('caseSave').onclick=async function(){var b=this,msg=document.getElementById('caseMsg');b.disabled=true;try{var x=await api('/api/admin/support/workflow',{case_id:id,stage:document.getElementById('caseWorkStage').value,note:document.getElementById('caseNote').value,version:w.version});if(!x.ok)throw Error(x.error);w=x.workflow;msg.textContent='Сохранено';}catch(e){msg.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
+        }
+        var roles={user:'Клиент',operator:'Оператор',system:'Система'};
+        historyBox.innerHTML='<h3>История сообщений</h3><p class="dim">Сохранённая история v2. Вложения отмечены, но не скачиваются в этом разделе.</p><div class="admin-actions"><button class="ghost" id="caseLatest">Последние</button><button class="ghost" id="caseOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+          (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сообщений в архиве нет.</p>');
+        document.getElementById('caseLatest').onclick=function(){load(0);};document.getElementById('caseOlder').onclick=function(){if(r.items.length)load(r.items[r.items.length-1].id);};
+      }catch(e){if(meta.isConnected&&seq===call){if(!w)meta.textContent='Обращение недоступно';historyBox.textContent=e.message||'Ошибка';}}
+    }load(0);
+  }
   function supportPage(){
     view('<h2 class="admin-head">Поддержка и уведомления</h2><p class="admin-sub">Новые обращения без вмешательства в переписку и доставку Telegram.</p>'+
-      '<div class="card" id="supportAlerts"></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
+      '<div class="admin-actions"><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
       '<p class="admin-help">iPhone / iPad (iOS 16.4+): откройте приложение в Safari, нажмите «Поделиться» → «На экран Домой», запустите его с иконки и включите push. Android: откройте в Chrome и выберите «Установить приложение» или «Добавить на главный экран». На компьютере используйте меню установки браузера.</p>'+
       (!location.pathname.startsWith('/admin/')?'<a class="btn" href="/admin/app/">Открыть устанавливаемую версию</a>':'<p class="dim">Вы находитесь в устанавливаемой версии. Для установки используйте кнопку «Приложение» или меню браузера.</p>')+
       '<div class="admin-status" id="pushStatus" role="status">Проверка устройства…</div>'+
       '<p class="admin-help">Уведомления содержат только факт нового обращения. Подписка сохраняется после выхода из админки; на общем устройстве отключите её. До 10 устройств.</p>'+
       '<div class="admin-actions"><button class="btn" id="enablePush">Включить push</button><button class="ghost" id="testPush">Проверить</button><button class="ghost danger" id="disablePush">Отключить на этом устройстве</button></div></div>'+
       '<div class="card" id="pushDevices"><p class="dim">Загрузка устройств…</p></div>');
+    document.getElementById('openArchive').onclick=function(){S.tab='cases';S.user=null;show();};
     renderAlertList();refreshAlerts(true);refreshDevices();inspectPush();
     var enable=document.getElementById('enablePush'), test=document.getElementById('testPush'), disable=document.getElementById('disablePush');
     if(!pushAvailable()){enable.disabled=true;test.disabled=true;disable.disabled=true;return;}
