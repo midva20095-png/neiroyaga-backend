@@ -313,6 +313,28 @@ body:has(#dialogShell) #view{position:relative;display:flex;flex-direction:colum
  #dialogShell .dialog-compose .ghost{min-height:32px;padding:4px 5px;font-size:11px}#dialogShell #dialogText{font-size:16px;height:52px;min-height:42px}#dialogShell #dialogSend{font-size:12px;min-height:34px;padding:6px 10px}
  #dialogExtra{top:65px;max-height:calc(100% - 68px)}#dialogClientInfo{max-height:28%}.dialog-profile-tabs .ghost{min-height:32px}
 }
+
+/* Fixed administrative application shell on every tab, not only the operator chat. */
+body:has(#app .top){min-height:0;height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:none}
+body:has(#app .top) #app{height:100%;min-height:0;overflow:hidden}
+body:has(#app .top) #view{min-width:0;min-height:0;overscroll-behavior:contain;scrollbar-width:thin}
+body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
+.admin-revision{font-size:10px;line-height:1.1;color:var(--mut);white-space:nowrap}
+@media(max-width:767px){
+ body:has(#app .top) #app{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);align-items:stretch;position:relative;padding:calc(6px + env(safe-area-inset-top,0px)) 6px calc(6px + env(safe-area-inset-bottom,0px));gap:5px}
+ body:has(#app .top) #app .top{grid-column:1;grid-row:1;position:relative;top:auto;flex:none;min-width:0;margin:0;padding:3px 0;gap:5px;background:var(--bg);z-index:21}
+ body:has(#app .top) #app .top h1{font-size:14px;flex:1 1 auto;min-width:0;padding:0}
+ body:has(#app .top) #app .top-links{width:auto;max-width:100%;min-width:0;flex:0 1 auto;justify-content:flex-end;flex-wrap:wrap;gap:4px;margin-left:auto;padding:0}
+ body:has(#app .top) #app .top-links .ghost{font-size:11px;padding:5px 7px;min-height:30px;white-space:nowrap}
+ body:has(#app .top) #hint{grid-column:1;grid-row:2;min-height:0;margin:0;padding:0 3px;font-size:11px;line-height:1.3;max-width:none}
+ body:has(#dialogShell) #hint{display:none}
+ body:has(#app .top) #view{grid-column:1;grid-row:3;align-self:stretch;height:auto;width:100%;max-height:none;min-height:0;padding:0;overflow:auto;position:relative}
+ body:has(#app .top):has(#dialogShell) #view{display:flex;overflow:hidden;overflow:clip}
+ body:has(#app .top) #adminnav.open{display:flex;position:relative;grid-column:1;grid-row:3;align-self:stretch;inset:auto;width:100%;max-height:none;min-height:0;margin:0;overflow:auto;z-index:20;background:#1b112b;box-shadow:0 10px 30px #000b}
+ body:has(#app .top) #adminnav:not(.open){display:none}
+ body:has(#app .top) #adminnav.open~#view{visibility:hidden}
+ .admin-revision{font-size:9px}
+}
 </style>
 </head>
 <body>
@@ -443,7 +465,7 @@ body:has(#dialogShell) #view{position:relative;display:flex;flex-direction:colum
       } finally {b.disabled=false;}
     };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
-    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;document.querySelector('.top-links').prepend(roleTitle);
+    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;roleTitle.appendChild(Object.assign(document.createElement('small'),{className:'admin-revision',textContent:' · UI 2026.12.13.1'}));document.querySelector('.top-links').prepend(roleTitle);
     if(adminRole!=='owner'){nav.querySelectorAll('[data-t]').forEach(function(b){if(!(roleTabs[adminRole]||[]).includes(b.dataset.t))b.remove();});nav.querySelectorAll('.nav-label').forEach(function(x){x.remove();});document.getElementById('quickSupport').hidden=true;document.getElementById('installApp').hidden=true;document.querySelector('.top-links a[href="/admins"]').hidden=true;}
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
@@ -461,6 +483,7 @@ body:has(#dialogShell) #view{position:relative;display:flex;flex-direction:colum
     show(); if(adminRole==='owner')startAlerts();
   }
   function show() {
+    var currentView=document.getElementById('view');if(currentView)currentView.scrollTop=0;
     app.querySelectorAll('[data-t]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-t') === S.tab); });
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
@@ -468,7 +491,7 @@ body:has(#dialogShell) #view{position:relative;display:flex;flex-direction:colum
     if (S.user) return userView(S.user);
     if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
-  function view(h) { document.getElementById('view').innerHTML = h; }
+  function view(h) { var v=document.getElementById('view');v.innerHTML=h;if(v.querySelector('#dialogShell'))v.scrollTop=0; }
   function lockStaffControls(){
     if(adminRole==='owner')return;
     var selectors=adminRole==='moderator'?'#hclear,#fclear,#cclear,[data-hpurge],[data-fpurge],[data-cpurge],[data-hban],[data-unban],[data-ban],[data-boost],[data-bl],[data-bv]':adminRole==='finance'?'#expenseSave,[data-void],.costSave,[data-u]':'';
