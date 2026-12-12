@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS admin_push_identity (
     id INTEGER PRIMARY KEY CHECK (id=1), private_key TEXT NOT NULL,
     public_key TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS admin_push_outbox_v1 (
+    alert_id BIGINT NOT NULL REFERENCES admin_support_alerts(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL REFERENCES admin_push_devices(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    due_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY(alert_id,device_id)
+);
+CREATE INDEX IF NOT EXISTS admin_push_outbox_due ON admin_push_outbox_v1(due_at);
 """
 MANIFEST = {
     "id": APP_URL, "name": "НейроЯга AI — админка сайта",
@@ -175,8 +183,8 @@ class AdminAlerts:
         self.pool_getter = pool_getter
         self.ready_pool = None
         self.schema_lock = asyncio.Lock()
-        self.queue = asyncio.Queue(maxsize=256)
         self.task = None
+        self.wakeup = asyncio.Event()
 
     async def pool(self):
         pool = self.pool_getter()
@@ -190,15 +198,25 @@ class AdminAlerts:
                     self.ready_pool = pool
         return pool
 
-    def enqueue(self, client_id, body):
-        # Never store message contents or email in push notifications.
+    async def capture(self, client_id, body):
+        # Save metadata and delivery jobs atomically before returning to the old bridge.
         kind = "photo" if body.startswith("data:image") else "voice" if body.startswith("data:audio") else "text"
-        try:
-            self.queue.put_nowait((client_id, kind))
-            if self.task is None or self.task.done():
-                self.task = asyncio.create_task(self.drain())
-        except Exception:
-            log.warning("Admin support alert queue unavailable")
+        pool = await self.pool()
+        async with pool.acquire() as con:
+            async with con.transaction():
+                alert_id = await con.fetchval("INSERT INTO admin_support_alerts(client_id,kind) VALUES($1,$2) RETURNING id", client_id, kind)
+                await con.execute("INSERT INTO admin_push_outbox_v1(alert_id,device_id) SELECT $1,id FROM admin_push_devices", alert_id)
+        self.kick()
+
+    def kick(self):
+        self.wakeup.set()
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self.drain())
+
+    async def close(self):
+        if self.task and not self.task.done():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
 
     async def identity(self, con, create=False):
         row = await con.fetchrow("SELECT private_key, public_key FROM admin_push_identity WHERE id=1")
@@ -209,37 +227,64 @@ class AdminAlerts:
         return row
 
     async def drain(self):
-        while True:
-            try:
-                client_id, kind = self.queue.get_nowait()
-            except asyncio.QueueEmpty:
-                return
-            try:
+        # No periodic database queries when the outbox is empty. Resume on startup
+        # and on incoming events. Each device has a bounded retry schedule.
+        try:
+            while True:
+                self.wakeup.clear()
                 pool = await self.pool()
                 async with pool.acquire() as con:
-                    await con.execute("INSERT INTO admin_support_alerts(client_id,kind) VALUES($1,$2)", client_id, kind)
-                    # Retain a limited notification log; original support data is untouched.
-                    await con.execute("DELETE FROM admin_support_alerts WHERE seen_at IS NOT NULL AND created_at < now() - interval '90 days'")
-                    key = await self.identity(con)
-                    devices = await con.fetch("SELECT id, endpoint, p256dh, auth FROM admin_push_devices LIMIT 10") if key else []
-                if devices:
-                    results = await asyncio.gather(*[
-                        asyncio.to_thread(send_push, dict(d), key["private_key"]) for d in devices
-                    ])
-                    expired = [d["id"] for d, result in zip(devices, results) if result == "expired"]
-                    if expired:
-                        async with pool.acquire() as con:
-                            await con.execute("DELETE FROM admin_push_devices WHERE id=ANY($1::text[])", expired)
-                    if "failed" in results:
-                        log.warning("Admin push delivery failed for %d device(s)", results.count("failed"))
-            except Exception:
-                log.warning("Admin support alert could not be persisted or delivered")
-            finally:
-                self.queue.task_done()
+                    async with con.transaction():
+                        await con.execute("DELETE FROM admin_push_outbox_v1 o USING admin_support_alerts a WHERE a.id=o.alert_id AND (a.created_at < now()-interval '5 minutes' OR o.attempts>=3)")
+                        await con.execute("DELETE FROM admin_support_alerts WHERE created_at < now()-interval '90 days' AND seen_at IS NOT NULL")
+                        key = await self.identity(con)
+                        if not key:
+                            return
+                        jobs = await con.fetch("""SELECT o.alert_id,o.device_id,o.attempts,d.endpoint,d.p256dh,d.auth
+                            FROM admin_push_outbox_v1 o JOIN admin_push_devices d ON d.id=o.device_id
+                            WHERE o.due_at<=now() ORDER BY o.due_at LIMIT 10 FOR UPDATE OF o SKIP LOCKED""")
+                        for job in jobs:
+                            # Lease before sending; a crash can retry, not silently lose the job.
+                            await con.execute("UPDATE admin_push_outbox_v1 SET attempts=attempts+1,due_at=now()+CASE WHEN attempts=0 THEN interval '30 seconds' ELSE interval '120 seconds' END WHERE alert_id=$1 AND device_id=$2", job["alert_id"], job["device_id"])
+                    if not jobs:
+                        delay = await con.fetchval("SELECT EXTRACT(EPOCH FROM MIN(due_at)-now())::float8 FROM admin_push_outbox_v1")
+                if jobs:
+                    results = await asyncio.gather(*[asyncio.to_thread(send_push, dict(job), key["private_key"]) for job in jobs])
+                    async with pool.acquire() as con:
+                        for job, result in zip(jobs, results):
+                            if result == "expired":
+                                await con.execute("DELETE FROM admin_push_devices WHERE id=$1", job["device_id"])
+                            elif result == "sent" or job["attempts"]>=2:
+                                await con.execute("DELETE FROM admin_push_outbox_v1 WHERE alert_id=$1 AND device_id=$2", job["alert_id"], job["device_id"])
+                            if result == "failed":
+                                log.warning("Admin push attempt failed")
+                    continue
+                if delay is None:
+                    if self.wakeup.is_set():
+                        continue
+                    return
+                try:
+                    await asyncio.wait_for(self.wakeup.wait(), timeout=max(0.25, min(float(delay), 120.0)))
+                except asyncio.TimeoutError:
+                    pass
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Admin push outbox unavailable; pending jobs remain in PostgreSQL")
 
 
 def install(app, check_admin, pool_getter, admin_page):
     alerts = AdminAlerts(pool_getter)
+
+    @app.on_event("startup")
+    async def resume_admin_push():
+        # Only after the site's existing DB startup has run.
+        if pool_getter() is not None:
+            alerts.kick()
+
+    @app.on_event("shutdown")
+    async def stop_admin_push():
+        await alerts.close()
 
     def denied():
         return JSONResponse({"ok": False, "error": "Войдите в админку"}, status_code=401)
