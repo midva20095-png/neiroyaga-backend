@@ -284,6 +284,46 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             return {"ok":True,"version":row["version"]}
         except Exception:
             return unavailable()
+    @app.get("/api/admin/dialogs/search")
+    async def search(request:Request,q:str="",client_id:str="",before:int=0):
+        if not check_admin(request): return denied()
+        q=q.strip()
+        if not 2<=len(q)<=120 or (client_id and not valid_cid(client_id)) or not 0<=before<=9223372036854775807:
+            return err("Введите от 2 до 120 символов")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                rows=await con.fetch("""SELECT m.id,m.client_id,m.role,m.actor,left(m.body,600) AS text,m.created_at,d.verified_email
+                    FROM admin_dialog_msg_v1 m JOIN admin_dialog_v1 d ON d.client_id=m.client_id
+                    WHERE ($1='' OR m.client_id=$1) AND ($2::bigint=0 OR m.id<$2)
+                    AND m.body NOT LIKE 'data:%' AND position(lower($3) in lower(m.body))>0
+                    ORDER BY m.id DESC LIMIT 31""",client_id,before,q,timeout=5)
+            return {"ok":True,"more":len(rows)>30,"items":[{"id":r["id"],"client_id":r["client_id"],"email":r["verified_email"],"role":r["role"],"actor":r["actor"],"text":r["text"],"at":r["created_at"].isoformat()} for r in rows[:30]]}
+        except Exception: return unavailable()
+
+    @app.get("/api/admin/dialogs/metrics")
+    async def metrics(request:Request,days:int=7):
+        if not check_admin(request): return denied()
+        if days not in (1,7,30): return err("Период")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                overview=await con.fetchrow("""SELECT COUNT(*) FILTER (WHERE stage='open') AS opened,
+                    COUNT(*) FILTER (WHERE stage='resolved') AS resolved,
+                    COUNT(*) FILTER (WHERE stage='open' AND assigned_to='') AS unassigned,
+                    COUNT(*) FILTER (WHERE stage='open' AND priority='urgent') AS urgent
+                    FROM admin_dialog_v1""",timeout=5)
+                totals=await con.fetchrow("""SELECT COUNT(*) FILTER (WHERE role='user') AS incoming,
+                    COUNT(*) FILTER (WHERE role='operator') AS outgoing,
+                    COUNT(DISTINCT client_id) AS active_dialogs
+                    FROM admin_dialog_msg_v1 WHERE created_at>=now()-$1::int*interval '1 day'""",days,timeout=5)
+                rows=await con.fetch("""SELECT actor,COUNT(*) AS replies,COUNT(DISTINCT client_id) AS dialogs,
+                    COUNT(*) FILTER (WHERE state IN ('unknown','pending')) AS uncertain
+                    FROM admin_dialog_msg_v1 WHERE role='operator' AND created_at>=now()-$1::int*interval '1 day'
+                    GROUP BY actor ORDER BY replies DESC,actor LIMIT 101""",days,timeout=5)
+            return {"ok":True,"days":days,"overview":dict(overview),"totals":dict(totals),"operators":[dict(r) for r in rows]}
+        except Exception: return unavailable()
+
     @app.post("/api/admin/dialogs/close-live")
     async def close_live(request:Request):
         if not check_admin(request): return denied()
