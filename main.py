@@ -1466,17 +1466,34 @@ async def _support_forward(client_id: str, data: str):
                               int(msg_id), client_id)
 
 
-async def _support_deliver(client_id: str, payload: str) -> bool:
+async def _support_deliver(client_id: str, payload: str, operator_message_id: int = None) -> bool:
     """Ответ владельца → клиенту на сайте. Если клиента нет на сайте — в очередь (в базе)."""
     if client_id.startswith("acc_"):
         await _support_save(client_id, "admin", payload)
     c = support_conns.get(client_id)
     if c:
         try:
-            await c["ws"].send_text(payload)
+            if operator_message_id is not None and c.get("operator_v1"):
+                # Only negotiated clients get a tagged message. Legacy clients get the original payload.
+                import secrets as _op_secrets
+                nonce = _op_secrets.token_urlsafe(24)
+                receipts = c.setdefault("operator_receipts", {})
+                now = time.monotonic()
+                for mid, receipt in list(receipts.items()):
+                    if receipt[1] < now:
+                        receipts.pop(mid, None)
+                while len(receipts) >= 100:
+                    receipts.pop(next(iter(receipts)))
+                receipts[operator_message_id] = (nonce, now + 1800)
+                await c["ws"].send_text("SYSTEM_OP_MESSAGE:" + json.dumps({
+                    "id": operator_message_id, "nonce": nonce, "body": payload
+                }, ensure_ascii=False, separators=(",", ":")))
+            else:
+                await c["ws"].send_text(payload)
             return True
         except Exception:
-            support_conns.pop(client_id, None)
+            if support_conns.get(client_id) is c:
+                support_conns.pop(client_id, None)
     if db_ready() and not client_id.startswith("acc_"):  # для кабинета ответ уже в истории
         async with db_pool.acquire() as con:
             await con.execute("INSERT INTO support_queue(client_id, payload) VALUES($1,$2)", client_id, payload)
@@ -1499,6 +1516,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", "")}
     await websocket.send_text("SYSTEM_CONNECTED")
+    await websocket.send_text("SYSTEM_OP_READY:1")
     if db_ready():  # отдаём ответы, которые пришли, пока клиента не было
         async with db_pool.acquire() as con:
             rows = await con.fetch("DELETE FROM support_queue WHERE client_id=$1 RETURNING id, payload", client_id)
@@ -1510,6 +1528,16 @@ async def support_ws(websocket: WebSocket, client_id: str):
     try:
         while True:
             data = await websocket.receive_text()
+            if data.startswith("SYSTEM_OP_"):
+                # Protocol traffic has its own small connection-local budget.
+                c = support_conns.get(client_id)
+                if c and c.get("ws") is websocket:
+                    now_control = time.monotonic()
+                    window = [t for t in c.get("operator_control_rate", []) if now_control-t < 60]
+                    if len(window) < 90:
+                        c["operator_control_rate"] = window + [now_control]
+                        await _admin_operator.control(client_id, websocket, data)
+                continue
             now = time.time()
             win = [t for t in _support_rate.get(client_id, []) if now - t < 60]
             if len(win) >= SUPPORT_RATE:
@@ -1861,7 +1889,7 @@ _admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lam
 from admin_support import install as _install_admin_support
 _admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
 from admin_operator import install as _install_admin_operator
-_admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id)
+_admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id, deliver_tagged=_support_deliver)
 
 
 @app.post("/api/admin/code")
