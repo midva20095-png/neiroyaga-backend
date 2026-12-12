@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>НейроЯга · Админ-панель</title>
+<link rel="manifest" href="/admin/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/admin/icon/180.png">
+<meta name="theme-color" content="#0b0614">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 *{box-sizing:border-box}
 :root{--bg:#0b0614;--p1:#140c24;--p2:#1c1233;--tx:#f3efff;--mut:#a79cc4;--ln:rgba(255,255,255,.08);--ln2:rgba(255,255,255,.14);--cy:#00d4ff;--pu:#9d4dff;--pk:#ff2ec4;--ok:#3ee08f;--grad:linear-gradient(135deg,#00d4ff,#9d4dff 50%,#ff2ec4)}
@@ -139,6 +144,62 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   body:has(#app .top) .tabs.desk button{width:auto}
   body:has(#app .top) #hint,body:has(#app .top) #view{width:100%;overflow:visible;max-height:none;padding-right:0;min-height:0;display:block}
 }
+
+/* Admin workspace: responsive, without touching the public site's styles. */
+:root{color-scheme:dark}
+button:focus-visible,a:focus-visible{outline:2px solid var(--cy);outline-offset:3px}
+body:has(#app .top) .wrap{max-width:1600px;grid-template-columns:244px minmax(0,1fr);gap:10px 20px}
+body:has(#app .top) .tabs.desk{padding:8px 10px 16px}
+.nav-label{color:var(--mut);font-size:11px;font-weight:800;letter-spacing:.08em;padding:12px 10px 4px;text-transform:uppercase}
+.tabs.desk .nav-label:first-child{padding-top:2px}
+.tabs.desk button{min-height:40px}
+.admin-count{margin-left:auto;min-width:24px;padding:2px 6px;text-align:center;background:#cf377b;color:white;border-radius:10px;font-size:11px}
+.admin-count[hidden]{display:none!important}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.admin-head{margin:0 0 12px;font-size:21px;letter-spacing:-.02em}
+.admin-sub{margin:0 0 14px;color:var(--mut)}
+.admin-status{padding:12px 14px;border:1px solid var(--ln2);border-radius:12px;background:var(--p1);margin:8px 0}
+.admin-help{font-size:13px;line-height:1.65;color:var(--mut)}
+.admin-table{min-width:520px}
+.admin-navtoggle{display:none}
+.admin-notify{position:relative}
+.admin-dot{display:inline-block;margin-left:6px;min-width:20px;border-radius:10px;background:#cf377b;color:#fff;padding:0 5px;font-size:11px}
+.admin-dot[hidden]{display:none}
+.admin-graph{min-width:0;overflow:hidden}
+.admin-graph svg{display:block;width:100%;height:auto}
+.admin-device{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--ln)}
+.admin-device:last-child{border-bottom:0}
+body:has(#app .top) #hint{padding-right:0;padding-top:14px;max-width:50%;font-size:13px}
+body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
+@media(max-width:1100px){body:has(#app .top) #hint{max-width:42%}body:has(#app .top) .top-links{max-width:58%}}
+@media(max-width:767px){
+ body:has(#app .top) .wrap{display:flex;flex-direction:column;gap:10px;padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(24px + env(safe-area-inset-bottom,0px));min-height:100dvh}
+ body:has(#app .top) .top{position:sticky;top:0;z-index:5;background:var(--bg);width:100%;padding:8px 0;overflow:visible;flex-wrap:wrap}
+ body:has(#app .top) .top h1{white-space:normal;flex:1;min-width:110px;font-size:16px}
+ body:has(#app .top) .top h1::after{display:none}
+ body:has(#app .top) .top-links{max-width:100%;padding:0;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+ body:has(#app .top) .top-links .ghost{padding:8px;font-size:12px}
+ .admin-navtoggle{display:inline-block}
+ body:has(#app .top) .tabs.desk{display:none;flex-direction:column;width:100%;max-height:65dvh;overflow:auto;padding:8px;gap:2px;white-space:normal}
+ body:has(#app .top) .tabs.desk.open{display:flex}
+ body:has(#app .top) .tabs.desk button{width:100%;min-height:44px}
+ body:has(#app .top) #hint{max-width:100%;padding:4px 0}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .kpi{min-width:0;padding:12px;min-height:88px}
+ .kpi::before{display:none}
+ .kpi b{font-size:20px;overflow-wrap:anywhere}
+ .card{padding:12px;border-radius:14px}
+ .row .in{min-width:110px}
+ .in{font-size:16px}
+ .ghost,.btn{min-height:40px}
+ .admin-device{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+[hidden]{display:none!important}
+ .admin-device>div,.two>label,.row>label{min-width:0;overflow-wrap:anywhere}
+.admin-device>div{flex:1}
+#view{overflow-wrap:anywhere}
+@media(max-width:767px){body:has(#app .top) .top-links{width:100%;justify-content:flex-start;margin-left:0}body:has(#app .top) .top h1{flex-basis:100%;overflow-wrap:anywhere}.gallery{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}.admin-actions .in{min-width:0}.card .two{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -158,7 +219,14 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
     models: 'Галочка показывает модель в чате на сайте. Снятая галочка убирает её и не даёт запустить.',
     forum: 'Работы людей в ленте. Скрыть убирает с сайта, стереть удаляет совсем.',
     hall: 'Общий чат ленты.',
-    promo: 'Коды на кредиты и бонус к пополнению.'
+    promo: 'Коды на кредиты и бонус к пополнению.',
+    support: 'Входящие обращения, уведомления и подключённые устройства.',
+    cases: 'Архив v2, внутренние статусы и заметки по обращениям.',
+    finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
+    system: 'Проверка связи с базой данных и настройки действующего сайта.',
+    security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
+    expenses: 'Учёт оплаченных расходов и разница с зарегистрированными поступлениями.',
+    costs: 'Расчёт экономики модели на основе введённых вами затрат и курса кредита.'
   };
   var CAT = { chat: '💬 Чат', image: '🎨 Картинки', template: '✨ Шаблоны', video: '🎬 Видео', audio: '🎵 Музыка', storage: '💾 Хранилище', other: '• Прочее' };
   var SIZES = [['1:1', 'Квадрат'], ['4:5', 'Пост'], ['3:4', 'Портрет'], ['9:16', 'Сторис'], ['4:3', 'Альбом'], ['16:9', 'Широкий']];
@@ -168,23 +236,45 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   function dt(iso) { if (!iso) return '—'; var d = new Date(iso); return d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   var tt; function toast(t) { var el = document.getElementById('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(function () { el.classList.remove('on'); }, 3500); }
 
+  var pendingWrites = new Map();
   function api(path, body) {
-    var opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': T } };
+    var requestToken=T;
+    var opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': requestToken }, cache:'no-store' };
     if (body) opt.body = JSON.stringify(body);
-    return fetch(path, opt).then(function (r) {
-      if (r.status === 401) { T = ''; sessionStorage.removeItem('ny_admin'); login(); throw new Error('auth'); }
-      return r.json();
-    });
+    var key = body ? requestToken + '\n' + path + '\n' + opt.body : null;
+    if (key && pendingWrites.has(key)) return pendingWrites.get(key);
+    var request = fetch(path, opt).then(function (r) {
+      if(T!==requestToken)throw new Error('stale-session');
+      if (r.status === 401) { T = ''; sessionStorage.removeItem('ny_admin'); stopAlerts(); login('Сессия закончилась. Войдите снова.'); throw new Error('auth'); }
+      return r.json().then(function (data) {
+        if(T!==requestToken)throw new Error('stale-session');
+        if (!r.ok && r.status >= 500) toast(data.error || 'Сервис временно недоступен');
+        return data;
+      });
+    }).catch(function (e) {
+      if (e.message !== 'auth' && e.message !== 'stale-session') toast('Не удалось связаться с сервером. Попробуйте ещё раз.');
+      throw e;
+    }).finally(function () { if (key) pendingWrites.delete(key); });
+    if (key) pendingWrites.set(key, request);
+    return request;
   }
 
   /* ---------- вход ---------- */
+  var adminRole='owner', adminActor='owner';
+  var roleNames={owner:'Владелец',support:'Поддержка',moderator:'Модератор',finance:'Финансист'};
+  var roleTabs={support:['cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
   function login(msg) {
+    stopAlerts();
+    S={tab:'sum',q:'',user:null,period:'30',tplShow:'all',tplPhoto:'',tplPhotoTouched:false};
+    adminRole='owner';adminActor='owner';
+    alertState={unread:null,items:[],error:'',latest:0};
     app.innerHTML = '<div class="login card"><h2 style="margin:0 0 8px">🔐 Админ-панель <span style="background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent">НейроЯги</span></h2>' +
       '<p>Код для входа придёт в Telegram от бота поддержки.</p>' +
       '<button class="btn" id="getcode" style="width:100%">Получить код в Telegram</button>' +
       '<div id="codebox" style="display:none;margin-top:14px"><div class="secret"><input class="in code" id="code" type="password" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"><button type="button" class="eye" aria-label="Показать код" tabindex="-1"></button></div>' +
       '<button class="btn" id="enter" style="width:100%;margin-top:10px">Войти</button></div>' +
-      '<p id="lerr" style="color:#ff9fb8;min-height:20px">' + esc(msg || '') + '</p></div>';
+      '<p id="lerr" style="color:#ff9fb8;min-height:20px">' + esc(msg || '') + '</p><details><summary>Вход сотрудника</summary><div style="margin-top:12px"><label>Логин<input class="in" id="staffLogin" autocomplete="username"></label><label>Пароль<input class="in" id="staffPassword" type="password" autocomplete="current-password"></label><button class="btn" id="staffEnter">Войти как сотрудник</button><p id="staffLoginMsg" role="status"></p></div></details></div>';
+    document.getElementById('staffEnter').onclick=async function(){var b=this,m=document.getElementById('staffLoginMsg');b.disabled=true;try{var r=await fetch('/api/admin/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:document.getElementById('staffLogin').value.trim().toLowerCase(),password:document.getElementById('staffPassword').value})});var x=await r.json();if(!x.ok)throw Error(x.error);T=x.token;sessionStorage.setItem('ny_admin',T);main();}catch(e){m.textContent=e.message||'Ошибка входа';}finally{b.disabled=false;}};
     document.getElementById('getcode').onclick = function () {
       var b = this; b.disabled = true;
       fetch('/api/admin/code', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (r) {
@@ -196,12 +286,16 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       }).catch(function () { b.disabled = false; document.getElementById('lerr').textContent = 'Нет связи с сервером'; });
     };
     var enter = function () {
-      var c = document.getElementById('code').value.trim();
+      var c = document.getElementById('code').value.trim(), b = document.getElementById('enter');
+      if (b.disabled) return;
+      if (!/^\d{6}$/.test(c)) { document.getElementById('lerr').textContent = 'Введите 6 цифр'; return; }
+      b.disabled = true;
       fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) })
         .then(function (r) { return r.json(); }).then(function (r) {
           if (!r.ok) { document.getElementById('lerr').textContent = r.error || 'Неверный код'; return; }
           T = r.token; sessionStorage.setItem('ny_admin', T); main();
-        });
+        }).catch(function () { var e = document.getElementById('lerr'); if (e) e.textContent = 'Нет связи с сервером'; })
+        .finally(function () { b.disabled = false; });
     };
     document.getElementById('enter').onclick = enter;
     document.getElementById('code').onkeydown = function (e) { if (e.key === 'Enter') enter(); };
@@ -217,25 +311,63 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   }
 
   /* ---------- каркас ---------- */
-  function main() {
-    app.innerHTML = '<div class="top"><h1>🛠 Админ-панель <i>НейроЯги</i></h1><div class="top-links"><a class="ghost" href="/admins">← Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<div class="tabs desk"><button data-t="sum">Сводка</button><button data-t="users">Клиенты</button><button data-t="ban">ЧС</button><button data-t="models">Модели</button><button data-t="tpl">Шаблоны</button><button data-t="forum">Лента</button><button data-t="hall">Чат</button><button data-t="promo">Промокоды</button></div><p class="dim hint" id="hint"></p><div id="view"></div>';
-    document.getElementById('logout').onclick = function () { sessionStorage.removeItem('ny_admin'); T = ''; login(); };
-    app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () { S.tab = b.getAttribute('data-t'); S.user = null; show(); }; });
-    show();
+  async function main() {
+    try{var identity=await api('/api/admin/me');if(!identity.ok)throw Error(identity.error||'Не удалось проверить роль');adminRole=identity.role;adminActor=identity.actor;}
+    catch(e){if(T)login(e.message||'Не удалось проверить сессию');return;}
+    if (location.hash === '#support') S.tab = 'support';
+    if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
+    app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+    document.getElementById('logout').onclick = async function () {
+      var b=this;b.disabled=true;
+      try {
+        var result=await api('/api/admin/logout',{});
+        if(!result.ok)throw Error(result.error||'Не удалось завершить сессию');
+        sessionStorage.removeItem('ny_admin');T='';stopAlerts();login('Сессия завершена на сервере.');
+      } catch(e) {
+        if(T)toast(e.message||'Не удалось выйти. Повторите попытку.');
+      } finally {b.disabled=false;}
+    };
+    var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
+    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;document.querySelector('.top-links').prepend(roleTitle);
+    if(adminRole!=='owner'){nav.querySelectorAll('[data-t]').forEach(function(b){if(!(roleTabs[adminRole]||[]).includes(b.dataset.t))b.remove();});nav.querySelectorAll('.nav-label').forEach(function(x){x.remove();});document.getElementById('quickSupport').hidden=true;document.getElementById('installApp').hidden=true;document.querySelector('.top-links a[href="/admins"]').hidden=true;}
+    toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
+    app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
+      S.tab = b.getAttribute('data-t'); S.user = null; nav.classList.remove('open'); toggle.setAttribute('aria-expanded','false');
+      if (location.hash) history.replaceState(null,'',location.pathname+location.search);
+      show();
+    }; });
+    document.getElementById('quickSupport').onclick = openSupport;
+    document.getElementById('installApp').onclick = function (event) {
+      if (!location.pathname.startsWith('/admin/')) return;
+      event.preventDefault();
+      if (installPrompt) { installPrompt.prompt(); installPrompt.userChoice.finally(function(){installPrompt=null;}); }
+      else { openSupport(); setTimeout(function(){var x=document.getElementById('pwaHelp');if(x)x.scrollIntoView({block:'center'});},100); }
+    };
+    show(); if(adminRole==='owner')startAlerts();
   }
   function show() {
     app.querySelectorAll('[data-t]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-t') === S.tab); });
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
+    if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
+  function lockStaffControls(){
+    if(adminRole==='owner')return;
+    var selectors=adminRole==='moderator'?'#hclear,#fclear,#cclear,[data-hpurge],[data-fpurge],[data-cpurge],[data-hban],[data-unban],[data-ban],[data-boost],[data-bl],[data-bv]':adminRole==='finance'?'#expenseSave,[data-void],.costSave,[data-u]':'';
+    if(selectors)document.querySelectorAll(selectors).forEach(function(el){el.disabled=true;el.hidden=true;});
+    if(adminRole==='finance'){document.querySelectorAll('.costAmount,.costRate,.costBasis').forEach(function(el){el.readOnly=true;});var x=document.getElementById('expenseSave');if(x&&x.closest('.card'))x.closest('.card').hidden=true;}
+  }
+  new MutationObserver(lockStaffControls).observe(app,{childList:true,subtree:true});
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
   function siteModels() {
     view('<p class="dim">Загружаю…</p>');
+    var loading=document.getElementById('view').firstChild;
     api('/api/admin/site-models').then(function (r) {
+      if(!loading.isConnected)return;
       if (!r.ok) { view('<p>' + esc(r.error || 'Не удалось загрузить модели') + '</p>'); return; }
       var groups = {};
       (r.models || []).forEach(function (item) { (groups[item.group] = groups[item.group] || []).push(item); });
@@ -274,15 +406,17 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         document.querySelectorAll('[data-giga-limit]').forEach(function (input) {
           giga[input.getAttribute('data-giga-limit')] = { limit: input.value };
         });
-        var msg = document.getElementById('mmsg');
+        var msg = document.getElementById('mmsg'),save=this;
+        if(!confirm('Сохранить доступность и цены моделей на рабочем сайте?'))return;
+        save.disabled=true;
         msg.textContent = 'Сохраняю…';
         api('/api/admin/site-models', { models: flags, prices: prices, giga: giga }).then(function (saved) {
           if (!saved.ok) { msg.textContent = saved.error || 'Не сохранилось'; return; }
-          siteModels();
+          if(msg.isConnected)siteModels();
           toast('Модели сохранены');
-        }).catch(function () { msg.textContent = 'Нет связи с сервером'; });
+        }).catch(function () { msg.textContent = 'Нет связи с сервером'; }).finally(function(){save.disabled=false;});
       };
-    }).catch(function () { view('<p>Нет связи с сервером</p>'); });
+    }).catch(function () { if(loading.isConnected)loading.textContent='Не удалось загрузить модели'; });
   }
 
   /* ---------- сводка ---------- */
@@ -294,31 +428,33 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   }
   function svgChart(rows) {
     var list = rows || [];
-    var w = 640, h = 160, pad = 16, max = 1;
-    list.forEach(function (row) { ['revenue', 'regs', 'gens'].forEach(function (key) { if (Number(row[key]) > max) max = Number(row[key]); }); });
-    function path(key, color) {
-      var d = list.map(function (row, i) {
-        var x = pad + (list.length < 2 ? (w - pad * 2) / 2 : i * (w - pad * 2) / (list.length - 1));
-        var y = h - pad - (Number(row[key]) / max) * (h - pad * 2);
-        return (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
-      }).join(' ');
-      return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>';
-    }
     if (!list.length) return '<p class="dim">За период пусто</p>';
-    return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="160">' + path('revenue', '#ff007f') + path('regs', '#9d4edd') + path('gens', '#3ee08f') + '</svg>' +
-      '<div class="legend"><i style="background:#ff007f"></i>Выручка <i style="background:#9d4edd"></i>Регистрации <i style="background:#3ee08f"></i>Генерации</div>';
+    var metrics = [['revenue','Выручка, ₽','#ff77cc'],['regs','Регистрации, чел.','#b598ff'],['gens','Генерации, шт.','#3ee08f']];
+    return '<div class="grid">' + metrics.map(function(m){
+      var w=320,h=132,p=24,max=Math.max(1,...list.map(function(r){return Number(r[m[0]])||0;}));
+      var points=list.map(function(r,i){return [p+(list.length<2?(w-2*p)/2:i*(w-2*p)/(list.length-1)),h-p-(Number(r[m[0]])||0)/max*(h-2*p)];});
+      var d=points.map(function(v,i){return (i?'L':'M')+v[0].toFixed(1)+' '+v[1].toFixed(1);}).join(' ');
+      return '<div class="admin-graph"><b>'+esc(m[1])+'</b><svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="'+esc(m[1])+'">'+
+        '<path d="M'+p+' '+p+' H'+(w-p)+' M'+p+' '+(h-p)+' H'+(w-p)+'" stroke="rgba(255,255,255,.15)" fill="none"/>'+
+        '<text x="'+p+'" y="15" fill="#c0b4d5" font-size="10">'+esc(n(max))+'</text><text x="2" y="'+(h-p)+'" fill="#c0b4d5" font-size="10">0</text>'+
+        '<path d="'+d+'" fill="none" stroke="'+m[2]+'" stroke-width="2.5" stroke-linejoin="round"/>'+
+        points.map(function(v,i){return '<circle cx="'+v[0]+'" cy="'+v[1]+'" r="2" fill="'+m[2]+'"><title>'+esc(list[i].label||'')+': '+esc(n(list[i][m[0]]))+'</title></circle>';}).join('')+
+        '</svg><span class="dim">Собственная шкала показателя</span></div>';
+    }).join('')+'</div>';
   }
   function miniTable(title, rows, heads, cells) {
     return '<div class="card"><h3>' + title + '</h3>' + (rows.length ? '<table><tr>' + heads.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' + rows.map(cells).join('') + '</table>' : '<p class="dim">Пока пусто</p>') + '</div>';
   }
   function summary() {
     view('<p class="dim">Загружаю…</p>');
+    var requestPeriod=S.period||'30',marker=document.getElementById('view').firstChild;
     Promise.all([api('/api/admin/stats'), api('/api/admin/analytics?period=' + encodeURIComponent(S.period || '30'))]).then(function (pair) {
+      if(!marker.isConnected||S.tab!=='sum'||S.user)return;
       var r = pair[0], a = pair[1];
       if (!r.ok) { view('<p>' + esc(r.error) + '</p>'); return; }
       if (!a.ok) { view('<p>' + esc(a.error || 'Аналитика не открылась') + '</p>'); return; }
       var u = r.users;
-      var h = periodBar() + '<div class="grid">' +
+      var h = periodBar() + '<div class="admin-actions"><button class="ghost" id="reportExport">Выгрузить сводку CSV</button></div><div class="grid">' +
         '<div class="kpi hot"><small>Выручка</small><b>' + n(a.revenue) + ' ₽</b></div>' +
         '<div class="kpi"><small>Оплат</small><b>' + n(a.payments) + '</b></div>' +
         '<div class="kpi"><small>Средний чек</small><b>' + n(a.average) + ' ₽</b></div>' +
@@ -328,7 +464,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         '<div class="kpi"><small>В первую генерацию</small><b>' + pct(a.toGeneration) + '</b></div>' +
         '<div class="kpi"><small>В первую оплату</small><b>' + pct(a.toPayment) + '</b></div>' +
         '<div class="kpi"><small>Повторные оплаты</small><b>' + n(a.repeatBuyers) + '</b><small>' + pct(a.repeatShare) + '</small></div>' +
-        '<div class="kpi"><small>Ошибки генерации</small><b>' + pct(a.errorRate) + '</b></div>' +
+        '<div class="kpi"><small>Возвраты за неудачные генерации / списания</small><b>' + pct(a.errorRate) + '</b></div>' +
         '<div class="kpi"><small>Кредитов на балансах</small><b>' + n(u.credits) + '</b></div>' +
         '<div class="kpi"><small>VIP / Хранилище</small><b>' + r.vip + ' / ' + r.storage + '</b></div>' +
         '<div class="kpi"><small>Клиентов всего</small><b>' + n(u.total) + '</b><small>активны за 7 дней: ' + n(u.active7) + '</small></div></div>';
@@ -352,6 +488,10 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       h += '<p class="dim" style="font-size:12.5px">Бот Telegram: ' + (r.bot ? '✅ подключён' : '❌ не настроен') + ' · Чеки 54-ФЗ: ' + (r.receipts ? '✅ передаются в ЮKassa' : '⚪ не передаются (YOOKASSA_RECEIPT)') + ' · в поддержке сейчас: ' + r.support_online + '</p>';
       view(h);
       bindUsers();
+      document.getElementById('reportExport').onclick=function(){
+        var rows=[['Показатель','Значение','Единица'],['Период',requestPeriod,''],['Зарегистрированные оплаты',a.revenue,'RUB'],['Платежи',a.payments,'шт.'],['Средний чек',a.average,'RUB'],['Регистрации',a.registrations,'чел.'],['Клиенты со списаниями',a.generators,'чел.'],['Повторные покупатели',a.repeatBuyers,'чел.'],['Конверсия в оплату',a.toPayment,'%'],['Баланс всех клиентов (текущий)',u.credits,'кредиты'],['Клиенты всего (текущий)',u.total,'чел.']];
+        downloadCsv('neiroyaga-summary-'+requestPeriod+'.csv',rows);
+      };
       document.querySelectorAll('#view [data-period]').forEach(function (b) {
         b.onclick = function () { S.period = b.getAttribute('data-period'); summary(); };
       });
@@ -369,13 +509,15 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       '<p class="dim" style="font-size:12.5px;margin:8px 0 0">Каждый клиент может использовать код один раз. Бонус к пополнению — до 50%, действует 7 дней после ввода и срабатывает на ближайшей оплате.</p></div>' +
       '<div id="plist"><p class="dim">Загружаю…</p></div>';
     view(h);
+    var plist=document.getElementById('plist');
     document.getElementById('pgo').onclick = function () {
       var body = { code: document.getElementById('pc').value.trim(), kind: document.getElementById('pk').value, value: +document.getElementById('pv').value,
         max_uses: +document.getElementById('pm').value, days: +document.getElementById('pd').value, new_only_days: +document.getElementById('pn').value,
         note: document.getElementById('pnote').value.trim() };
-      api('/api/admin/promo', body).then(function (x) { toast(x.ok ? 'Создан ' + x.code : x.error); if (x.ok) promos(); });
+      api('/api/admin/promo', body).then(function (x) { toast(x.ok ? 'Создан ' + x.code : x.error); if (x.ok&&plist.isConnected) promos(); });
     };
     api('/api/admin/promos').then(function (r) {
+      if(!plist.isConnected)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить промокоды');
       var h2 = '<div class="card tbl"><h3>Промокоды</h3><table><tr><th>Код</th><th>Даёт</th><th>Использовано</th><th>До</th><th>Условия</th><th></th></tr>' +
         (r.promos.map(function (p) {
           return '<tr><td><b>' + esc(p.code) + '</b>' + (p.note ? '<br><span class="dim" style="font-size:12px">' + esc(p.note) + '</span>' : '') + '</td>' +
@@ -391,31 +533,39 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         }).join('') || '<tr><td colspan="5" class="dim">Сертификатов пока не покупали</td></tr>') + '</table></div>';
       document.getElementById('plist').innerHTML = h2;
       document.querySelectorAll('[data-tg]').forEach(function (b) {
-        b.onclick = function () { api('/api/admin/promo/toggle', { code: b.getAttribute('data-tg') }).then(function (x) { toast(x.ok ? (x.active ? 'Включён' : 'Выключен') : x.error); promos(); }); };
+        b.onclick = function () { api('/api/admin/promo/toggle', { code: b.getAttribute('data-tg') }).then(function (x) { toast(x.ok ? (x.active ? 'Включён' : 'Выключен') : x.error); if(plist.isConnected&&x.ok)promos(); }); };
       });
-    }).catch(function () {});
+    }).catch(function(e){if(plist.isConnected)plist.textContent=e.message||'Не удалось загрузить промокоды';});
   }
 
   function hall() {
-    view('<div id="hlist"><p class="dim">Загружаю…</p></div>');
-    api('/api/admin/hall').then(function (r) {
+    view('<h2 class="admin-head">Модерация общего чата</h2><div class="card"><div class="row"><input class="in" id="hallQ" placeholder="Ник, почта или сообщение" value="'+esc(S.hallQ||'')+'"><select class="in" id="hallVisibility"><option value="all">Все сообщения</option><option value="visible">Видимые</option><option value="hidden">Скрытые</option></select><button class="btn" id="hallSearch">Найти</button></div></div><div id="hlist"><p class="dim">Загружаю…</p></div>');
+    var hbox=document.getElementById('hlist'), sel=document.getElementById('hallVisibility');
+    sel.value=S.hallVisibility||'all';
+    function search(){S.hallQ=document.getElementById('hallQ').value.trim();S.hallVisibility=sel.value;S.hallBefore=0;hall();}
+    document.getElementById('hallSearch').onclick=search;sel.onchange=search;
+    document.getElementById('hallQ').onkeydown=function(e){if(e.key==='Enter')search();};
+    api('/api/admin/hall?q='+encodeURIComponent(S.hallQ||'')+'&visibility='+encodeURIComponent(sel.value)+'&before='+(S.hallBefore||0)).then(function (r) {
+      if(!hbox.isConnected)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить чат');
       var bans = (r.bans || []).map(function (b) {
         return '<tr><td>' + esc(b.nick || '—') + '<br><span class="dim" style="font-size:12px">' + esc(b.email) + '</span></td><td>' + esc(b.at) + '</td><td><button class="ghost" data-unban="' + esc(b.email) + '">Вернуть в чат</button></td></tr>';
       }).join('') || '<tr><td colspan="3" class="dim">Никто не заблокирован</td></tr>';
       var msgs = (r.messages || []).map(function (m) {
         return '<tr><td>' + esc(m.at) + '</td><td>' + esc(m.nick || '—') + (m.banned ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">чат закрыт</span>' : '') + '<br><span class="dim" style="font-size:12px">' + esc(m.email) + '</span></td><td>' + esc(m.text) + (m.hidden ? ' <span class="dim">· удалено</span>' : '') + '</td><td><button class="ghost danger" data-hhide="' + m.id + '" data-on="' + (m.hidden ? '0' : '1') + '">' + (m.hidden ? 'Вернуть' : 'Удалить') + '</button> <button class="ghost danger" data-hpurge="' + m.id + '">Стереть</button> <button class="ghost' + (m.banned ? '' : ' danger') + '" data-hban="' + esc(m.email) + '" data-on="' + (m.banned ? '0' : '1') + '">' + (m.banned ? 'Разбанить' : 'Закрыть чат') + '</button></td></tr>';
       }).join('') || '<tr><td colspan="4" class="dim">Сообщений нет</td></tr>';
-      document.getElementById('hlist').innerHTML = '<div class="card tbl"><h3>Кто не может писать</h3><table><tr><th>Кто</th><th>Когда</th><th></th></tr>' + bans + '</table></div><div class="card tbl"><h3>Общий чат</h3><p class="dim">«Удалить» только прячет строку. «Стереть» убирает её из базы.</p><button class="ghost danger" id="hclear">Очистить удалённые</button><table><tr><th>Когда</th><th>Кто</th><th>Текст</th><th></th></tr>' + msgs + '</table></div>';
+      hbox.innerHTML = '<div class="admin-actions"><button class="ghost" id="hallLatest">Последние</button><button class="ghost" id="hallOlder"'+(r.more?'':' disabled')+'>Более ранние</button></div><div class="card tbl"><h3>Кто не может писать (до 50 последних)</h3><table><tr><th>Кто</th><th>Когда</th><th></th></tr>' + bans + '</table></div><div class="card tbl"><h3>Общий чат</h3><p class="dim">«Удалить» только прячет строку. «Стереть» убирает её из базы.</p><button class="ghost danger" id="hclear">Очистить удалённые</button><table><tr><th>Когда</th><th>Кто</th><th>Текст</th><th></th></tr>' + msgs + '</table></div>';
+      document.getElementById('hallLatest').onclick=function(){S.hallBefore=0;hall();};
+      document.getElementById('hallOlder').onclick=function(){if(r.messages.length){S.hallBefore=r.messages[r.messages.length-1].id;hall();}};
       var clearBtn = document.getElementById('hclear');
       if (clearBtn) clearBtn.onclick = function () {
-        if (!confirm('Стереть из базы все сообщения, которые уже помечены как удалённые?')) return;
+        if (prompt('Будут стёрты ВСЕ скрытые сообщения, независимо от фильтра. Введите УДАЛИТЬ для подтверждения.')!=='УДАЛИТЬ') return;
         api('/api/admin/hall/purge', { hidden_only: true }).then(function (x) {
           toast(x.ok ? ('Стерто: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
           hall();
         });
       };
       document.querySelectorAll('[data-hhide]').forEach(function (b) {
-        b.onclick = function () { api('/api/admin/hall/hide', { id: +b.getAttribute('data-hhide'), hidden: b.getAttribute('data-on') === '1' }).then(function () { hall(); }); };
+        b.onclick = function () { b.disabled=true;api('/api/admin/hall/hide', { id: +b.getAttribute('data-hhide'), hidden: b.getAttribute('data-on') === '1' }).then(function (x) { if(x.ok)hall();else toast(x.error||'Ошибка'); }).catch(function(){}).finally(function(){b.disabled=false;}); };
       });
       document.querySelectorAll('[data-hpurge]').forEach(function (b) {
         b.onclick = function () {
@@ -433,12 +583,12 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
           api('/api/admin/hall/ban', { email: email, banned: on }).then(function (x) { toast(x.ok ? (x.banned ? 'Чат закрыт' : 'Снова может писать') : (x.error || 'Ошибка')); hall(); });
         };
       });
-    }).catch(function () {});
+    }).catch(function (e) {if(hbox.isConnected)hbox.textContent=e.message||'Не удалось загрузить чат';});
   }
 
   /* ---------- форум ---------- */
   function forum() {
-    view('<div class="card"><p class="dim" style="margin-top:0">Здесь работы, которые люди выложили в ленту. Под работой можно смотреть лайки и комментарии.</p><div class="row"><input class="in" id="fq" placeholder="Ник, почта, подпись или текст комментария"><button class="btn" id="fgo">Найти</button></div></div><div id="flist"><p class="dim">Загружаю…</p></div>');
+    view('<div class="card"><p class="dim" style="margin-top:0">Здесь работы, которые люди выложили в ленту. Под работой можно смотреть лайки и комментарии.</p><div class="row"><input class="in" id="fq" placeholder="Ник, почта, подпись или текст комментария" value="'+esc(S.forumQ||'')+'"><select class="in" id="forumVisibility"><option value="all">Все</option><option value="visible">Видимые</option><option value="hidden">Скрытые</option></select><button class="btn" id="fgo">Найти</button></div></div><div id="flist"><p class="dim">Загружаю…</p></div>');
     function ban(email, blocked) {
       if (!confirm(blocked ? 'Убрать ' + email + ' из чёрного списка?' : 'В чёрный список: ' + email + '?\nЕго посты и комментарии скроются. Писать и публиковать он не сможет.')) return;
       api('/api/admin/block', { email: email, blocked: !blocked }).then(function (x) {
@@ -446,9 +596,13 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         if (x.ok) run();
       });
     }
+    var fbox=document.getElementById('flist'),fsel=document.getElementById('forumVisibility'),seq=0;
+    fsel.value=S.forumVisibility||'all';
     var run = function () {
-      var q = document.getElementById('fq').value.trim();
-      api('/api/admin/forum?q=' + encodeURIComponent(q)).then(function (r) {
+      if(!fbox.isConnected)return;
+      var call=++seq;
+      api('/api/admin/forum?q=' + encodeURIComponent(S.forumQ||'')+'&visibility='+encodeURIComponent(S.forumVisibility||'all')+'&posts_before='+(S.postsBefore||0)+'&comments_before='+(S.commentsBefore||0)).then(function (r) {
+        if(!fbox.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить ленту');
         var posts = '<div class="card tbl"><h3>Посты</h3><p class="dim">«Скрыть» убирает пост из ленты, строка остаётся здесь. «Стереть» удаляет его из базы вместе с лайками и комментариями. «Очистить скрытые» стирает всё, что уже снято.</p><button class="ghost danger" id="fclear">Очистить скрытые</button><table><tr><th>Когда</th><th>Ник</th><th>Подпись</th><th>Лайки</th><th>Просмотры</th><th>Комм.</th><th></th></tr>' +
           ((r.posts || []).map(function (p) {
             return '<tr><td>' + esc(p.at) + '</td><td>' + esc(p.nick || '—') + (p.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') +
@@ -470,10 +624,14 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
               '<button class="ghost danger" data-cpurge="' + c.id + '">Стереть</button> ' +
               '<button class="ghost' + (c.blocked ? '' : ' danger') + '" data-ban="' + esc(c.email) + '" data-blocked="' + (c.blocked ? '1' : '0') + '">' + (c.blocked ? 'Из ЧС' : 'В ЧС') + '</button></td></tr>';
           }).join('') || '<tr><td colspan="5" class="dim">Комментариев нет</td></tr>') + '</table></div>';
-        document.getElementById('flist').innerHTML = posts + comments;
+        fbox.innerHTML='<div class="admin-actions"><button class="ghost" id="postLatest">Последние посты</button><button class="ghost" id="postOlder"'+(r.posts_more?'':' disabled')+'>Более ранние посты</button></div>'+posts+'<div class="admin-actions"><button class="ghost" id="commentLatest">Последние комментарии</button><button class="ghost" id="commentOlder"'+(r.comments_more?'':' disabled')+'>Более ранние комментарии</button></div>'+comments;
+        document.getElementById('postLatest').onclick=function(){S.postsBefore=0;run();};
+        document.getElementById('postOlder').onclick=function(){if(r.posts.length){S.postsBefore=r.posts[r.posts.length-1].id;run();}};
+        document.getElementById('commentLatest').onclick=function(){S.commentsBefore=0;run();};
+        document.getElementById('commentOlder').onclick=function(){if(r.comments.length){S.commentsBefore=r.comments[r.comments.length-1].id;run();}};
         var fclear = document.getElementById('fclear');
         if (fclear) fclear.onclick = function () {
-          if (!confirm('Стереть из базы все посты, которые уже скрыты? Вернуть их будет нельзя.')) return;
+          if (prompt('Будут стёрты ВСЕ скрытые посты, независимо от фильтра. Введите УДАЛИТЬ.')!=='УДАЛИТЬ') return;
           api('/api/admin/forum/purge', { hidden_only: true }).then(function (x) {
             toast(x.ok ? ('Стерто постов: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
             if (x.ok) run();
@@ -481,7 +639,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         };
         var cclear = document.getElementById('cclear');
         if (cclear) cclear.onclick = function () {
-          if (!confirm('Стереть из базы все скрытые комментарии?')) return;
+          if (prompt('Будут стёрты ВСЕ скрытые комментарии, независимо от фильтра. Введите УДАЛИТЬ.')!=='УДАЛИТЬ') return;
           api('/api/admin/forum/comment/purge', { hidden_only: true }).then(function (x) {
             toast(x.ok ? ('Стерто комментариев: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
             if (x.ok) run();
@@ -533,23 +691,27 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         document.querySelectorAll('[data-ban]').forEach(function (b) {
           b.onclick = function () { ban(b.getAttribute('data-ban'), b.getAttribute('data-blocked') === '1'); };
         });
-      }).catch(function () {});
+      }).catch(function(e){if(fbox.isConnected&&call===seq)fbox.textContent=e.message||'Не удалось загрузить ленту';});
     };
-    document.getElementById('fgo').onclick = run;
-    document.getElementById('fq').onkeydown = function (e) { if (e.key === 'Enter') run(); };
-    run();
+    function search(){S.forumQ=document.getElementById('fq').value.trim();S.forumVisibility=fsel.value;S.postsBefore=0;S.commentsBefore=0;run();}
+    document.getElementById('fgo').onclick=search;fsel.onchange=search;
+    document.getElementById('fq').onkeydown=function(e){if(e.key==='Enter')search();};run();
   }
 
   /* ---------- чёрный список ---------- */
   function banList() {
     view('<div class="card"><div class="row"><input class="in" id="banq" placeholder="Почта" style="max-width:320px"><button class="btn" id="banadd">В список</button></div></div><div id="banbox"><p class="dim">Загружаю…</p></div>');
-    var run = function () {
-      api('/api/admin/users?blocked=1').then(function (r) {
+    var box=document.getElementById('banbox'),seq=0;
+    var run = function (page) {
+      if(!box.isConnected)return;var call=++seq;
+      api('/api/admin/users?blocked=1&limit=50&page='+(page||1)).then(function (r) {
+        if(!box.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить список');
         var rows = (r.users || []).filter(function (u) { return u.blocked; });
-        document.getElementById('banbox').innerHTML = '<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Последний вход</th><th></th></tr>' +
+        box.innerHTML = pages(r)+'<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Последний вход</th><th></th></tr>' +
           (rows.map(function (u) {
             return '<tr><td>' + esc(u.email) + '</td><td>' + esc(u.nick || '—') + '</td><td>' + dt(u.last || u.created) + '</td><td><button class="ghost" data-free="' + esc(u.email) + '">Убрать</button></td></tr>';
           }).join('') || '<tr><td colspan="4" class="dim">Список пуст</td></tr>') + '</table></div>';
+        document.getElementById('pgPrev').onclick=function(){run(r.page-1);};document.getElementById('pgNext').onclick=function(){run(r.page+1);};
         document.querySelectorAll('[data-free]').forEach(function (b) {
           b.onclick = function () {
             var email = b.getAttribute('data-free');
@@ -560,7 +722,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
             });
           };
         });
-      }).catch(function () {});
+      }).catch(function(e){if(box.isConnected&&call===seq)box.textContent=e.message||'Не удалось загрузить список';});
     };
     document.getElementById('banadd').onclick = function () {
       var email = document.getElementById('banq').value.trim();
@@ -575,22 +737,190 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   }
 
   /* ---------- клиенты ---------- */
+  function pages(r){
+    var p=Math.max(1,r.page||1), max=Math.max(1,Math.ceil((r.total||0)/(r.limit||50)));
+    return '<div class="admin-actions"><span class="dim">Найдено: '+n(r.total)+' · Страница '+p+' из '+max+'</span><button class="ghost" id="pgPrev"'+(p<=1?' disabled':'')+'>← Назад</button><button class="ghost" id="pgNext"'+(p>=max?' disabled':'')+'>Далее →</button></div>';
+  }
   function users() {
-    view('<div class="card"><div class="row"><input class="in" id="q" placeholder="Поиск по почте или нику" value="' + esc(S.q) + '"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
-    var run = function () {
-      S.q = document.getElementById('q').value.trim();
-      api('/api/admin/users?q=' + encodeURIComponent(S.q)).then(function (r) {
-        document.getElementById('list').innerHTML = '<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Баланс</th><th>Оплатил</th><th>Статус</th><th>Последний вход</th></tr>' +
-          (r.users.map(function (u) {
-            return '<tr class="click" data-u="' + esc(u.email) + '"><td>' + esc(u.email) + (u.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') + '</td><td>' + esc(u.nick || '—') + '</td><td>' + n(u.credits) + ' кр.</td><td>' + n(u.paid) + ' ₽</td><td>' +
-              (u.vip ? '<span class="tag vip">👑 VIP до ' + esc(u.vip) + '</span>' : '') + '</td><td>' + dt(u.last || u.created) + '</td></tr>';
-          }).join('') || '<tr><td colspan="6" class="dim">Никого не нашли</td></tr>') + '</table></div>';
-        bindUsers();
-      }).catch(function () {});
+    view('<h2 class="admin-head">Клиенты сайта</h2><div class="card" id="followups"><p class="dim">Загрузка задач…</p></div><div class="card"><div class="row"><input class="in" id="q" aria-label="Поиск клиента" placeholder="Поиск по почте или нику" value="'+esc(S.q)+'"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
+    var seq=0, target=document.getElementById('list');
+    var run=function(page){
+      var call=++seq;S.q=document.getElementById('q').value.trim();
+      target.innerHTML='<p class="dim">Загружаю…</p>';
+      api('/api/admin/users?q='+encodeURIComponent(S.q)+'&page='+(page||1)+'&limit=50').then(function(r){
+        if(call!==seq||!target.isConnected)return;
+        if(!r.ok)throw Error(r.error||'Ошибка списка клиентов');
+        S.userPage=r.page;
+        target.innerHTML=pages(r)+'<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Баланс</th><th>Оплатил</th><th>Статус</th><th>Последний вход</th></tr>'+
+          (r.users.map(function(u){return '<tr><td><button class="ghost" data-u="'+esc(u.email)+'">'+esc(u.email)+'</button>'+(u.blocked?' <span class="tag">ЧС</span>':'')+'</td><td>'+esc(u.nick||'—')+'</td><td>'+n(u.credits)+' кр.</td><td>'+n(u.paid)+' ₽</td><td>'+(u.vip?'<span class="tag vip">VIP до '+esc(u.vip)+'</span>':'Обычный')+'</td><td>'+dt(u.last||u.created)+'</td></tr>';}).join('')||'<tr><td colspan="6" class="dim">Клиенты не найдены</td></tr>')+'</table></div>';
+        bindUsers();document.getElementById('pgPrev').onclick=function(){run(r.page-1);};document.getElementById('pgNext').onclick=function(){run(r.page+1);};
+      }).catch(function(e){if(target.isConnected&&call===seq)target.innerHTML='<p role="alert">'+esc(e.message==='auth'?'Войдите снова':e.message||'Не удалось загрузить')+'</p>';});
     };
-    document.getElementById('go').onclick = run;
-    document.getElementById('q').onkeydown = function (e) { if (e.key === 'Enter') run(); };
-    run();
+    document.getElementById('go').onclick=function(){run(1);};
+    document.getElementById('q').onkeydown=function(e){if(e.key==='Enter')run(1);};
+    run(S.userPage||1);loadFollowups();
+  }
+  function csvCell(value){
+    var v=String(value==null?'':value);
+    // Prevent spreadsheet formula execution on user-provided fields.
+    if(/^[\s]*[=+\-@]/.test(v)||/^[\t\r\n]/.test(v))v="'"+v;
+    return '"'+v.replace(/"/g,'""')+'"';
+  }
+  function downloadCsv(filename,rows){
+    var csv=rows.map(function(row){return row.map(csvCell).join(';');}).join('\r\n');
+    var url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');
+    a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  }
+  function exportPayments(items){
+    downloadCsv('neiroyaga-payments-page.csv',[['Дата','Клиент','ID платежа','Сумма, RUB','Кредиты']].concat(items.map(function(p){return [p.at,p.email,p.id,p.rub,p.credits];})));
+  }
+  function financePage(){
+    view('<h2 class="admin-head">Платежи и финансы</h2><p class="admin-sub">Реестр зарегистрированных оплат. Не включает внешние расходы и не является расчётом прибыли.</p><div class="card"><div class="row"><input class="in" id="paySearch" aria-label="Поиск платежей" placeholder="Почта или ID платежа" value="'+esc(S.paySearch||'')+'"><select class="in" id="payPeriod"><option value="today">Сегодня</option><option value="7">7 дней</option><option value="30">30 дней</option><option value="all">Весь период</option></select><button class="btn" id="payGo">Найти</button></div></div><div id="payResult"></div>');
+    var target=document.getElementById('payResult'), period=document.getElementById('payPeriod'), seq=0;period.value=S.payPeriod||'30';
+    function run(page){
+      var call=++seq;S.paySearch=document.getElementById('paySearch').value.trim();S.payPeriod=period.value;
+      target.innerHTML='<p class="dim">Загружаю…</p>';
+      api('/api/admin/payments?q='+encodeURIComponent(S.paySearch)+'&period='+encodeURIComponent(S.payPeriod)+'&page='+(page||1)).then(function(r){
+        if(call!==seq||!target.isConnected)return;if(!r.ok)throw Error(r.error||'Ошибка реестра');
+        S.payPage=r.page;
+        target.innerHTML='<div class="grid"><div class="kpi hot"><small>Сумма оплат</small><b>'+Number(r.rub).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</b></div><div class="kpi"><small>Платежей</small><b>'+n(r.total)+'</b></div><div class="kpi"><small>Кредитов по оплатам</small><b>'+n(r.credits)+'</b></div></div>'+pages(r)+'<div class="card tbl"><button class="ghost" id="payExport"'+(r.items.length?'':' disabled')+'>CSV текущей страницы</button><table class="admin-table"><tr><th>Дата</th><th>Клиент</th><th>ID платежа</th><th>Сумма</th><th>Кредиты</th></tr>'+
+          (r.items.map(function(p){return '<tr><td>'+esc(dt(p.at))+'</td><td><button class="ghost" data-u="'+esc(p.email)+'">'+esc(p.email)+'</button></td><td>'+esc(p.id)+'</td><td>'+Number(p.rub).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</td><td>'+n(p.credits)+'</td></tr>';}).join('')||'<tr><td colspan="5" class="dim">Платежей нет</td></tr>')+'</table></div>';
+        bindUsers();document.getElementById('pgPrev').onclick=function(){run(r.page-1);};document.getElementById('pgNext').onclick=function(){run(r.page+1);};document.getElementById('payExport').onclick=function(){exportPayments(r.items);};
+      }).catch(function(e){if(target.isConnected&&call===seq)target.innerHTML='<p role="alert">'+esc(e.message||'Не удалось загрузить')+'</p>';});
+    }
+    document.getElementById('payGo').onclick=function(){run(1);};period.onchange=function(){run(1);};
+    document.getElementById('paySearch').onkeydown=function(e){if(e.key==='Enter')run(1);};run(S.payPage||1);
+  }
+  function systemPage(){
+    view('<h2 class="admin-head">Состояние сайта</h2><p class="admin-sub">Проверка выполняется только при открытии раздела или по кнопке. Без постоянного опроса.</p><div class="admin-actions"><button class="ghost" id="sysReload">Обновить</button><a class="ghost" target="_blank" rel="noopener noreferrer" href="https://railway.com/project/294343de-2bdd-45e8-8f77-55399d46e9de">Railway: ресурсы и резервные копии</a></div><div id="sysResult" class="card"></div>');
+    var target=document.getElementById('sysResult'), button=document.getElementById('sysReload');
+    function run(){button.disabled=true;target.textContent='Проверяю…';
+      Promise.allSettled([api('/api/admin/system-status'),api('/api/admin/push/status')]).then(function(pair){if(!target.isConnected)return;if(pair[0].status!=='fulfilled')throw Error('Проверка сервера недоступна');var r=pair[0].value;if(!r.ok)throw Error(r.error||'Проверка недоступна');
+        var rows=[['Сервер сайта',r.backend?'Ответ получен':'Нет ответа'],['PostgreSQL',r.database?'SELECT 1: успешно':'Нет связи'],['Перенос пользователей',r.database_migrated?'Флаг включён':'Флаг не включён'],['Telegram',r.telegram_configured?'Настройки заданы (доставка не проверялась)':'Не настроен'],['Административные уведомления',r.admin_alerts_available?'Модуль подключён':'Не подключён'],['Открытые подключения поддержки',n(r.support_connections)]];
+        var p=pair[1].status==='fulfilled'?pair[1].value:null;
+        if(p&&p.ok){rows.push(['Push: подписанных устройств',n(p.devices)],['Push: непрочитанных',n(p.unread)],['Push: заданий в очереди',n(p.queued)],['Push: задания с попытками отправки',n(p.attempted)],['Push: ключ VAPID',p.key_ready?'Создан':'Не создан'],['Push: самое раннее задание',p.oldest?dt(p.oldest):'Очередь пуста']);}
+        else rows.push(['Диагностика push','Недоступна']);
+        target.innerHTML='<p class="dim">Проверено: '+esc(dt(r.checked_at))+'</p><table>'+rows.map(function(v){return '<tr><th>'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>';}).join('')+'</table><p class="admin-help">CPU, память, расходы и резервные копии проверяются в Railway. Здесь не показываются неподтверждённые метрики.</p>';
+      }).catch(function(e){if(target.isConnected)target.textContent=e.message||'Не удалось проверить';}).finally(function(){button.disabled=false;});
+    }button.onclick=run;run();
+  }
+  function securityPage(){
+    view('<h2 class="admin-head">Безопасность админки</h2><p class="admin-sub">Вход владельца по коду Telegram. Сессия действует 12 часов. Выход отзывает её на сервере; push-подписки управляются отдельно в «Поддержке».</p><div class="card"><h3>Активные сессии</h3><p class="admin-help">Каждый новый вход создаёт отдельную сессию. Если видите незнакомую — завершите её.</p><div id="adminSessions">Загрузка…</div></div><div class="card"><h3>Журнал административных операций</h3><p class="admin-help">Записываются входы и результаты административных запросов на изменение. Без паролей, кодов, текстов переписки и платёжных данных. «Неизвестно» означает, что API не вернул явный результат.</p><div id="adminAudit">Загрузка…</div></div>');
+    var sessionBox=document.getElementById('adminSessions'), auditBox=document.getElementById('adminAudit');
+    var staffBox=document.createElement('div');staffBox.className='card';staffBox.id='staffBox';document.getElementById('view').appendChild(staffBox);loadStaff();
+    var names={'/api/admin/login':'Вход в админку','/api/admin/logout':'Выход','/api/admin/credits':'Изменение кредитов','/api/admin/vip':'Изменение VIP','/api/admin/block':'Блокировка клиента','/api/admin/password':'Сброс пароля','/api/admin/site-models':'Настройки моделей','/api/admin/templates':'Сохранение шаблона','/api/admin/templates/delete':'Удаление шаблона','/api/admin/sessions/revoke':'Отзыв сессии','/api/admin/push/subscribe':'Подключение push','/api/admin/push/revoke':'Отключение push','/api/admin/alerts/read':'Отметка обращений'};
+    var results={ok:'Выполнено',rejected:'Отклонено',http_error:'HTTP-ошибка',exception:'Ошибка сервера',unknown:'Неизвестно'};
+    async function loadSessions(){
+      try{
+        var r=await api('/api/admin/sessions');if(!r.ok)throw Error(r.error);if(!sessionBox.isConnected)return;
+        sessionBox.innerHTML=(r.items||[]).map(function(x){return '<div class="admin-device"><div><b>'+(x.current?'Текущая сессия':'Другая сессия')+'</b><br><span class="dim">Вход: '+esc(dt(x.created))+' · До: '+esc(dt(x.expires))+' · '+esc(x.id.slice(0,8))+'</span></div>'+(x.current?'<span class="tag on">Это устройство</span>':'<button class="ghost danger" data-session="'+esc(x.id)+'">Завершить</button>')+'</div>';}).join('')||'<p class="dim">Нет активных сессий.</p>';
+        sessionBox.querySelectorAll('[data-session]').forEach(function(b){b.onclick=async function(){if(!confirm('Завершить эту сессию на другом устройстве?'))return;b.disabled=true;try{var x=await api('/api/admin/sessions/revoke',{id:b.dataset.session});if(!x.ok)throw Error(x.error);toast('Сессия завершена');await loadSessions();await loadAudit(0);}catch(e){toast(e.message||'Ошибка');b.disabled=false;}};});
+      }catch(e){if(sessionBox.isConnected)sessionBox.textContent=e.message||'Не удалось загрузить сессии';}
+    }
+    async function loadAudit(before){
+      try{
+        var r=await api('/api/admin/audit?before='+(before||0));if(!r.ok)throw Error(r.error);if(!auditBox.isConnected)return;
+        var items=r.items||[];
+        auditBox.innerHTML='<div class="admin-actions"><button class="ghost" id="auditLatest">Последние / обновить</button><button class="ghost" id="auditOlder"'+(r.more&&items.length?'':' disabled')+'>Более ранние</button></div>'+
+          (items.length?'<div class="tbl"><table class="admin-table"><tr><th>Время</th><th>Операция</th><th>Результат</th><th>Сессия</th></tr>'+items.map(function(x){return '<tr><td>'+esc(dt(x.at))+'</td><td>'+esc(names[x.action]||x.action)+'</td><td>'+esc(results[x.outcome]||x.outcome)+' · '+esc(x.status)+'</td><td>'+esc((x.actor||'owner')+' · '+x.session.slice(0,8))+'</td></tr>';}).join('')+'</table></div>':'<p class="dim">Операций пока нет.</p>');
+        document.getElementById('auditLatest').onclick=function(){loadAudit(0);};
+        document.getElementById('auditOlder').onclick=function(){if(items.length)loadAudit(items[items.length-1].id);};
+      }catch(e){if(auditBox.isConnected)auditBox.textContent=e.message||'Не удалось загрузить журнал';}
+    }
+    loadSessions();loadAudit(0);
+  }
+  var crmStages={new:'Новый',active:'В работе',followup:'Связаться повторно',resolved:'Завершено'};
+  function rub(v){return Number(v).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:4})+' ₽';}
+  function stageOptions(value){return Object.keys(crmStages).map(function(k){return '<option value="'+k+'"'+(k===value?' selected':'')+'>'+crmStages[k]+'</option>';}).join('');}
+  async function loadFollowups(){
+    var box=document.getElementById('followups');if(!box)return;
+    try{
+      var r=await api('/api/admin/crm/followups');if(!r.ok)throw Error(r.error);
+      if(!box.isConnected)return;
+      box.innerHTML='<h3>Задачи по клиентам на сегодня и просроченные</h3><p class="dim">До 100 ближайших задач по московскому времени.</p>'+
+        (r.items.length?r.items.map(function(x){return '<div class="admin-device"><div><b>'+esc(x.nick||x.email)+'</b><br><span class="dim">'+esc(x.follow_up)+' · '+esc(crmStages[x.stage]||x.stage)+'</span></div><button class="ghost" data-u="'+esc(x.email)+'">Карточка</button></div>';}).join(''):'<p class="dim">Нет задач на сегодня.</p>');
+      bindUsers();
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить задачи';}
+  }
+  async function loadCrm(email){
+    var box=document.getElementById('crmProfile');if(!box)return;
+    try{
+      var r=await api('/api/admin/crm?email='+encodeURIComponent(email));if(!r.ok)throw Error(r.error);
+      if(!box.isConnected||S.user!==email)return;
+      var p=r.profile,t=r.stats;
+      box.innerHTML='<h3>CRM · Работа с клиентом</h3><p class="admin-help">Внутренние заметки и статус, не видны клиенту. Не вносите пароли, данные карт и другие секреты.</p>'+
+        '<div class="grid"><div class="kpi"><small>Операций списания</small><b>'+n(t.spend_ops)+'</b></div><div class="kpi"><small>Списано кредитов</small><b>'+n(t.spent)+'</b></div><div class="kpi"><small>Возвращено кредитов</small><b>'+n(t.refunded)+'</b></div><div class="kpi"><small>Ручные изменения (нетто)</small><b>'+n(t.admin_delta)+'</b></div></div>'+
+        '<p class="dim">Оплат: '+n(t.payments)+' · Последняя: '+esc(dt(t.last_payment))+'. Операции списания не равны числу успешных генераций.</p>'+
+        '<div class="two"><label>Статус<select class="in" id="crmStage">'+stageOptions(p.stage)+'</select></label><label>Дата следующего контакта<input class="in" type="date" id="crmFollow" value="'+esc(p.follow_up)+'"></label></div>'+
+        '<label>Внутренняя заметка<textarea class="in" rows="5" maxlength="4000" id="crmNotes">'+esc(p.notes)+'</textarea></label><div class="admin-actions"><button class="btn" id="crmSave">Сохранить карточку</button><span id="crmResult" role="status" class="dim">'+(p.updated_at?'Обновлено: '+esc(dt(p.updated_at)):'Новая карточка')+'</span></div>';
+      document.getElementById('crmSave').onclick=async function(){var b=this,status=document.getElementById('crmResult');b.disabled=true;try{
+        var x=await api('/api/admin/crm',{email:email,stage:document.getElementById('crmStage').value,follow_up:document.getElementById('crmFollow').value,notes:document.getElementById('crmNotes').value,version:p.version});
+        if(!x.ok)throw Error(x.error);p=x.profile;status.textContent='Сохранено: '+dt(p.updated_at);
+      }catch(e){status.textContent=e.message||'Не удалось сохранить';}finally{b.disabled=false;}};
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить CRM';}
+  }
+  var expenseCats={ai:'ИИ-провайдеры',hosting:'Хостинг и инфраструктура',payment_fee:'Комиссии платежей',refund:'Денежные возвраты',marketing:'Маркетинг',tax:'Налоги',other:'Прочее'};
+  function moscowDate(offset){var d=new Date(Date.now()+offset*86400000);return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}
+  function expensesPage(){
+    view('<h2 class="admin-head">Расходы и финансовый результат</h2><p class="admin-sub">Поступления — из реестра сайта; расходы — только внесённые по документам. Разница не является полной бухгалтерской прибылью. Не включайте пополнение счёта провайдера и списание с него дважды.</p>'+
+      '<div class="card"><h3>Период (МСК)</h3><div class="row"><label>С<input class="in" type="date" id="expenseStart" value="'+esc(S.expenseStart||moscowDate(-29))+'"></label><label>По<input class="in" type="date" id="expenseEnd" value="'+esc(S.expenseEnd||moscowDate(0))+'"></label><button class="ghost" id="expenseSearch">Показать</button></div></div><div id="expenseTotals"></div>'+
+      '<div class="card"><h3>Добавить подтверждённый расход</h3><div class="two"><label>Дата оплаты<input class="in" type="date" id="expenseDate" value="'+esc(moscowDate(0))+'"></label><label>Категория<select class="in" id="expenseCat">'+Object.keys(expenseCats).map(function(k){return '<option value="'+k+'">'+expenseCats[k]+'</option>';}).join('')+'</select></label><label>Сумма в рублях<input class="in" type="number" min=".01" step=".01" id="expenseAmount"></label><label>Описание<input class="in" maxlength="240" id="expenseDescription"></label></div><label>Документ / источник суммы<input class="in" maxlength="240" id="expenseSource" placeholder="Например, номер счёта и дата"></label><div class="admin-actions"><button class="btn" id="expenseSave">Записать расход</button><span class="dim" id="expenseMessage" role="status"></span></div></div><div id="expenseList"></div>');
+    var list=document.getElementById('expenseList'), totals=document.getElementById('expenseTotals'), seq=0, pending=null;
+    async function load(page){
+      var call=++seq;S.expenseStart=document.getElementById('expenseStart').value;S.expenseEnd=document.getElementById('expenseEnd').value;
+      list.innerHTML='<p class="dim">Загрузка…</p>';totals.innerHTML='';
+      try{
+        var r=await api('/api/admin/expenses?start='+encodeURIComponent(S.expenseStart)+'&end='+encodeURIComponent(S.expenseEnd)+'&page='+(page||1));
+        if(call!==seq||!list.isConnected)return;if(!r.ok)throw Error(r.error);
+        totals.innerHTML='<div class="grid"><div class="kpi"><small>Зарегистрированные оплаты</small><b>'+rub(r.income_rub)+'</b><small>'+n(r.payment_count)+' платежей</small></div><div class="kpi"><small>Внесённые расходы</small><b>'+rub(r.expense_rub)+'</b><small>'+n(r.expense_count)+' записей</small></div><div class="kpi"><small>Разница по внесённым данным</small><b>'+rub(r.recorded_difference_rub)+'</b></div></div>';
+        list.innerHTML=pages(r)+'<div class="card tbl"><table class="admin-table"><tr><th>Дата</th><th>Категория</th><th>Сумма</th><th>Документ и описание</th><th>Статус</th></tr>'+
+          (r.items.map(function(x){return '<tr><td>'+esc(x.paid_on)+'</td><td>'+esc(expenseCats[x.category]||x.category)+'</td><td>'+rub(x.amount_rub)+'</td><td>'+esc(x.description)+'<br><span class="dim">'+esc(x.source_ref)+'</span></td><td>'+(x.voided?'Отменено: '+esc(x.void_reason||''):'<button class="ghost danger" data-void="'+esc(x.id)+'">Отменить запись</button>')+'</td></tr>';}).join('')||'<tr><td colspan="5" class="dim">Расходы не внесены.</td></tr>')+'</table></div>';
+        document.getElementById('pgPrev').onclick=function(){load(r.page-1);};document.getElementById('pgNext').onclick=function(){load(r.page+1);};
+        list.querySelectorAll('[data-void]').forEach(function(b){b.onclick=async function(){var reason=prompt('Причина отмены записи:');if(!reason||!reason.trim())return;b.disabled=true;try{var x=await api('/api/admin/expenses/void',{id:b.dataset.void,reason:reason.trim()});if(!x.ok)throw Error(x.error);await load(r.page);}catch(e){toast(e.message||'Ошибка');b.disabled=false;}};});
+      }catch(e){if(list.isConnected&&call===seq)list.textContent=e.message||'Не удалось загрузить расходы';}
+    }
+    document.getElementById('expenseSearch').onclick=function(){load(1);};
+    document.getElementById('expenseSave').onclick=async function(){
+      var b=this,msg=document.getElementById('expenseMessage'),data={paid_on:document.getElementById('expenseDate').value,category:document.getElementById('expenseCat').value,amount_rub:document.getElementById('expenseAmount').value,description:document.getElementById('expenseDescription').value,source_ref:document.getElementById('expenseSource').value};
+      if(!data.paid_on||!data.amount_rub||!data.description.trim()||!data.source_ref.trim()){msg.textContent='Заполните все поля';return;}
+      var fingerprint=JSON.stringify(data);
+      if(!pending||pending.fingerprint!==fingerprint)pending={fingerprint:fingerprint,id:crypto.randomUUID()};
+      data.id=pending.id;b.disabled=true;
+      try{var r=await api('/api/admin/expenses',data);if(!r.ok)throw Error(r.error);pending=null;msg.textContent='Расход записан';document.getElementById('expenseAmount').value='';document.getElementById('expenseDescription').value='';document.getElementById('expenseSource').value='';await load(1);}catch(e){msg.textContent=e.message||'Ошибка. Повторите сохранение без изменения полей.';}finally{b.disabled=false;}
+    };load(1);
+  }
+  function costsPage(){
+    view('<h2 class="admin-head">Себестоимость ИИ-моделей</h2><p class="admin-sub">Сценарный расчёт на один базовый запуск. Цена модели в кредитах берётся из текущих настроек сайта. Введите подтверждённую стоимость единицы и предполагаемую рублёвую стоимость кредита. Это не фактическая маржа: цена зависит от параметров, бесплатных кредитов, комиссий и реального потребления.</p><div class="card"><label>Поиск модели<input class="in" id="costSearch" placeholder="Модель или провайдер"></label></div><div id="costRows" class="card">Загрузка…</div>');
+    var box=document.getElementById('costRows'),search=document.getElementById('costSearch'),items=[];
+    function draw(){
+      var q=search.value.trim().toLowerCase(),filtered=items.filter(function(x){return (x.name+' '+x.id+' '+x.source).toLowerCase().includes(q);});
+      box.innerHTML=filtered.map(function(x,i){
+        var c=x.cost;
+        return '<div class="card" data-cost="'+esc(x.id)+'"><h3>'+esc(x.name)+' <span class="tag">'+esc(x.source)+'</span></h3><p class="dim">Базовая цена: '+n(x.credits)+' кр. · '+esc(x.id)+'</p><div class="two"><label>Себестоимость, ₽<input class="in costAmount" type="number" min="0" step=".0001" value="'+esc(c?c.cost_rub:'')+'"></label><label>Допущение ₽ / кредит<input class="in costRate" type="number" min="0" step=".0001" value="'+esc(c?c.rub_per_credit:'')+'"></label></div><label>Источник / параметры расчёта<input class="in costBasis" maxlength="400" value="'+esc(c?c.basis:'')+'"></label><p class="dim costPreview">'+(c?'Сохранённый сценарий: '+rub(c.estimated_revenue_rub)+' − '+rub(c.cost_rub)+' = '+rub(c.estimated_contribution_rub):'Сценарий не задан')+'</p><button class="ghost costSave">Сохранить сценарий</button><span class="dim costMessage" role="status"></span></div>';
+      }).join('')||'<p class="dim">Модели не найдены.</p>';
+      box.querySelectorAll('[data-cost]').forEach(function(card){
+        var x=items.find(function(y){return y.id===card.dataset.cost;}),a=card.querySelector('.costAmount'),rate=card.querySelector('.costRate'),basis=card.querySelector('.costBasis'),preview=card.querySelector('.costPreview'),b=card.querySelector('.costSave'),msg=card.querySelector('.costMessage');
+        function calculate(){if(a.value===''||rate.value===''||Number(a.value)<0||Number(rate.value)<0){preview.textContent='Введите обе суммы';return;}var income=Number(rate.value)*Number(x.credits);preview.textContent='Расчёт: '+rub(income)+' − '+rub(a.value)+' = '+rub(income-Number(a.value));}
+        a.oninput=calculate;rate.oninput=calculate;
+        b.onclick=async function(){if(a.value===''||rate.value===''||!basis.value.trim()){msg.textContent=' Заполните поля';return;}b.disabled=true;try{
+          var r=await api('/api/admin/model-costs',{id:x.id,cost_rub:a.value,rub_per_credit:rate.value,basis:basis.value});if(!r.ok)throw Error(r.error);
+          x.cost={cost_rub:Number(a.value),rub_per_credit:Number(rate.value),basis:basis.value,estimated_revenue_rub:Number(rate.value)*x.credits,estimated_contribution_rub:Number(rate.value)*x.credits-Number(a.value)};msg.textContent=' Сохранено';calculate();
+        }catch(e){msg.textContent=' '+(e.message||'Ошибка');}finally{b.disabled=false;}};
+      });
+    }
+    search.oninput=draw;
+    api('/api/admin/model-costs').then(function(r){if(!box.isConnected)return;if(!r.ok)throw Error(r.error);items=r.items;draw();}).catch(function(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить модели';});
+  }
+  function staffOptions(role){return ['support','moderator','finance'].map(function(k){return '<option value="'+k+'"'+(role===k?' selected':'')+'>'+roleNames[k]+'</option>';}).join('');}
+  async function loadStaff(){
+    var box=document.getElementById('staffBox');if(!box)return;
+    try{
+      var r=await api('/api/admin/staff');if(!r.ok)throw Error(r.error);if(!box.isConnected)return;
+      box.innerHTML='<h3>Сотрудники и права доступа</h3><p class="admin-help">Владелец сохраняет вход через Telegram. Сотрудники используют свой логин и пароль. Поддержка видит архив, модератор может скрывать и возвращать контент, финансист только просматривает финансы. Изменение роли или пароля завершает все сессии сотрудника.</p><div class="two"><label>Логин<input class="in" id="newStaffLogin" placeholder="operator_1" autocomplete="off"></label><label>Имя<input class="in" id="newStaffName" maxlength="80"></label><label>Роль<select class="in" id="newStaffRole">'+staffOptions('support')+'</select></label><label>Пароль (от 12 символов)<input class="in" type="password" id="newStaffPassword" autocomplete="new-password"></label></div><button class="btn" id="staffCreate">Создать сотрудника</button><p id="staffMsg" role="status"></p>'+
+        (r.items.map(function(x){return '<div class="admin-status" data-staff="'+esc(x.login)+'"><b>'+esc(x.login)+'</b><div class="two"><label>Имя<input class="in staffName" maxlength="80" value="'+esc(x.name)+'"></label><label>Роль<select class="in staffRole">'+staffOptions(x.role)+'</select></label><label>Новый пароль (если меняется)<input class="in staffPass" type="password" autocomplete="new-password"></label><label><input class="staffEnabled" type="checkbox"'+(x.enabled?' checked':'')+'> Доступ разрешён</label></div><button class="ghost staffSave">Сохранить и завершить сессии</button><span class="dim staffResult" role="status"></span></div>';}).join('')||'<p class="dim">Сотрудники ещё не созданы.</p>');
+      document.getElementById('staffCreate').onclick=async function(){var b=this,m=document.getElementById('staffMsg');b.disabled=true;try{var x=await api('/api/admin/staff',{login:document.getElementById('newStaffLogin').value.trim().toLowerCase(),name:document.getElementById('newStaffName').value,role:document.getElementById('newStaffRole').value,password:document.getElementById('newStaffPassword').value});if(!x.ok)throw Error(x.error);await loadStaff();toast('Сотрудник создан');}catch(e){m.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
+      box.querySelectorAll('[data-staff]').forEach(function(c){var b=c.querySelector('.staffSave');b.onclick=async function(){if(!confirm('Сохранить изменения и завершить все сессии этого сотрудника?'))return;b.disabled=true;var m=c.querySelector('.staffResult');try{var x=await api('/api/admin/staff/update',{login:c.dataset.staff,name:c.querySelector('.staffName').value,role:c.querySelector('.staffRole').value,password:c.querySelector('.staffPass').value,enabled:c.querySelector('.staffEnabled').checked});if(!x.ok)throw Error(x.error);c.querySelector('.staffPass').value='';m.textContent=' Сохранено';}catch(e){m.textContent=' '+(e.message||'Ошибка');}finally{b.disabled=false;}};});
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить сотрудников';}
   }
   function bindUsers() {
     document.querySelectorAll('[data-u]').forEach(function (tr) { tr.onclick = function () { S.user = tr.getAttribute('data-u'); show(); window.scrollTo(0, 0); }; });
@@ -599,43 +929,49 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   /* ---------- карточка клиента ---------- */
   function userView(email) {
     view('<p class="dim">Загружаю…</p>');
+    var loading=document.getElementById('view').firstChild;
     api('/api/admin/user/' + encodeURIComponent(email)).then(function (r) {
+      if(!loading.isConnected)return;
       if (!r.ok) { view('<p>' + esc(r.error) + '</p><button class="ghost" id="back">← Назад</button>'); document.getElementById('back').onclick = function () { S.user = null; show(); }; return; }
       var h = '<button class="ghost" id="back" style="margin-bottom:12px">← Назад</button>';
       h += '<div class="card"><h3 style="font-size:18px;word-break:break-all">' + esc(r.email) + (r.nick ? ' · ' + esc(r.nick) : ' · ника нет') + ' ' + (r.vip ? '<span class="tag vip">👑 VIP до ' + esc(r.vip) + '</span>' : '') + (r.storage ? ' <span class="tag on">💾 Хранилище до ' + esc(r.storage) + '</span>' : '') + (r.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') + '</h3>' +
         '<div class="grid" style="margin:0"><div class="kpi hot"><small>Баланс</small><b>' + n(r.credits) + ' кр.</b></div><div class="kpi"><small>Оплатил всего</small><b>' + n(r.paid) + ' ₽</b></div>' +
         '<div class="kpi"><small>Регистрация</small><b style="font-size:15px">' + esc(r.created) + '</b><small>вход: ' + esc(r.last || '—') + '</small></div>' +
         '<div class="kpi"><small>Работ / рефералов</small><b>' + r.works + ' / ' + r.invited + '</b><small>код: ' + esc(r.ref_code || '—') + (r.ref_by ? ' · пригласил ' + esc(r.ref_by.inviter) : '') + '</small></div></div></div>';
+      h += '<div class="card" id="crmProfile"><p class="dim">Загрузка CRM…</p></div>';
       h += '<div class="two"><div class="card"><h3>💰 Начислить или списать кредиты</h3><div class="row"><input class="in" id="cd" type="number" placeholder="Например 100 или -50" style="max-width:190px"><input class="in" id="cr" placeholder="Причина (видна клиенту)"></div>' +
         '<div class="row" style="margin-top:8px"><button class="btn" id="cgo">Применить</button><span class="dim" style="font-size:12.5px">Причина появится в истории клиента</span></div></div>' +
         '<div class="card"><h3>👑 VIP, 🔑 пароль и 🚫 чёрный список</h3><div class="row"><button class="ghost" data-vip="30">VIP +30 дней</button><button class="ghost" data-vip="365">VIP +1 год</button><button class="ghost danger" data-vip="0">Снять VIP</button></div>' +
         '<div class="row" style="margin-top:10px"><button class="ghost" id="pw">Задать новый пароль</button><button class="ghost' + (r.blocked ? '' : ' danger') + '" id="ban">' + (r.blocked ? 'Убрать из ЧС' : 'В чёрный список') + '</button></div><div id="pwbox"></div></div></div>';
       h += '<div class="card"><h3>🏷 Метка и место в ленте</h3><p class="dim" style="margin-top:0">Подпись показывается под аватаром. Закреплённый аккаунт всегда первый в кружках ленты.</p><div class="row"><input class="in" id="mk" maxlength="48" placeholder="Например: НейроЯга AI Поддержка" value="' + esc(r.mark || '') + '"></div>' +
         '<div class="row" style="margin-top:8px"><label class="dim"><input type="checkbox" id="pin"' + (r.pin ? ' checked' : '') + '> Всегда на виду в ленте</label><button class="btn" id="mgo">Сохранить</button></div></div>';
-      h += '<div class="card"><h3>Платежи</h3><div class="tbl"><table><tr><th>Когда</th><th>Сумма</th><th>Кредитов</th><th>ID платежа</th></tr>' +
+      h += '<div class="card"><h3>Платежи (последние 50)</h3><div class="tbl"><table><tr><th>Когда</th><th>Сумма</th><th>Кредитов</th><th>ID платежа</th></tr>' +
         (r.payments.map(function (p) { return '<tr><td>' + esc(p.at) + '</td><td class="p">' + n(p.rub) + ' ₽</td><td>' + n(p.credits) + '</td><td class="dim" style="font-size:12px">' + esc(p.id) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="dim">Платежей нет</td></tr>') + '</table></div></div>';
       h += '<div class="card"><h3>История операций (последние 100)</h3><div class="tbl"><table><tr><th>Когда</th><th>Операция</th><th>Сумма</th><th>Остаток</th></tr>' +
         (r.history.map(function (t) { return '<tr><td>' + esc(t.at) + '</td><td>' + esc(t.kind) + (t.note ? '<br><span class="dim" style="font-size:12.5px">' + esc(t.note) + '</span>' : '') + '</td><td class="' + (t.delta >= 0 ? 'p' : 'm') + '">' + (t.delta > 0 ? '+' : '') + n(t.delta) + '</td><td>' + n(t.balance) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="dim">Операций нет</td></tr>') + '</table></div></div>';
       view(h);
+      var cardBack=document.getElementById('back');
       document.getElementById('back').onclick = function () { S.user = null; show(); };
+      loadCrm(email);
       document.getElementById('cgo').onclick = function () {
         var d = parseInt(document.getElementById('cd').value, 10), reason = document.getElementById('cr').value.trim();
         if (!d) { toast('Укажите количество кредитов'); return; }
         if (!reason) { toast('Укажите причину'); return; }
         if (!confirm((d > 0 ? 'Начислить ' : 'Списать ') + Math.abs(d) + ' кр. клиенту ' + email + '?')) return;
-        api('/api/admin/credits', { email: email, delta: d, reason: reason }).then(function (x) { toast(x.ok ? 'Готово. Баланс: ' + n(x.credits) + ' кр.' : x.error); if (x.ok) userView(email); });
+        api('/api/admin/credits', { email: email, delta: d, reason: reason }).then(function (x) { toast(x.ok ? 'Готово. Баланс: ' + n(x.credits) + ' кр.' : x.error); if (x.ok && cardBack.isConnected && S.user===email) userView(email); });
       };
       document.querySelectorAll('[data-vip]').forEach(function (b) {
         b.onclick = function () {
           var days = +b.getAttribute('data-vip');
           if (!confirm(days ? 'Выдать VIP на ' + days + ' дней?' : 'Снять VIP?')) return;
-          api('/api/admin/vip', { email: email, days: days }).then(function (x) { toast(x.ok ? (x.vip ? 'VIP до ' + x.vip : 'VIP снят') : x.error); if (x.ok) userView(email); });
+          api('/api/admin/vip', { email: email, days: days }).then(function (x) { toast(x.ok ? (x.vip ? 'VIP до ' + x.vip : 'VIP снят') : x.error); if (x.ok && cardBack.isConnected && S.user===email) userView(email); });
         };
       });
       document.getElementById('pw').onclick = function () {
         if (!confirm('Задать клиенту новый случайный пароль? Старый перестанет работать.')) return;
         api('/api/admin/password', { email: email }).then(function (x) {
           if (!x.ok) { toast(x.error); return; }
+          if(!cardBack.isConnected||S.user!==email){toast('Пароль изменён. Ответ скрыт, поскольку исходная карточка закрыта.');return;}
           document.getElementById('pwbox').innerHTML = '<p class="dim" style="margin:10px 0 0">Новый пароль (скопируйте и отправьте клиенту):</p><div class="pw">' + esc(x.password) + '</div>';
         });
       };
@@ -644,16 +980,16 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         if (!confirm(on ? 'В чёрный список?\nПосты и комментарии скроются. Писать и публиковать нельзя. Генерации останутся.' : 'Убрать из чёрного списка? Скрытые посты сами не вернутся — их нужно вернуть вручную.')) return;
         api('/api/admin/block', { email: email, blocked: on }).then(function (x) {
           toast(x.ok ? (x.blocked ? 'В чёрном списке' : 'Убран из списка') : (x.error || 'Ошибка'));
-          if (x.ok) userView(email);
+          if (x.ok && cardBack.isConnected && S.user===email) userView(email);
         });
       };
       document.getElementById('mgo').onclick = function () {
         api('/api/admin/mark', { email: email, mark: document.getElementById('mk').value.trim(), pin: document.getElementById('pin').checked }).then(function (x) {
           toast(x.ok ? 'Метка сохранена' : (x.error || 'Ошибка'));
-          if (x.ok) userView(email);
+          if (x.ok && cardBack.isConnected && S.user===email) userView(email);
         });
       };
-    }).catch(function () {});
+    }).catch(function () {if(loading.isConnected)loading.textContent='Не удалось загрузить карточку клиента';});
   }
 
   /* ---------- шаблоны сайта ---------- */
@@ -682,12 +1018,14 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
   }
   function siteTemplates() {
     view('<p class="dim">Загружаю…</p>');
+    var loading=document.getElementById('view').firstChild;
     api('/api/admin/templates').then(function (r) {
+      if(!loading.isConnected)return;
       if (!r.ok) { view('<p>' + esc(r.error || 'Не удалось загрузить') + '</p>'); return; }
       S.rows = r.templates || [];
       if (!S.tplForm) S.tplForm = blankTpl();
       drawTpls();
-    }).catch(function () {});
+    }).catch(function () {if(loading.isConnected)loading.textContent='Не удалось загрузить шаблоны';});
   }
   function sizeList(raw) {
     return String(raw || '').split(/[,;]/).map(function (s) { return s.trim(); }).filter(function (s) {
@@ -731,7 +1069,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
     return html;
   }
   function blankTpl() {
-    return { id: '', title: '', desc: '', image: '', price: 10, prompt: '', fields: '', cats: '', formats: '', model: 'nanobanana', trend: false, vip: false, active: true, sort: 0, fresh: true };
+    return { id: '', title: '', desc: '', image: '', price: 10, prompt: '', fields: '', cats: '', formats: '', model: 'nanobanana', trend: false, vip: false, active: false, sort: 0, fresh: true };
   }
   function tplPayload(p, extra) {
     var body = {
@@ -742,6 +1080,13 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
     if (extra) Object.keys(extra).forEach(function (k) { body[k] = extra[k]; });
     return body;
   }
+  function rememberTplForm(){
+    if(!document.getElementById('tid'))return;
+    var t=S.tplForm||blankTpl(),v=function(id){return document.getElementById(id).value;},on=function(id){return document.getElementById(id).checked;};
+    Object.assign(t,{id:v('tid'),title:v('ttitle'),desc:v('tdesc'),prompt:v('tprompt'),fields:v('tfields'),price:v('tprice'),model:v('tmodel'),formats:chosenSizes(),cats:v('tcats'),sort:v('tsort'),trend:on('ttrend'),vip:on('tvip'),active:on('tactive')});
+    if(!S.tplPhotoTouched&&(!t.image||/^https?:\/\//i.test(t.image)))t.image=v('timg').trim();
+    S.tplForm=t;
+  }
   function drawTpls() {
     var t = S.tplForm || blankTpl();
     var catsShown = String(t.cats || '').split(',').map(function (c) { return c.trim(); }).filter(function (c) { return c && c.toLowerCase() !== 'vip'; }).join(', ');
@@ -750,6 +1095,8 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
     var published = S.rows.filter(function (p) { return p.active; }).length;
     var hidden = S.rows.length - published;
     var shown = S.rows.filter(function (p) {
+      var q=String(S.tplQuery||'').toLowerCase();
+      if(q&&!([p.title,p.id,p.cats,p.model].join(' ').toLowerCase().includes(q)))return false;
       if (S.tplShow === 'on') return !!p.active;
       if (S.tplShow === 'off') return !p.active;
       return true;
@@ -782,13 +1129,14 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       (t.fresh ? '' : '<button class="ghost" id="tnew">Отмена</button>') + '</div></div>';
     h += '<div class="card"><h3>Шаблоны · ' + S.rows.length + '</h3>' +
       '<p class="dim" style="margin-top:0">На сайте ' + published + '. Скрыто ' + hidden + '.</p>' +
+      '<div class="admin-actions"><input class="in" id="tplQuery" style="max-width:340px" placeholder="Название, код, тема, модель" value="'+esc(S.tplQuery||'')+'"><button class="ghost" id="tplFind">Найти</button></div>'+
       '<div class="tabs" style="margin-bottom:12px"><button type="button" data-show="all"' + (S.tplShow === 'all' ? ' class="on"' : '') + '>Все</button>' +
       '<button type="button" data-show="on"' + (S.tplShow === 'on' ? ' class="on"' : '') + '>На сайте</button>' +
       '<button type="button" data-show="off"' + (S.tplShow === 'off' ? ' class="on"' : '') + '>Скрытые</button></div>' +
       (shown.length ? '<div class="gallery">' + shown.map(function (p) {
         var src = safeImg(p.image);
         return '<article class="tcard' + (p.active ? '' : ' off') + '">' +
-          (src ? '<img src="' + esc(src) + '" alt="">' : '<div class="ph"></div>') +
+          (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" alt="">' : '<div class="ph"></div>') +
           '<div class="tbody"><b>' + esc(p.title) + '</b><div style="margin:6px 0">' +
           (p.active ? '<span class="tag on">На сайте</span>' : '<span class="tag">Скрыт</span>') +
           (p.vip ? ' <span class="tag vip">VIP</span>' : '') +
@@ -797,6 +1145,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
           '<div class="dim" style="font-size:12px;margin-top:4px">' + esc(modelName(p.model)) + ' · ' + esc(sizeLabel(p.formats)) + '</div>' +
           '<div class="dim" style="font-size:12px;margin-top:4px">' + esc(p.id) + '</div>' +
           '<div class="row" style="margin-top:8px"><button class="ghost" data-ed="' + esc(p.id) + '">Править</button>' +
+          '<button class="ghost" data-copy="' + esc(p.id) + '">Копировать</button>' +
           '<button class="ghost" data-pub="' + esc(p.id) + '">' + (p.active ? 'Скрыть' : 'На сайт') + '</button>' +
           '<button class="ghost danger" data-del="' + esc(p.id) + '">Удалить</button></div></div></article>';
       }).join('') + '</div>' : '<p class="dim">В этом списке пусто. Загрузите фото, напишите название и нажмите «Добавить шаблон».</p>') +
@@ -806,6 +1155,7 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
     if (file) file.onchange = function () { onTplPhoto(file); };
     var clear = document.getElementById('tclear');
     if (clear) clear.onclick = function () {
+      rememberTplForm();
       S.tplPhoto = '';
       S.tplPhotoTouched = true;
       if (S.tplForm) S.tplForm.image = '';
@@ -815,12 +1165,14 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       b.onclick = function () { b.classList.toggle('on'); };
     });
     document.querySelectorAll('[data-show]').forEach(function (b) {
-      b.onclick = function () { S.tplShow = b.getAttribute('data-show') || 'all'; drawTpls(); };
+      b.onclick = function () { rememberTplForm(); S.tplShow = b.getAttribute('data-show') || 'all'; drawTpls(); };
     });
+    document.getElementById('tplFind').onclick=function(){rememberTplForm();S.tplQuery=document.getElementById('tplQuery').value.trim();drawTpls();};
+    document.getElementById('tplQuery').onkeydown=function(e){if(e.key==='Enter')document.getElementById('tplFind').click();};
     var newer = document.getElementById('tnew');
     if (newer) newer.onclick = function () { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; drawTpls(); };
     document.getElementById('tsave').onclick = function () {
-      var image = S.tplPhotoTouched ? (S.tplPhoto || '') : (document.getElementById('timg').value.trim() || t.image || '');
+      var image = S.tplPhotoTouched ? (S.tplPhoto || '') : (document.getElementById('timg').value.trim() || (/^https?:\/\//i.test(t.image||'')?'':t.image||''));
       var body = {
         id: document.getElementById('tid').value.trim(), title: document.getElementById('ttitle').value.trim(),
         desc: document.getElementById('tdesc').value.trim(), image: image,
@@ -828,12 +1180,15 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         formats: chosenSizes(), sort: +document.getElementById('tsort').value,
         cats: document.getElementById('tcats').value.trim(), fields: document.getElementById('tfields').value,
         prompt: document.getElementById('tprompt').value, trend: document.getElementById('ttrend').checked,
-        vip: document.getElementById('tvip').checked, active: document.getElementById('tactive').checked
+        vip: document.getElementById('tvip').checked, active: document.getElementById('tactive').checked, create_only: !!t.fresh
       };
+      if(t.fresh&&S.rows.some(function(p){return p.id===body.id.toLowerCase();})){toast('Код уже занят');return;}
+      if(body.active&&(!t.active||t.fresh)&&!confirm('Опубликовать этот шаблон на сайте?'))return;
+      var save=this;save.disabled=true;
       api('/api/admin/templates', body).then(function (x) {
         toast(x.ok ? (body.active ? 'Шаблон на сайте' : 'Шаблон скрыт') : (x.error || 'Не получилось'));
-        if (x.ok) { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; siteTemplates(); }
-      });
+        if (x.ok && S.tab==='tpl'&&!S.user) { S.tplForm = blankTpl(); S.tplPhoto = ''; S.tplPhotoTouched = false; siteTemplates(); }
+      }).catch(function(){}).finally(function(){save.disabled=false;});
     };
     document.querySelectorAll('[data-ed]').forEach(function (b) {
       b.onclick = function () {
@@ -846,11 +1201,21 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
         window.scrollTo(0, 0);
       };
     });
+    document.querySelectorAll('[data-copy]').forEach(function(b){
+      b.onclick=function(){
+        var row=S.rows.find(function(p){return p.id===b.dataset.copy;});if(!row)return;
+        if(!confirm('Создать копию как скрытый черновик? Несохранённая форма будет заменена. Обложку добавьте отдельно.'))return;
+        S.tplForm=Object.assign({},row,{id:row.id.slice(0,28)+'-copy-'+Math.random().toString(36).slice(2,7),title:(row.title||'').slice(0,110)+' — копия',image:'',active:false,trend:false,fresh:true,runs:0});
+        S.tplPhoto='';S.tplPhotoTouched=false;drawTpls();document.getElementById('tid').scrollIntoView({block:'center'});
+      };
+    });
     document.querySelectorAll('[data-pub]').forEach(function (b) {
       b.onclick = function () {
         var id = b.getAttribute('data-pub');
         var row = S.rows.filter(function (p) { return p.id === id; })[0];
         if (!row) return;
+        if(!confirm(row.active?'Скрыть шаблон с сайта?':'Опубликовать шаблон на сайте?'))return;
+        rememberTplForm();
         api('/api/admin/templates', tplPayload(row, { active: !row.active })).then(function (x) {
           toast(x.ok ? (row.active ? 'Скрыт' : 'На сайте') : (x.error || 'Не получилось'));
           if (x.ok) siteTemplates();
@@ -878,10 +1243,187 @@ tbody tr:hover td{background:rgba(157,78,221,.1)}
       if (data.length > 700000) return fileToJpeg(file, 640, 0.66);
       return data;
     }).then(function (data) {
-      S.tplPhoto = data;
+      if(!input.isConnected||S.tab!=='tpl')return;
+      rememberTplForm();S.tplPhoto = data;
       S.tplPhotoTouched = true;
       drawTpls();
     }).catch(function (e) { toast(e.message || 'Не удалось прочитать фото'); });
+  }
+
+
+  /* ---------- admin PWA / support notifications ---------- */
+  var alertTimer = null, alertPending = null, installPrompt = null, workerReg = null;
+  var alertState = {unread:null, items:[], error:'', latest:0};
+  function openSupport() { if (!T||adminRole!=='owner') return; S.tab='support'; S.user=null; show(); }
+  window.addEventListener('beforeinstallprompt', function(e){e.preventDefault();installPrompt=e;});
+  window.addEventListener('hashchange', function(){if(location.hash==='#support')openSupport();});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message',function(e){if(T && e.data && e.data.type==='support-alert') refreshAlerts(S.tab==='support');});
+    if (location.pathname.startsWith('/admin/')) {
+      workerReg = navigator.serviceWorker.register('/admin/sw.js',{scope:'/admin/'}).then(function(){
+        return navigator.serviceWorker.ready;
+      }).catch(function(){return null;});
+    }
+  }
+  function drawAlertBadge(){
+    ['topUnread','navUnread'].forEach(function(id){var el=document.getElementById(id);if(el){el.hidden=!(alertState.unread>0);el.textContent=alertState.unread>99?'99+':String(alertState.unread||0);}});
+  }
+  function stopAlerts(){clearInterval(alertTimer);alertTimer=null;}
+  function startAlerts(){
+    stopAlerts();refreshAlerts(S.tab==='support');
+    alertTimer=setInterval(function(){if(T&&!document.hidden)refreshAlerts(S.tab==='support');},45000);
+  }
+  document.addEventListener('visibilitychange',function(){if(T&&!document.hidden)refreshAlerts(S.tab==='support');});
+  function refreshAlerts(full){
+    if(!T||adminRole!=='owner'||document.hidden)return Promise.resolve();
+    if(alertPending)return alertPending;
+    var alertToken=T;
+    alertPending=api('/api/admin/alerts'+(full?'':'?summary=1')).then(function(r){
+      if(T!==alertToken)return;
+      if(!r.ok){alertState.error=r.error||'Не удалось загрузить уведомления';}
+      else{alertState.error='';alertState.unread=r.unread;if(Array.isArray(r.items)){alertState.items=r.items;alertState.latest=r.items.length?r.items[0].id:0;}}
+      drawAlertBadge();
+      if(S.tab==='support'&&!S.user){if(full) renderAlertList();else if(!alertState.error) setTimeout(function(){if(T&&S.tab==='support')refreshAlerts(true);},0);}
+    }).catch(function(){if(T!==alertToken)return;alertState.error='Нет связи с сервером';if(S.tab==='support')renderAlertList();})
+      .finally(function(){alertPending=null;});
+    return alertPending;
+  }
+  function renderAlertList(){
+    var target=document.getElementById('supportAlerts');if(!target)return;
+    var names={text:'Текст',photo:'Фото',voice:'Голосовое'};
+    target.innerHTML='<h3>Входящие обращения</h3><p class="dim">Непрочитанные: '+(alertState.unread===null?'—':n(alertState.unread))+
+      '. Последние 100 событий. Ответы остаются в действующем боте поддержки.</p>'+
+      (alertState.error?'<p role="alert" class="admin-status">'+esc(alertState.error)+'</p>':'')+
+      '<div class="admin-actions"><button class="ghost" id="reloadAlerts">Обновить</button><button class="ghost" id="readAlerts"'+(alertState.latest&&!alertState.error?'':' disabled')+'>Отметить все до последнего события прочитанными</button></div>'+
+      (alertState.items.length?'<div class="tbl"><table class="admin-table"><thead><tr><th>Время</th><th>Посетитель</th><th>Тип</th><th>Статус</th></tr></thead><tbody>'+alertState.items.map(function(row){return '<tr><td>'+esc(dt(row.at))+'</td><td><button class="ghost" data-live-client="'+esc(row.client_id)+'">'+esc(row.client_id)+'</button></td><td>'+esc(names[row.kind]||row.kind)+'</td><td>'+(!row.seen?'<span class="tag on">Новое</span>':'Прочитано')+'</td></tr>';}).join('')+'</tbody></table></div>':
+        '<p class="dim">'+(alertState.error?'Данные недоступны':alertState.unread===null?'Загрузка…':'Новых записей пока нет. Журнал начнётся после включения новой версии.')+'</p>');
+    target.querySelectorAll('[data-live-client]').forEach(function(b){b.onclick=function(){openLiveHistory(b.dataset.liveClient,0);};});
+    document.getElementById('reloadAlerts').onclick=function(){refreshAlerts(true);};
+    document.getElementById('readAlerts').onclick=function(){var b=this;b.disabled=true;api('/api/admin/alerts/read',{through:alertState.latest}).then(function(r){if(!r.ok)toast(r.error||'Ошибка');return refreshAlerts(true);}).catch(function(){}).finally(function(){b.disabled=false;});};
+  }
+  var liveHistorySeq=0;
+  async function openLiveHistory(client,before){
+    var box=document.getElementById('liveHistory');if(!box)return;
+    var seq=++liveHistorySeq;box.hidden=false;box.innerHTML='<div class="admin-actions"><button class="ghost" id="liveClose">Закрыть историю</button></div><h3>История старого чата</h3><p class="dim">'+esc(client)+'</p><div id="liveBody">Загрузка…</div>';
+    document.getElementById('liveClose').onclick=function(){liveHistorySeq++;box.hidden=true;box.innerHTML='';};
+    box.scrollIntoView({block:'start'});
+    var body=document.getElementById('liveBody');
+    try{
+      var r=await api('/api/admin/support/live-history?client_id='+encodeURIComponent(client)+'&before='+(before||0));
+      if(!box.isConnected||seq!==liveHistorySeq)return;if(!r.ok)throw Error(r.error);
+      var roles={user:'Клиент',operator:'Оператор',assistant:'Оператор',system:'Система'};
+      body.innerHTML='<p class="admin-help">Только сохранённые сообщения старого чата. Гостевой чат может не иметь серверной истории; в этом случае проверьте архив v2 и Telegram. Вложения здесь не открываются.</p><div class="admin-actions"><button class="ghost" id="liveLatest">Последние</button><button class="ghost" id="liveOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+        (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сохранённых сообщений нет.</p>');
+      document.getElementById('liveLatest').onclick=function(){openLiveHistory(client,0);};
+      document.getElementById('liveOlder').onclick=function(){if(r.items.length)openLiveHistory(client,r.items[r.items.length-1].id);};
+    }catch(e){if(box.isConnected&&seq===liveHistorySeq)body.textContent=e.message||'Не удалось загрузить историю';}
+  }
+  function pushAvailable(){return !!(workerReg && 'PushManager' in window && 'Notification' in window);}
+  function decodePublic(key){var s=key.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
+  async function localSubscription(){var reg=workerReg&&await workerReg;return reg?await reg.pushManager.getSubscription():null;}
+  function statusPush(msg){var el=document.getElementById('pushStatus');if(el)el.textContent=msg;}
+  async function refreshDevices(){
+    var target=document.getElementById('pushDevices');if(!target||!T)return;
+    try{
+      var response=await api('/api/admin/push/devices');
+      if(!response.ok)throw Error(response.error||'Список недоступен');
+      if(!document.getElementById('pushDevices'))return;
+      target.innerHTML='<h3>Устройства с разрешёнными уведомлениями</h3>'+
+        (response.items.length?response.items.map(function(d,i){return '<div class="admin-device"><div><b>Устройство '+(i+1)+'</b><br><span class="dim">'+esc(dt(d.at))+' · '+esc(d.id.slice(0,8))+'</span></div><button class="ghost danger" data-revoke="'+esc(d.id)+'">Отключить</button></div>';}).join(''):'<p class="dim">Нет подключённых устройств.</p>');
+      target.querySelectorAll('[data-revoke]').forEach(function(b){b.onclick=async function(){if(!confirm('Отключить push на этом устройстве?'))return;b.disabled=true;try{var x=await api('/api/admin/push/revoke',{id:b.dataset.revoke});if(!x.ok)throw Error(x.error);toast('Устройство отключено');await refreshDevices();await inspectPush();}catch(e){toast(e.message||'Ошибка');b.disabled=false;}};});
+      return response.items;
+    }catch(e){target.textContent=e.message||'Список недоступен';return null;}
+  }
+  async function inspectPush(){
+    if(!pushAvailable()){statusPush('Системный Web Push недоступен в этом режиме. Журнал в админке продолжит работать.');return;}
+    try{
+      if(Notification.permission==='denied'){statusPush('Уведомления запрещены. Разрешите их в настройках браузера или системы.');return;}
+      var sub=await localSubscription();
+      if(!sub){statusPush('Устройство не подключено. Нажмите «Включить push».');return;}
+      var devices=await api('/api/admin/push/devices');
+      var hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
+      var id=Array.from(new Uint8Array(hash),function(x){return x.toString(16).padStart(2,'0');}).join('');
+      statusPush(devices.ok&&devices.items.some(function(d){return d.id===id;})?'Push подключён на этом устройстве. Проверьте тестовым уведомлением.':'Подписка не активна на сервере. Нажмите «Включить push» повторно.');
+    }catch(e){statusPush('Не удалось проверить состояние подписки.');}
+  }
+  var caseStages={new:'Новое',working:'В работе',waiting:'Ожидание',resolved:'Решено'};
+  function caseOptions(selected,all){
+    return (all?'<option value="">Все статусы</option>':'')+Object.keys(caseStages).map(function(k){return '<option value="'+k+'"'+(selected===k?' selected':'')+'>'+caseStages[k]+'</option>';}).join('');
+  }
+  function casesPage(){
+    view('<h2 class="admin-head">Архив обращений v2</h2><p class="admin-sub">Просмотр сохранённых сообщений. Статус обработки и заметки только для администратора. Ответы пока отправляются через действующий Telegram-бот; рабочий статус не закрывает чат клиента.</p><div class="card"><div class="row"><input class="in" id="caseQ" aria-label="Поиск обращений" placeholder="Номер обращения или идентификатор владельца" value="'+esc(S.caseQ||'')+'"><select class="in" id="caseStage">'+caseOptions(S.caseStage||'',true)+'</select><button class="btn" id="caseGo">Найти</button></div></div><div id="caseList"></div>');
+    var box=document.getElementById('caseList'),seq=0;
+    async function load(page){
+      var call=++seq;S.caseQ=document.getElementById('caseQ').value.trim();S.caseStage=document.getElementById('caseStage').value;
+      box.textContent='Загрузка…';
+      try{
+        var r=await api('/api/admin/support/cases?q='+encodeURIComponent(S.caseQ)+'&stage='+encodeURIComponent(S.caseStage)+'&page='+(page||1));
+        if(!box.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error);
+        S.casePage=r.page;
+        box.innerHTML=pages(r)+'<div class="card">'+(r.items.map(function(x){return '<div class="admin-device"><div><b>'+esc(x.owner_kind==='guest'?'Гость':'Клиент')+' · '+esc(caseStages[x.stage]||x.stage)+'</b><br><span class="dim">'+esc(x.owner_key)+' · '+esc(dt(x.at))+'<br>'+esc(x.id)+' · Чат: '+(x.chat_status==='closed'?'закрыт':'активен')+'</span></div><button class="ghost" data-case="'+esc(x.id)+'">Открыть</button></div>';}).join('')||'<p class="dim">Обращений не найдено.</p>')+'</div>';
+        document.getElementById('pgPrev').onclick=function(){load(r.page-1);};document.getElementById('pgNext').onclick=function(){load(r.page+1);};
+        box.querySelectorAll('[data-case]').forEach(function(b){b.onclick=function(){caseDetail(b.dataset.case);};});
+      }catch(e){if(box.isConnected&&seq===call)box.textContent=e.message||'Архив недоступен';}
+    }
+    document.getElementById('caseGo').onclick=function(){load(1);};
+    document.getElementById('caseQ').onkeydown=function(e){if(e.key==='Enter')load(1);};
+    document.getElementById('caseStage').onchange=function(){load(1);};load(S.casePage||1);
+  }
+  function caseDetail(id){
+    view('<button class="ghost" id="caseBack">← К обращениям</button><h2 class="admin-head">Карточка обращения</h2><div class="card" id="caseMeta">Загрузка…</div><div class="card" id="caseHistory"></div>');
+    document.getElementById('caseBack').onclick=casesPage;
+    var meta=document.getElementById('caseMeta'),historyBox=document.getElementById('caseHistory'),w=null,seq=0;
+    async function load(before){
+      var call=++seq;historyBox.textContent='Загрузка…';
+      try{
+        var r=await api('/api/admin/support/case/'+encodeURIComponent(id)+'?before='+(before||0));
+        if(!meta.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error);
+        if(!w){
+          w=r.workflow;
+          meta.innerHTML='<h3>'+esc(r.owner_key)+'</h3><p class="dim">'+esc(r.id)+' · '+(r.chat_status==='closed'?'Чат закрыт':'Чат активен')+'</p><label>Рабочий статус<select class="in" id="caseWorkStage">'+caseOptions(w.stage,false)+'</select></label><label>Внутренняя заметка<textarea class="in" rows="4" maxlength="4000" id="caseNote">'+esc(w.note)+'</textarea></label><div class="admin-actions"><button class="btn" id="caseSave">Сохранить</button><span id="caseMsg" role="status" class="dim"></span></div>';
+          document.getElementById('caseSave').onclick=async function(){var b=this,msg=document.getElementById('caseMsg');b.disabled=true;try{var x=await api('/api/admin/support/workflow',{case_id:id,stage:document.getElementById('caseWorkStage').value,note:document.getElementById('caseNote').value,version:w.version});if(!x.ok)throw Error(x.error);w=x.workflow;msg.textContent='Сохранено';}catch(e){msg.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
+        }
+        var roles={user:'Клиент',operator:'Оператор',system:'Система'};
+        historyBox.innerHTML='<h3>История сообщений</h3><p class="dim">Сохранённая история v2. Вложения отмечены, но не скачиваются в этом разделе.</p><div class="admin-actions"><button class="ghost" id="caseLatest">Последние</button><button class="ghost" id="caseOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+          (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сообщений в архиве нет.</p>');
+        document.getElementById('caseLatest').onclick=function(){load(0);};document.getElementById('caseOlder').onclick=function(){if(r.items.length)load(r.items[r.items.length-1].id);};
+      }catch(e){if(meta.isConnected&&seq===call){if(!w)meta.textContent='Обращение недоступно';historyBox.textContent=e.message||'Ошибка';}}
+    }load(0);
+  }
+  function supportPage(){
+    view('<h2 class="admin-head">Поддержка и уведомления</h2><p class="admin-sub">Новые обращения без вмешательства в переписку и доставку Telegram.</p>'+
+      '<div class="admin-actions"><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="liveHistory" hidden></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
+      '<p class="admin-help">iPhone / iPad (iOS 16.4+): откройте приложение в Safari, нажмите «Поделиться» → «На экран Домой», запустите его с иконки и включите push. Android: откройте в Chrome и выберите «Установить приложение» или «Добавить на главный экран». На компьютере используйте меню установки браузера.</p>'+
+      (!location.pathname.startsWith('/admin/')?'<a class="btn" href="/admin/app/">Открыть устанавливаемую версию</a>':'<p class="dim">Вы находитесь в устанавливаемой версии. Для установки используйте кнопку «Приложение» или меню браузера.</p>')+
+      '<div class="admin-status" id="pushStatus" role="status">Проверка устройства…</div>'+
+      '<p class="admin-help">Уведомления содержат только факт нового обращения. Подписка сохраняется после выхода из админки; на общем устройстве отключите её. До 10 устройств.</p>'+
+      '<div class="admin-actions"><button class="btn" id="enablePush">Включить push</button><button class="ghost" id="testPush">Проверить</button><button class="ghost danger" id="disablePush">Отключить на этом устройстве</button></div></div>'+
+      '<div class="card" id="pushDevices"><p class="dim">Загрузка устройств…</p></div>');
+    document.getElementById('openArchive').onclick=function(){S.tab='cases';S.user=null;show();};
+    renderAlertList();refreshAlerts(true);refreshDevices();inspectPush();
+    var enable=document.getElementById('enablePush'), test=document.getElementById('testPush'), disable=document.getElementById('disablePush');
+    if(!pushAvailable()){enable.disabled=true;test.disabled=true;disable.disabled=true;return;}
+    enable.onclick=async function(){
+      enable.disabled=true;
+      try{
+        var permission=await Notification.requestPermission();
+        if(permission!=='granted')throw Error('Разрешение на уведомления не получено.');
+        var reg=await workerReg;if(!reg)throw Error('Не удалось запустить веб-приложение.');
+        var key=await api('/api/admin/push/key');if(!key.ok)throw Error(key.error);
+        var sub=await reg.pushManager.getSubscription();
+        if(sub&&sub.options&&sub.options.applicationServerKey){
+          var old=new Uint8Array(sub.options.applicationServerKey), expected=decodePublic(key.public_key);
+          if(old.length!==expected.length||old.some(function(v,i){return v!==expected[i];})){await sub.unsubscribe();sub=null;}
+        }
+        if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decodePublic(key.public_key)});
+        var result=await api('/api/admin/push/subscribe',sub.toJSON());if(!result.ok)throw Error(result.error);
+        statusPush('Подключено. Нажмите «Проверить», чтобы подтвердить доставку.');
+        await refreshDevices();
+      }catch(e){statusPush(e.message||'Не удалось подключить push');}
+      finally{enable.disabled=false;}
+    };
+    test.onclick=async function(){test.disabled=true;try{var sub=await localSubscription();if(!sub)throw Error('Сначала включите push');var r=await api('/api/admin/push/test',{endpoint:sub.endpoint});if(!r.ok)throw Error(r.error);statusPush('Push-сервис принял тест. Проверьте системные уведомления.');}catch(e){statusPush(e.message||'Ошибка проверки');}finally{test.disabled=false;}};
+    disable.onclick=async function(){disable.disabled=true;try{var sub=await localSubscription();if(sub){var r=await api('/api/admin/push/unsubscribe',{endpoint:sub.endpoint});if(!r.ok)throw Error(r.error);await sub.unsubscribe();}statusPush('Уведомления отключены на этом устройстве.');await refreshDevices();}catch(e){statusPush(e.message||'Не удалось отключить');}finally{disable.disabled=false;}};
   }
 
   if (T) main(); else login();

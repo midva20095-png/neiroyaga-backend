@@ -8,3 +8,4 @@ mutagen
 asyncpg
 Pillow
 boto3
+pywebpush>=2.0,<3

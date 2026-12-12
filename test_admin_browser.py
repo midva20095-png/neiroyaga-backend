@@ -1,0 +1,174 @@
+"""Offline browser smoke tests using fixture API responses; no live site access."""
+import os
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs, unquote
+from playwright.sync_api import sync_playwright, expect
+
+HTML=Path("admin_panel.html").read_text(encoding="utf-8")
+ORIGIN="http://admin.test"
+NOW="2026-12-13T12:00:00Z"
+STATS={"ok":True,"users":{"credits":100,"total":1,"active7":1},"vip":0,"storage":0,"payments":[],"bot":True,"receipts":False,"support_online":0}
+ANALYTICS={"ok":True,"revenue":50,"payments":1,"average":50,"registrations":1,"active":{"day":1,"week":1,"month":1},"generators":1,"toGeneration":100,"toPayment":100,"repeatBuyers":0,"repeatShare":0,"errorRate":0,"chart":[{"label":"13.12","revenue":50,"regs":1,"gens":1}]}
+
+
+def client_fixture(email):
+    return {"ok":True,"email":email,"credits":100,"paid":0,"works":0,"invited":0,"created":"13.12.2026","payments":[],"history":[]}
+
+
+def fixture(route,role):
+    path=urlsplit(route.request.url).path
+    if path=="/admin/app/":
+        return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=HTML)
+    if path=="/api/admin/users":
+        query=parse_qs(urlsplit(route.request.url).query)
+        blocked=query.get("blocked")==["1"]
+        page=int(query.get("page",["1"])[0])
+        users=[{"email":"first@example.test","nick":"First","credits":10},{"email":"second@example.test","nick":"Second","credits":20}]
+        if blocked:
+            users=[{"email":f"blocked{i}@example.test","blocked":True} for i in (range(1,51) if page==1 else [51])]
+        return route.fulfill(status=200,json={"ok":True,"users":users,"page":page,"limit":50,"total":51 if blocked else 2})
+    if path.startswith("/api/admin/user/"):
+        return route.fulfill(status=200,json=client_fixture(unquote(path.rsplit("/",1)[1])))
+    data={
+        "/api/admin/crm/followups":{"ok":True,"items":[]},
+        "/api/admin/crm":{"ok":True,"profile":{"stage":"new","notes":"","follow_up":"","version":0,"updated_at":None},"stats":{"spend_ops":0,"spent":0,"refunded":0,"admin_delta":0,"payments":0,"last_payment":None}},
+        "/api/admin/me":{"ok":True,"role":role,"actor":"owner" if role=="owner" else "test-employee"},
+        "/api/admin/stats":STATS,
+        "/api/admin/analytics":ANALYTICS,
+        "/api/admin/alerts":{"ok":True,"unread":3,"items":[{"id":1,"client_id":"acc_ci","kind":"text","at":NOW,"seen":False}]},
+        "/api/admin/support/live-history":{"ok":True,"client_id":"acc_ci","more":False,"items":[{"id":1,"role":"user","text":"Test support message","attachment":False,"at":NOW}]},
+        "/api/admin/push/devices":{"ok":True,"items":[]},
+        "/api/admin/system-status":{"ok":True,"backend":True,"database":True,"database_migrated":True,"telegram_configured":True,"support_connections":0,"admin_alerts_available":True,"checked_at":NOW},
+        "/api/admin/push/status":{"ok":True,"devices":1,"unread":3,"queued":2,"attempted":1,"key_ready":True,"oldest":NOW},
+        "/api/admin/support/cases":{"ok":True,"total":0,"page":1,"limit":30,"items":[]},
+        "/api/admin/payments":{"ok":True,"total":0,"page":1,"limit":50,"items":[],"rub":0,"credits":0},
+        "/api/admin/expenses":{"ok":True,"total":0,"page":1,"limit":50,"items":[],"income_rub":0,"expense_rub":0,"recorded_difference_rub":0,"payment_count":0,"expense_count":0},
+        "/api/admin/forum":{"ok":True,"posts":[],"comments":[],"posts_more":False,"comments_more":False},
+        "/api/admin/hall":{"ok":True,"messages":[],"bans":[],"more":False},
+        "/api/admin/sessions":{"ok":True,"items":[]},
+        "/api/admin/audit":{"ok":True,"items":[],"more":False},
+        "/api/admin/staff":{"ok":True,"items":[]},
+        "/api/admin/logout":{"ok":True}
+    }.get(path)
+    if data is None:
+        return route.fulfill(status=404,body="not found")
+    return route.fulfill(status=200,json=data)
+
+
+def open_page(browser,role,width,height):
+    context=browser.new_context(viewport={"width":width,"height":height},service_workers="block",accept_downloads=True)
+    page=context.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    page.route("**/*",lambda route:fixture(route,role) if route.request.url.startswith(ORIGIN+"/") else route.abort())
+    page.add_init_script("sessionStorage.setItem('ny_admin','offline-test-token')")
+    page.goto(ORIGIN+"/admin/app/")
+    expect(page.locator("#adminnav")).to_be_attached()
+    return context,page,errors
+
+
+def select(page,tab,width):
+    if width<768:
+        page.locator("#navtoggle").click()
+        expect(page.locator("#adminnav")).to_be_visible()
+    page.locator('[data-t="'+tab+'"]').click()
+
+
+def no_horizontal_overflow(page,width):
+    actual=page.evaluate("Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)")
+    assert actual<=width+2,(width,actual)
+
+
+def run(browser):
+    for width,height in [(320,640),(390,844),(768,1024),(1440,900)]:
+        context,page,errors=open_page(browser,"owner",width,height)
+        expect(page.locator("#reportExport")).to_be_visible()
+        expect(page.locator("#topUnread")).to_have_text("3")
+        no_horizontal_overflow(page,width)
+        select(page,"support",width)
+        expect(page.locator("[data-live-client]")).to_be_visible()
+        page.locator("[data-live-client]").click()
+        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
+        page.locator("#reloadAlerts").click()
+        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
+        page.locator("#liveClose").click()
+        expect(page.locator("#liveHistory")).to_be_hidden()
+        no_horizontal_overflow(page,width)
+        select(page,"system",width)
+        expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
+        no_horizontal_overflow(page,width)
+        select(page,"security",width)
+        expect(page.locator("#staffCreate")).to_be_visible()
+        no_horizontal_overflow(page,width)
+        page.locator("#logout").click()
+        expect(page.locator("#getcode")).to_be_visible()
+        assert not errors,errors
+        context.close()
+    for role,expected in [("support",["cases"]),("moderator",["forum","hall"]),("finance",["finance","expenses","costs"])]:
+        context,page,errors=open_page(browser,role,390,844)
+        expect(page.locator('[data-t]')).to_have_count(len(expected))
+        assert page.locator('[data-t]').evaluate_all("(els)=>els.map(e=>e.dataset.t)")==expected
+        expect(page.locator("#quickSupport")).to_be_hidden()
+        if role=="finance":
+            select(page,"expenses",390)
+            expect(page.locator("#expenseSave")).to_be_hidden()
+        if role=="moderator":
+            expect(page.locator("#fclear")).to_be_hidden()
+        no_horizontal_overflow(page,390)
+        assert not errors,errors
+        context.close()
+    context,page,errors=open_page(browser,"owner",1440,900)
+    with page.expect_download() as download:
+        page.locator("#reportExport").click()
+    assert download.value.suggested_filename=="neiroyaga-summary-30.csv"
+    assert not errors,errors
+    # Hold the first client's response, open the second, then release the first.
+    # A delayed reply must not replace the currently selected client.
+    held=[]
+    page.route("**/api/admin/user/first%40example.test",lambda route:held.append(route))
+    select(page,"users",1440)
+    page.locator('[data-u="first@example.test"]').click()
+    select(page,"users",1440)
+    page.locator('[data-u="second@example.test"]').click()
+    expect(page.locator("#crmProfile")).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("second@example.test")
+    assert len(held)==1
+    held.pop().fulfill(status=200,json=client_fixture("first@example.test"))
+    page.wait_for_timeout(200)
+    expect(page.locator("#view")).to_contain_text("second@example.test")
+    expect(page.locator("#view")).not_to_contain_text("first@example.test")
+    # Hold a password-reset response, then switch to another client's card.
+    page.route("**/api/admin/password",lambda route:held.append(route))
+    page.once("dialog",lambda dialog:dialog.accept())
+    page.locator("#pw").click()
+    select(page,"users",1440)
+    page.locator('[data-u="first@example.test"]').click()
+    # The first route has already been exercised; release this new request too.
+    for _ in range(30):
+        if len(held)==2:
+            break
+        page.wait_for_timeout(20)
+    assert len(held)==2
+    held.pop().fulfill(status=200,json=client_fixture("first@example.test"))
+    expect(page.locator("#pwbox")).to_be_attached()
+    held.pop().fulfill(status=200,json={"ok":True,"password":"CI-ONLY-PASSWORD"})
+    page.wait_for_timeout(200)
+    expect(page.locator("#pwbox")).not_to_contain_text("CI-ONLY-PASSWORD")
+    # Blacklist pagination must expose entries beyond the first 50.
+    select(page,"ban",1440)
+    expect(page.locator("#banbox")).to_contain_text("blocked50@example.test")
+    page.locator("#pgNext").click()
+    expect(page.locator("#banbox")).to_contain_text("blocked51@example.test")
+    assert not errors,errors
+    context.close()
+
+
+if __name__=="__main__":
+    engine=os.environ.get("ADMIN_BROWSER","chromium")
+    with sync_playwright() as p:
+        browser=getattr(p,engine).launch(headless=True)
+        try:
+            run(browser)
+            print(engine+": 4 owner sizes, 3 staff roles, report export passed")
+        finally:
+            browser.close()
