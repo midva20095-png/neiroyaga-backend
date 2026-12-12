@@ -113,7 +113,7 @@ class AdminBusiness:
         return pool
 
 
-def install(app, check_admin, pool_getter, model_rows):
+def install(app, check_admin, pool_getter, model_rows, load_models=None):
     service = AdminBusiness(pool_getter)
 
     def error(message, status=400):
@@ -271,6 +271,8 @@ def install(app, check_admin, pool_getter, model_rows):
         if not check_admin(request):
             return denied()
         try:
+            if load_models is not None:
+                await load_models()
             models=model_rows()
             pool=await service.pool()
             async with pool.acquire(timeout=3) as con:
@@ -301,6 +303,8 @@ def install(app, check_admin, pool_getter, model_rows):
         except (ValueError,TypeError,AttributeError):
             return error("Укажите себестоимость, рубли за кредит и источник расчёта")
         try:
+            if load_models is not None:
+                await load_models()
             if ident not in {m["id"] for m in model_rows()}:
                 return error("Модель не найдена",404)
             pool=await service.pool()
