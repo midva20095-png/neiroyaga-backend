@@ -98,3 +98,28 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         r=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
         self.assertEqual(r["stage"],"open")
         self.assertEqual(r["reported_place"],"Россия, Москва")
+
+    async def test_inbox_triage_and_shared_replies(self):
+        await self.service.capture("acc_test1","one",email="ci@example.test")
+        await self.service.capture("user_test1","two")
+        p="/api/admin/dialogs"
+        r=(await self.client.get(p,params={"filter":"unread"})).json()
+        self.assertEqual(r["total"],2,r)
+        detail=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        first=detail["items"][0]["id"]
+        await self.service.capture("acc_test1","newer")
+        self.assertTrue((await self.client.post(p+"/read",json={"client_id":"acc_test1","through":first})).json()["ok"])
+        self.assertEqual((await self.client.post(p+"/read",json={"client_id":"user_test1","through":first})).status_code,404)
+        r=(await self.client.get(p,params={"filter":"unread"})).json()
+        self.assertEqual(next(x for x in r["items"] if x["client_id"]=="acc_test1")["unread"],1)
+        data={"client_id":"acc_test1","stage":"open","note":"test","reported_place":"Moscow","version":0,"priority":"urgent","assigned_to":"owner"}
+        self.assertTrue((await self.client.post(p+"/workflow",json=data)).json()["ok"])
+        for filter in ("mine","urgent"):
+            r=(await self.client.get(p,params={"filter":filter})).json()
+            self.assertEqual([x["client_id"] for x in r["items"]],["acc_test1"])
+        self.assertEqual((await self.client.post(p+"/workflow",json={**data,"version":1,"assigned_to":"not-an-operator"})).status_code,400)
+        self.assertEqual((await self.client.get(p+"/operators")).json()["items"][0]["login"],"owner")
+        reply=(await self.client.post(p+"/replies",json={"title":"CI reply","body":"Hello there"})).json()
+        self.assertTrue(reply["ok"])
+        self.assertTrue(any(x["id"]==reply["id"] for x in (await self.client.get(p+"/replies")).json()["items"]))
+        self.assertTrue((await self.client.post(p+"/replies/delete",json={"id":reply["id"]})).json()["ok"])
