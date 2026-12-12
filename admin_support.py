@@ -65,6 +65,28 @@ def install(app,check_admin,pool_getter):
     def workflow(row):
         return {"stage":row["stage"],"note":row["note"],"version":row["version"],"updated_at":row["updated_at"].isoformat()} if row else {"stage":"new","note":"","version":0,"updated_at":None}
 
+    @app.get("/api/admin/support/live-history")
+    async def live_history(request:Request,client_id:str,before:int=0):
+        if not check_admin(request):
+            return err("Войдите в админку",401)
+        if not client_id or len(client_id)>256 or before<0 or before>9223372036854775807:
+            return err("Неверный идентификатор или курсор",400)
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                if not await con.fetchval("SELECT to_regclass('public.support_msgs') IS NOT NULL"):
+                    return err("История старого чата недоступна",503)
+                rows=await con.fetch("""SELECT id,role,
+                    CASE WHEN payload LIKE 'data:%' THEN NULL ELSE left(payload,4000) END AS body,
+                    payload LIKE 'data:%' AS attachment,created_at
+                    FROM support_msgs WHERE client_id=$1 AND ($2::bigint=0 OR id<$2)
+                    ORDER BY id DESC LIMIT 51""",client_id,before,timeout=5)
+            return {"ok":True,"client_id":client_id,"more":len(rows)>50,
+                    "items":[{"id":r["id"],"role":r["role"],"text":r["body"],
+                    "attachment":r["attachment"],"at":r["created_at"].isoformat()} for r in rows[:50]]}
+        except Exception:
+            return err("Не удалось прочитать историю",503)
+
     @app.get("/api/admin/support/cases")
     async def cases(request:Request,q:str="",stage:str="",page:int=1):
         if not check_admin(request):
