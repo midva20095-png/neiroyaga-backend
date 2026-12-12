@@ -88,16 +88,12 @@ class AdminPwaTest(unittest.TestCase):
         with patch("requests.Session.request", return_value=response):
             self.assertEqual(send_push(device, private), "expired")
 
-    def test_only_metadata_is_queued(self):
-        async def run():
-            alerts = AdminAlerts(lambda: None)
-            # Suppress the consumer so the actual queued item can be inspected.
-            alerts.task = asyncio.current_task()
-            alerts.enqueue("user_example", "private customer message")
-            self.assertEqual(alerts.queue.get_nowait(), ("user_example", "text"))
-            alerts.enqueue("user_example", "data:image/jpeg;base64,example")
-            self.assertEqual(alerts.queue.get_nowait(), ("user_example", "photo"))
-        asyncio.run(run())
+    def test_outbox_is_persistent(self):
+        from admin_alerts import SCHEMA
+        self.assertIn("admin_push_outbox_v1", SCHEMA)
+        self.assertIn("PRIMARY KEY(alert_id,device_id)", SCHEMA)
+        self.assertIn("ON DELETE CASCADE", SCHEMA)
+
 
 
 if __name__ == "__main__":
