@@ -217,7 +217,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     promo: 'Коды на кредиты и бонус к пополнению.',
     support: 'Входящие обращения, уведомления и подключённые устройства.',
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
-    system: 'Проверка связи с базой данных и настройки действующего сайта.'
+    system: 'Проверка связи с базой данных и настройки действующего сайта.',
+    security: 'Активные сессии владельца, выход с других устройств и журнал операций.'
   };
   var CAT = { chat: '💬 Чат', image: '🎨 Картинки', template: '✨ Шаблоны', video: '🎬 Видео', audio: '🎵 Музыка', storage: '💾 Хранилище', other: '• Прочее' };
   var SIZES = [['1:1', 'Квадрат'], ['4:5', 'Пост'], ['3:4', 'Портрет'], ['9:16', 'Сторис'], ['4:3', 'Альбом'], ['16:9', 'Широкий']];
@@ -295,8 +296,17 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function main() {
     if (location.hash === '#support') S.tab = 'support';
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
-    document.getElementById('logout').onclick = function () { sessionStorage.removeItem('ny_admin'); T = ''; stopAlerts(); login(); };
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+    document.getElementById('logout').onclick = async function () {
+      var b=this;b.disabled=true;
+      try {
+        var result=await api('/api/admin/logout',{});
+        if(!result.ok)throw Error(result.error||'Не удалось завершить сессию');
+        sessionStorage.removeItem('ny_admin');T='';stopAlerts();login('Сессия завершена на сервере.');
+      } catch(e) {
+        if(T)toast(e.message||'Не удалось выйти. Повторите попытку.');
+      } finally {b.disabled=false;}
+    };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
@@ -318,7 +328,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -724,6 +734,30 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         target.innerHTML='<p class="dim">Проверено: '+esc(dt(r.checked_at))+'</p><table>'+rows.map(function(v){return '<tr><th>'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>';}).join('')+'</table><p class="admin-help">CPU, память, расходы и резервные копии проверяются в Railway. Здесь не показываются неподтверждённые метрики.</p>';
       }).catch(function(e){if(target.isConnected)target.textContent=e.message||'Не удалось проверить';}).finally(function(){button.disabled=false;});
     }button.onclick=run;run();
+  }
+  function securityPage(){
+    view('<h2 class="admin-head">Безопасность админки</h2><p class="admin-sub">Вход владельца по коду Telegram. Сессия действует 12 часов. Выход отзывает её на сервере; push-подписки управляются отдельно в «Поддержке».</p><div class="card"><h3>Активные сессии</h3><p class="admin-help">Каждый новый вход создаёт отдельную сессию. Если видите незнакомую — завершите её.</p><div id="adminSessions">Загрузка…</div></div><div class="card"><h3>Журнал административных операций</h3><p class="admin-help">Записываются входы и результаты административных запросов на изменение. Без паролей, кодов, текстов переписки и платёжных данных. «Неизвестно» означает, что API не вернул явный результат.</p><div id="adminAudit">Загрузка…</div></div>');
+    var sessionBox=document.getElementById('adminSessions'), auditBox=document.getElementById('adminAudit');
+    var names={'/api/admin/login':'Вход в админку','/api/admin/logout':'Выход','/api/admin/credits':'Изменение кредитов','/api/admin/vip':'Изменение VIP','/api/admin/block':'Блокировка клиента','/api/admin/password':'Сброс пароля','/api/admin/site-models':'Настройки моделей','/api/admin/templates':'Сохранение шаблона','/api/admin/templates/delete':'Удаление шаблона','/api/admin/sessions/revoke':'Отзыв сессии','/api/admin/push/subscribe':'Подключение push','/api/admin/push/revoke':'Отключение push','/api/admin/alerts/read':'Отметка обращений'};
+    var results={ok:'Выполнено',rejected:'Отклонено',http_error:'HTTP-ошибка',exception:'Ошибка сервера',unknown:'Неизвестно'};
+    async function loadSessions(){
+      try{
+        var r=await api('/api/admin/sessions');if(!r.ok)throw Error(r.error);if(!sessionBox.isConnected)return;
+        sessionBox.innerHTML=(r.items||[]).map(function(x){return '<div class="admin-device"><div><b>'+(x.current?'Текущая сессия':'Другая сессия')+'</b><br><span class="dim">Вход: '+esc(dt(x.created))+' · До: '+esc(dt(x.expires))+' · '+esc(x.id.slice(0,8))+'</span></div>'+(x.current?'<span class="tag on">Это устройство</span>':'<button class="ghost danger" data-session="'+esc(x.id)+'">Завершить</button>')+'</div>';}).join('')||'<p class="dim">Нет активных сессий.</p>';
+        sessionBox.querySelectorAll('[data-session]').forEach(function(b){b.onclick=async function(){if(!confirm('Завершить эту сессию на другом устройстве?'))return;b.disabled=true;try{var x=await api('/api/admin/sessions/revoke',{id:b.dataset.session});if(!x.ok)throw Error(x.error);toast('Сессия завершена');await loadSessions();await loadAudit(0);}catch(e){toast(e.message||'Ошибка');b.disabled=false;}};});
+      }catch(e){if(sessionBox.isConnected)sessionBox.textContent=e.message||'Не удалось загрузить сессии';}
+    }
+    async function loadAudit(before){
+      try{
+        var r=await api('/api/admin/audit?before='+(before||0));if(!r.ok)throw Error(r.error);if(!auditBox.isConnected)return;
+        var items=r.items||[];
+        auditBox.innerHTML='<div class="admin-actions"><button class="ghost" id="auditLatest">Последние / обновить</button><button class="ghost" id="auditOlder"'+(r.more&&items.length?'':' disabled')+'>Более ранние</button></div>'+
+          (items.length?'<div class="tbl"><table class="admin-table"><tr><th>Время</th><th>Операция</th><th>Результат</th><th>Сессия</th></tr>'+items.map(function(x){return '<tr><td>'+esc(dt(x.at))+'</td><td>'+esc(names[x.action]||x.action)+'</td><td>'+esc(results[x.outcome]||x.outcome)+' · '+esc(x.status)+'</td><td>'+esc(x.session.slice(0,8))+'</td></tr>';}).join('')+'</table></div>':'<p class="dim">Операций пока нет.</p>');
+        document.getElementById('auditLatest').onclick=function(){loadAudit(0);};
+        document.getElementById('auditOlder').onclick=function(){if(items.length)loadAudit(items[items.length-1].id);};
+      }catch(e){if(auditBox.isConnected)auditBox.textContent=e.message||'Не удалось загрузить журнал';}
+    }
+    loadSessions();loadAudit(0);
   }
   function bindUsers() {
     document.querySelectorAll('[data-u]').forEach(function (tr) { tr.onclick = function () { S.user = tr.getAttribute('data-u'); show(); window.scrollTo(0, 0); }; });
