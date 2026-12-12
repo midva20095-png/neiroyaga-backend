@@ -42,6 +42,9 @@ def fixture(route,role):
         "/api/admin/push/status":{"ok":True,"devices":1,"unread":3,"queued":2,"attempted":1,"key_ready":True,"oldest":NOW},
         "/api/admin/dialogs":{"ok":True,"page":1,"limit":30,"total":1,"items":[{"client_id":"acc_ci","email":"ci@example.test","stage":"open","online":True,"at":NOW,"preview":"Test support message"}]},
         "/api/admin/dialogs/detail":{"ok":True,"client_id":"acc_ci","online":True,"stage":"open","version":0,"reported_place":"","note":"","profile":{"email":"ci@example.test","nick":"CI customer","credits":10,"paid":50,"registered":NOW,"last_login":NOW},"more":False,"items":[{"id":1,"role":"user","text":"Test support message","at":NOW}]},
+        "/api/admin/dialogs/read":{"ok":True},
+        "/api/admin/dialogs/operators":{"ok":True,"items":[{"login":"owner","name":"Владелец"}]},
+        "/api/admin/dialogs/replies":{"ok":True,"items":[{"id":1,"title":"Тестовый ответ","body":"Спасибо!"}]},
         "/api/admin/dialogs/send":{"ok":True,"id":2,"state":"socket"},
         "/api/admin/dialogs/workflow":{"ok":True,"version":1},
         "/api/admin/dialogs/history":{"ok":True,"more":False,"items":[{"id":1,"role":"user","text":"Previous chat","at":NOW}]},
@@ -97,6 +100,13 @@ def run(browser):
         expect(page.locator("#dialogClientInfo")).to_contain_text("ci@example.test")
         page.locator("#dialogHistory").click()
         expect(page.locator("#dialogOldHistory")).to_contain_text("Previous chat")
+        page.locator("#dialogQuick").click()
+        page.locator("[data-quick=\"3\"]").click()
+        expect(page.locator("#dialogText")).to_have_value("Спасибо!")
+        page.locator("#dialogPriority").select_option("urgent")
+        page.locator("#dialogAssignee").select_option("owner")
+        page.locator("#dialogSave").click()
+        expect(page.locator("#dialogSaveState")).to_have_text("Сохранено")
         page.locator("#dialogText").fill("Hello client")
         with page.expect_request(lambda r:"/api/admin/dialogs/send" in r.url and r.method=="POST") as send:
             page.locator("#dialogSend").click()
