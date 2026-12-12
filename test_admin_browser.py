@@ -1,7 +1,7 @@
 """Offline browser smoke tests using fixture API responses; no live site access."""
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs, unquote
 from playwright.sync_api import sync_playwright, expect
 
 HTML=Path("admin_panel.html").read_text(encoding="utf-8")
@@ -11,11 +11,27 @@ STATS={"ok":True,"users":{"credits":100,"total":1,"active7":1},"vip":0,"storage"
 ANALYTICS={"ok":True,"revenue":50,"payments":1,"average":50,"registrations":1,"active":{"day":1,"week":1,"month":1},"generators":1,"toGeneration":100,"toPayment":100,"repeatBuyers":0,"repeatShare":0,"errorRate":0,"chart":[{"label":"13.12","revenue":50,"regs":1,"gens":1}]}
 
 
+def client_fixture(email):
+    return {"ok":True,"email":email,"credits":100,"paid":0,"works":0,"invited":0,"created":"13.12.2026","payments":[],"history":[]}
+
+
 def fixture(route,role):
     path=urlsplit(route.request.url).path
     if path=="/admin/app/":
         return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=HTML)
+    if path=="/api/admin/users":
+        query=parse_qs(urlsplit(route.request.url).query)
+        blocked=query.get("blocked")==["1"]
+        page=int(query.get("page",["1"])[0])
+        users=[{"email":"first@example.test","nick":"First","credits":10},{"email":"second@example.test","nick":"Second","credits":20}]
+        if blocked:
+            users=[{"email":f"blocked{i}@example.test","blocked":True} for i in (range(1,51) if page==1 else [51])]
+        return route.fulfill(status=200,json={"ok":True,"users":users,"page":page,"limit":50,"total":51 if blocked else 2})
+    if path.startswith("/api/admin/user/"):
+        return route.fulfill(status=200,json=client_fixture(unquote(path.rsplit("/",1)[1])))
     data={
+        "/api/admin/crm/followups":{"ok":True,"items":[]},
+        "/api/admin/crm":{"ok":True,"profile":{"stage":"new","notes":"","follow_up":"","version":0,"updated_at":None},"stats":{"spend_ops":0,"spent":0,"refunded":0,"admin_delta":0,"payments":0,"last_payment":None}},
         "/api/admin/me":{"ok":True,"role":role,"actor":"owner" if role=="owner" else "test-employee"},
         "/api/admin/stats":STATS,
         "/api/admin/analytics":ANALYTICS,
@@ -105,6 +121,44 @@ def run(browser):
     with page.expect_download() as download:
         page.locator("#reportExport").click()
     assert download.value.suggested_filename=="neiroyaga-summary-30.csv"
+    assert not errors,errors
+    # Hold the first client's response, open the second, then release the first.
+    # A delayed reply must not replace the currently selected client.
+    held=[]
+    page.route("**/api/admin/user/first%40example.test",lambda route:held.append(route))
+    select(page,"users",1440)
+    page.locator('[data-u="first@example.test"]').click()
+    select(page,"users",1440)
+    page.locator('[data-u="second@example.test"]').click()
+    expect(page.locator("#crmProfile")).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("second@example.test")
+    assert len(held)==1
+    held.pop().fulfill(status=200,json=client_fixture("first@example.test"))
+    page.wait_for_timeout(200)
+    expect(page.locator("#view")).to_contain_text("second@example.test")
+    expect(page.locator("#view")).not_to_contain_text("first@example.test")
+    # Hold a password-reset response, then switch to another client's card.
+    page.route("**/api/admin/password",lambda route:held.append(route))
+    page.once("dialog",lambda dialog:dialog.accept())
+    page.locator("#pw").click()
+    select(page,"users",1440)
+    page.locator('[data-u="first@example.test"]').click()
+    # The first route has already been exercised; release this new request too.
+    for _ in range(30):
+        if len(held)==2:
+            break
+        page.wait_for_timeout(20)
+    assert len(held)==2
+    held.pop().fulfill(status=200,json=client_fixture("first@example.test"))
+    expect(page.locator("#pwbox")).to_be_attached()
+    held.pop().fulfill(status=200,json={"ok":True,"password":"CI-ONLY-PASSWORD"})
+    page.wait_for_timeout(200)
+    expect(page.locator("#pwbox")).not_to_contain_text("CI-ONLY-PASSWORD")
+    # Blacklist pagination must expose entries beyond the first 50.
+    select(page,"ban",1440)
+    expect(page.locator("#banbox")).to_contain_text("blocked50@example.test")
+    page.locator("#pgNext").click()
+    expect(page.locator("#banbox")).to_contain_text("blocked51@example.test")
     assert not errors,errors
     context.close()
 
