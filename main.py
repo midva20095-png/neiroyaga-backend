@@ -1381,7 +1381,7 @@ def support_acc_id(email: str) -> str:
 
 def support_site_acc_id(email: str) -> str:
     """Separate authenticated website chat; never displace the cabinet socket."""
-    return "acc_" + hmac.new(("support-site|" + (APP_SECRET or "")).encode(), norm_email(email).encode(), hashlib.sha256).hexdigest()[:20]
+    return "acc_s" + hmac.new(("support-site|" + (APP_SECRET or "")).encode(), norm_email(email).encode(), hashlib.sha256).hexdigest()[:20]
 
 
 @app.get("/api/support/operator-identity")
@@ -1508,7 +1508,7 @@ async def _support_deliver(client_id: str, payload: str, operator_message_id: in
         except Exception:
             if support_conns.get(client_id) is c:
                 support_conns.pop(client_id, None)
-    if db_ready() and not client_id.startswith("acc_"):  # для кабинета ответ уже в истории
+    if db_ready() and (not client_id.startswith("acc_") or client_id.startswith("acc_s")):  # кабинет читает историю; сайт и гости получают очередь
         async with db_pool.acquire() as con:
             await con.execute("INSERT INTO support_queue(client_id, payload) VALUES($1,$2)", client_id, payload)
     return False
@@ -1555,7 +1555,24 @@ async def support_ws(websocket: WebSocket, client_id: str):
     await websocket.send_text("SYSTEM_CONNECTED")
     if websocket.query_params.get("op") == "1":
         await websocket.send_text("SYSTEM_OP_READY:1")
-    if db_ready():  # отдаём ответы, которые пришли, пока клиента не было
+    if site_account and db_ready():
+        # New site accounts retain queued replies until successful socket send.
+        # Cabinet and guest delivery below are unchanged.
+        try:
+            async with db_pool.acquire() as con:
+                queued = await con.fetch("SELECT id, payload FROM support_queue WHERE client_id=$1 ORDER BY id", client_id)
+            for row in queued:
+                if (support_conns.get(client_id) or {}).get("ws") is not websocket:
+                    break
+                await websocket.send_text(row["payload"])
+                async with db_pool.acquire() as con:
+                    await con.execute("DELETE FROM support_queue WHERE client_id=$1 AND id=$2", client_id, row["id"])
+        except Exception:
+            if (support_conns.get(client_id) or {}).get("ws") is websocket:
+                support_conns.pop(client_id, None)
+            await websocket.close()
+            return
+    elif db_ready():  # отдаём ответы, которые пришли, пока клиента не было
         async with db_pool.acquire() as con:
             rows = await con.fetch("DELETE FROM support_queue WHERE client_id=$1 RETURNING id, payload", client_id)
         for r in sorted(rows, key=lambda x: x["id"]):
