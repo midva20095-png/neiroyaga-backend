@@ -9,3 +9,4 @@ asyncpg
 Pillow
 boto3
 pywebpush>=2.0,<3
+maxminddb>=2.6,<4
