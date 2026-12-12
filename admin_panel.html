@@ -238,18 +238,21 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
 
   var pendingWrites = new Map();
   function api(path, body) {
-    var opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': T }, cache:'no-store' };
+    var requestToken=T;
+    var opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': requestToken }, cache:'no-store' };
     if (body) opt.body = JSON.stringify(body);
-    var key = body ? path + '\n' + opt.body : null;
+    var key = body ? requestToken + '\n' + path + '\n' + opt.body : null;
     if (key && pendingWrites.has(key)) return pendingWrites.get(key);
     var request = fetch(path, opt).then(function (r) {
+      if(T!==requestToken)throw new Error('stale-session');
       if (r.status === 401) { T = ''; sessionStorage.removeItem('ny_admin'); stopAlerts(); login('Сессия закончилась. Войдите снова.'); throw new Error('auth'); }
       return r.json().then(function (data) {
+        if(T!==requestToken)throw new Error('stale-session');
         if (!r.ok && r.status >= 500) toast(data.error || 'Сервис временно недоступен');
         return data;
       });
     }).catch(function (e) {
-      if (e.message !== 'auth') toast('Не удалось связаться с сервером. Попробуйте ещё раз.');
+      if (e.message !== 'auth' && e.message !== 'stale-session') toast('Не удалось связаться с сервером. Попробуйте ещё раз.');
       throw e;
     }).finally(function () { if (key) pendingWrites.delete(key); });
     if (key) pendingWrites.set(key, request);
@@ -262,6 +265,9 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   var roleTabs={support:['cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
   function login(msg) {
     stopAlerts();
+    S={tab:'sum',q:'',user:null,period:'30',tplShow:'all',tplPhoto:'',tplPhotoTouched:false};
+    adminRole='owner';adminActor='owner';
+    alertState={unread:null,items:[],error:'',latest:0};
     app.innerHTML = '<div class="login card"><h2 style="margin:0 0 8px">🔐 Админ-панель <span style="background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent">НейроЯги</span></h2>' +
       '<p>Код для входа придёт в Telegram от бота поддержки.</p>' +
       '<button class="btn" id="getcode" style="width:100%">Получить код в Telegram</button>' +
@@ -454,7 +460,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         '<div class="kpi"><small>В первую генерацию</small><b>' + pct(a.toGeneration) + '</b></div>' +
         '<div class="kpi"><small>В первую оплату</small><b>' + pct(a.toPayment) + '</b></div>' +
         '<div class="kpi"><small>Повторные оплаты</small><b>' + n(a.repeatBuyers) + '</b><small>' + pct(a.repeatShare) + '</small></div>' +
-        '<div class="kpi"><small>Ошибки генерации</small><b>' + pct(a.errorRate) + '</b></div>' +
+        '<div class="kpi"><small>Возвраты за неудачные генерации / списания</small><b>' + pct(a.errorRate) + '</b></div>' +
         '<div class="kpi"><small>Кредитов на балансах</small><b>' + n(u.credits) + '</b></div>' +
         '<div class="kpi"><small>VIP / Хранилище</small><b>' + r.vip + ' / ' + r.storage + '</b></div>' +
         '<div class="kpi"><small>Клиентов всего</small><b>' + n(u.total) + '</b><small>активны за 7 дней: ' + n(u.active7) + '</small></div></div>';
@@ -1255,12 +1261,14 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function refreshAlerts(full){
     if(!T||adminRole!=='owner'||document.hidden)return Promise.resolve();
     if(alertPending)return alertPending;
+    var alertToken=T;
     alertPending=api('/api/admin/alerts'+(full?'':'?summary=1')).then(function(r){
+      if(T!==alertToken)return;
       if(!r.ok){alertState.error=r.error||'Не удалось загрузить уведомления';}
       else{alertState.error='';alertState.unread=r.unread;if(Array.isArray(r.items)){alertState.items=r.items;alertState.latest=r.items.length?r.items[0].id:0;}}
       drawAlertBadge();
       if(S.tab==='support'&&!S.user){if(full) renderAlertList();else if(!alertState.error) setTimeout(function(){if(T&&S.tab==='support')refreshAlerts(true);},0);}
-    }).catch(function(){alertState.error='Нет связи с сервером';if(S.tab==='support')renderAlertList();})
+    }).catch(function(){if(T!==alertToken)return;alertState.error='Нет связи с сервером';if(S.tab==='support')renderAlertList();})
       .finally(function(){alertPending=null;});
     return alertPending;
   }
