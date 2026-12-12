@@ -1278,11 +1278,29 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     target.innerHTML='<h3>Входящие обращения</h3><p class="dim">Непрочитанные: '+(alertState.unread===null?'—':n(alertState.unread))+
       '. Последние 100 событий. Ответы остаются в действующем боте поддержки.</p>'+
       (alertState.error?'<p role="alert" class="admin-status">'+esc(alertState.error)+'</p>':'')+
-      '<div class="admin-actions"><button class="ghost" id="reloadAlerts">Обновить</button><button class="ghost" id="readAlerts"'+(alertState.latest&&!alertState.error?'':' disabled')+'>Отметить полученные прочитанными</button></div>'+
-      (alertState.items.length?'<div class="tbl"><table class="admin-table"><thead><tr><th>Время</th><th>Посетитель</th><th>Тип</th><th>Статус</th></tr></thead><tbody>'+alertState.items.map(function(row){return '<tr><td>'+esc(dt(row.at))+'</td><td>'+esc(row.client_id)+'</td><td>'+esc(names[row.kind]||row.kind)+'</td><td>'+(!row.seen?'<span class="tag on">Новое</span>':'Прочитано')+'</td></tr>';}).join('')+'</tbody></table></div>':
+      '<div class="admin-actions"><button class="ghost" id="reloadAlerts">Обновить</button><button class="ghost" id="readAlerts"'+(alertState.latest&&!alertState.error?'':' disabled')+'>Отметить все до последнего события прочитанными</button></div>'+
+      (alertState.items.length?'<div class="tbl"><table class="admin-table"><thead><tr><th>Время</th><th>Посетитель</th><th>Тип</th><th>Статус</th></tr></thead><tbody>'+alertState.items.map(function(row){return '<tr><td>'+esc(dt(row.at))+'</td><td><button class="ghost" data-live-client="'+esc(row.client_id)+'">'+esc(row.client_id)+'</button></td><td>'+esc(names[row.kind]||row.kind)+'</td><td>'+(!row.seen?'<span class="tag on">Новое</span>':'Прочитано')+'</td></tr>';}).join('')+'</tbody></table></div>':
         '<p class="dim">'+(alertState.error?'Данные недоступны':alertState.unread===null?'Загрузка…':'Новых записей пока нет. Журнал начнётся после включения новой версии.')+'</p>');
+    target.querySelectorAll('[data-live-client]').forEach(function(b){b.onclick=function(){openLiveHistory(b.dataset.liveClient,0);};});
     document.getElementById('reloadAlerts').onclick=function(){refreshAlerts(true);};
     document.getElementById('readAlerts').onclick=function(){var b=this;b.disabled=true;api('/api/admin/alerts/read',{through:alertState.latest}).then(function(r){if(!r.ok)toast(r.error||'Ошибка');return refreshAlerts(true);}).catch(function(){}).finally(function(){b.disabled=false;});};
+  }
+  var liveHistorySeq=0;
+  async function openLiveHistory(client,before){
+    var box=document.getElementById('liveHistory');if(!box)return;
+    var seq=++liveHistorySeq;box.hidden=false;box.innerHTML='<div class="admin-actions"><button class="ghost" id="liveClose">Закрыть историю</button></div><h3>История старого чата</h3><p class="dim">'+esc(client)+'</p><div id="liveBody">Загрузка…</div>';
+    document.getElementById('liveClose').onclick=function(){liveHistorySeq++;box.hidden=true;box.innerHTML='';};
+    box.scrollIntoView({block:'start'});
+    var body=document.getElementById('liveBody');
+    try{
+      var r=await api('/api/admin/support/live-history?client_id='+encodeURIComponent(client)+'&before='+(before||0));
+      if(!box.isConnected||seq!==liveHistorySeq)return;if(!r.ok)throw Error(r.error);
+      var roles={user:'Клиент',operator:'Оператор',assistant:'Оператор',system:'Система'};
+      body.innerHTML='<p class="admin-help">Только сохранённые сообщения старого чата. Гостевой чат может не иметь серверной истории; в этом случае проверьте архив v2 и Telegram. Вложения здесь не открываются.</p><div class="admin-actions"><button class="ghost" id="liveLatest">Последние</button><button class="ghost" id="liveOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+        (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сохранённых сообщений нет.</p>');
+      document.getElementById('liveLatest').onclick=function(){openLiveHistory(client,0);};
+      document.getElementById('liveOlder').onclick=function(){if(r.items.length)openLiveHistory(client,r.items[r.items.length-1].id);};
+    }catch(e){if(box.isConnected&&seq===liveHistorySeq)body.textContent=e.message||'Не удалось загрузить историю';}
   }
   function pushAvailable(){return !!(workerReg && 'PushManager' in window && 'Notification' in window);}
   function decodePublic(key){var s=key.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
@@ -1358,7 +1376,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
   function supportPage(){
     view('<h2 class="admin-head">Поддержка и уведомления</h2><p class="admin-sub">Новые обращения без вмешательства в переписку и доставку Telegram.</p>'+
-      '<div class="admin-actions"><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
+      '<div class="admin-actions"><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="liveHistory" hidden></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
       '<p class="admin-help">iPhone / iPad (iOS 16.4+): откройте приложение в Safari, нажмите «Поделиться» → «На экран Домой», запустите его с иконки и включите push. Android: откройте в Chrome и выберите «Установить приложение» или «Добавить на главный экран». На компьютере используйте меню установки браузера.</p>'+
       (!location.pathname.startsWith('/admin/')?'<a class="btn" href="/admin/app/">Открыть устанавливаемую версию</a>':'<p class="dim">Вы находитесь в устанавливаемой версии. Для установки используйте кнопку «Приложение» или меню браузера.</p>')+
       '<div class="admin-status" id="pushStatus" role="status">Проверка устройства…</div>'+
