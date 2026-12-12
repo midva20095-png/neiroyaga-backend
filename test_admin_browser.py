@@ -89,20 +89,30 @@ def no_horizontal_overflow(page,width):
     assert actual<=width+2,(width,actual)
 
 
+def assert_fixed_shell(page,width,height):
+    assert page.evaluate("getComputedStyle(document.body).overflowY==='hidden'"),(width,height)
+    assert page.evaluate("document.documentElement.scrollHeight<=innerHeight+2"),(width,height)
+    box=page.locator("#view").bounding_box()
+    assert box and box["y"]>=0 and box["y"]+box["height"]<=height+2,(width,height,box)
+
+
 def assert_workspace(page,width,height):
+    assert_fixed_shell(page,width,height)
     no_horizontal_overflow(page,width)
     assert page.evaluate("document.documentElement.scrollHeight<=innerHeight+2"),(width,height)
-    assert page.locator("#view").evaluate("(e)=>e.scrollHeight<=e.clientHeight+2"),(width,height)
+    assert page.locator("#view").evaluate("(e)=>e.scrollTop===0 && e.scrollHeight<=e.clientHeight+2"),(width,height)
     for selector in ("#dialogShell","#dialogMessages","#dialogSend"):
         box=page.locator(selector).bounding_box()
         assert box and box["y"]>=0 and box["y"]+box["height"]<=height+2,(selector,width,height,box)
     assert page.locator("#dialogMessages").bounding_box()["height"]>=60,(width,height)
 
 def run(browser):
-    for width,height in [(320,640),(390,844),(768,1024),(1280,720),(1440,900)]:
+    for width,height in [(320,640),(390,844),(768,1024),(1280,720),(1440,900),(1536,830)]:
         context,page,errors=open_page(browser,"owner",width,height)
         expect(page.locator("#reportExport")).to_be_visible()
         expect(page.locator("#topUnread")).to_have_text("3")
+        assert_fixed_shell(page,width,height)
+        page.locator("#view").evaluate("(e)=>e.scrollTop=e.scrollHeight")
         no_horizontal_overflow(page,width)
         select(page,"support",width)
         expect(page.locator("[data-live-client]")).to_be_visible()
@@ -193,9 +203,11 @@ def run(browser):
             assert_workspace(page,width,height)
         select(page,"system",width)
         expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
+        assert_fixed_shell(page,width,height)
         no_horizontal_overflow(page,width)
         select(page,"security",width)
         expect(page.locator("#staffCreate")).to_be_visible()
+        assert_fixed_shell(page,width,height)
         no_horizontal_overflow(page,width)
         page.locator("#logout").click()
         expect(page.locator("#getcode")).to_be_visible()
