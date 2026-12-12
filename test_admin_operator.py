@@ -95,6 +95,33 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         r=(await self.client.get(p,params={"client_id":"acc_test1"})).json()
         self.assertEqual(r["profile"]["email"],"ci@example.test",r)
 
+    async def test_recovery_of_offline_legacy_account(self):
+        self.connections.clear()
+        p="/api/admin/dialogs"
+        before=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertTrue(before["ok"],before)
+        self.assertIsNone(before["profile"])
+        r=(await self.client.post(p+"/recover-accounts",json={"cursor":""})).json()
+        self.assertEqual(r,{"ok":True,"scanned":1,"restored":1,"next_cursor":None})
+        again=(await self.client.post(p+"/recover-accounts",json={"cursor":""})).json()
+        self.assertEqual(again["restored"],0,again)
+        rows=(await self.client.get(p,params={"q":"ci@example.test"})).json()
+        self.assertEqual([x["client_id"] for x in rows["items"]],["acc_test1"])
+        detail=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertEqual(detail["profile"]["email"],"ci@example.test")
+        self.assertEqual(detail["items"],[])
+        history=(await self.client.get(p+"/history",params={"client_id":"acc_test1"})).json()
+        self.assertEqual([x["text"] for x in history["items"]],["old history"])
+        await self.service.capture("acc_site1","Site conversation",email="ci@example.test")
+        site=(await self.client.get(p+"/detail",params={"client_id":"acc_site1"})).json()
+        self.assertEqual(site["related_dialogs"],[{"client_id":"acc_test1","label":"Личный кабинет"}])
+        await self.service.capture("user_test1","Guest",email="ci@example.test")
+        await self.client.post(p+"/recover-accounts",json={"cursor":""})
+        guest=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
+        self.assertIsNone(guest["profile"])
+        self.assertEqual(guest["related_dialogs"],[])
+        self.assertFalse(permitted("support","POST",p+"/recover-accounts"))
+
     async def test_workflow_media_and_offline(self):
         await self.service.capture("user_test1","data:image/png;base64,YQ==")
         p="/api/admin/dialogs"
