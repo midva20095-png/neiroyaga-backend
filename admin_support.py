@@ -106,7 +106,7 @@ def install(app,check_admin,pool_getter):
                 w=await con.fetchrow("SELECT stage,note,version,updated_at FROM admin_case_workflow_v1 WHERE case_id=$1",case_id)
                 rows=await con.fetch("""SELECT id,role,CASE WHEN attachment_key IS NOT NULL OR body LIKE 'data:%' THEN NULL ELSE left(body,4000) END AS body,
                       (attachment_key IS NOT NULL OR COALESCE(body LIKE 'data:%',false)) AS attachment,created_at
-                      FROM support_case_message_v2 WHERE case_id=$1 AND ($2<=0 OR id<$2)
+                      FROM support_case_message_v2 WHERE case_id=$1 AND ($2::bigint<=0 OR id<$2)
                       ORDER BY id DESC LIMIT 51""",case_id,before,timeout=5)
             return {"ok":True,"id":str(c["id"]),"owner_kind":c["owner_kind"],"owner_key":c["owner_key"],"chat_status":c["status"],
                     "workflow":workflow(w),"more":len(rows)>50,"items":[{"id":r["id"],"role":r["role"],"text":r["body"],
