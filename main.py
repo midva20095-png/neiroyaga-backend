@@ -1538,6 +1538,12 @@ async def support_ws(websocket: WebSocket, client_id: str):
             await websocket.send_text(f"SYSTEM_ACK:{data[:20]}")
             try:
                 await _support_save(client_id, "user", data)
+                # Admin-only notification, isolated from live delivery.
+                if _admin_alerts is not None:
+                    try:
+                        _admin_alerts.enqueue(client_id, data)
+                    except Exception:
+                        pass
                 await _support_forward(client_id, data)
             except Exception as e:
                 print(f"⚠️ Поддержка: не удалось переслать сообщение {client_id}: {e}")
@@ -1830,6 +1836,15 @@ async def admin_page():
                     headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Frame-Options": "DENY"})
 
 
+# Administrative PWA routes; no change to public page routes.
+_admin_alerts = None
+try:
+    from admin_alerts import install as _install_admin_alerts
+    _admin_alerts = _install_admin_alerts(app, check_admin, lambda: db_pool, admin_page)
+except Exception as e:
+    print(f"Admin PWA registration unavailable: {type(e).__name__}")
+
+
 @app.post("/api/admin/code")
 async def admin_code():
     if not (TG_BOT_TOKEN and TG_ADMIN_CHAT and APP_SECRET):
@@ -1840,8 +1855,11 @@ async def admin_code():
         return {"ok": False, "error": "Код уже отправлен. Новый можно запросить через минуту"}
     code = f"{_secrets.randbelow(10 ** 6):06d}"
     _admin_code.update(hash=hashlib.sha256(code.encode()).hexdigest(), exp=now + 300, tries=0, sent=sent + [now])
-    await asyncio.to_thread(_tg_call, "sendMessage", {"chat_id": TG_ADMIN_CHAT,
+    result = await asyncio.to_thread(_tg_call, "sendMessage", {"chat_id": TG_ADMIN_CHAT,
                             "text": f"🔐 Код входа в админ-панель: {code}\nДействует 5 минут. Если это не вы — ничего не делайте и не сообщайте код никому."})
+    if not (result and result.get("ok")):
+        _admin_code.update(hash=None, exp=0, tries=0)
+        return {"ok": False, "error": "Telegram не подтвердил отправку кода. Попробуйте через минуту."}
     return {"ok": True}
 
 
@@ -2069,6 +2087,7 @@ async def admin_user(email: str, request: Request):
         u = await con.fetchrow("SELECT email, nick, credits, created_at, last_login, ref_code, blocked, mark, feed_pin FROM users WHERE email=$1", email)
         if not u:
             return {"ok": False, "error": "Клиент не найден"}
+        paid_total = await con.fetchval("SELECT COALESCE(SUM(amount_rub),0) FROM payments WHERE email=$1", email)
         pays = await con.fetch("SELECT payment_id, amount_rub, credits, created_at FROM payments WHERE email=$1 ORDER BY created_at DESC LIMIT 50", email)
         tx = await con.fetch("SELECT delta, balance_after, kind, note, created_at FROM transactions WHERE email=$1 ORDER BY created_at DESC LIMIT 100", email)
         vip = await con.fetchval("SELECT until FROM vip_subs WHERE email=$1", email)
@@ -2083,7 +2102,7 @@ async def admin_user(email: str, request: Request):
             "ref_by": {"inviter": ref_by["inviter"], "rewarded": ref_by["rewarded"]} if ref_by else None,
             "vip": fmt(vip) if vip and vip.timestamp() > time.time() else None,
             "storage": fmt(st) if st and st.timestamp() > time.time() else None, "works": int(works or 0),
-            "paid": sum(float(p["amount_rub"]) for p in pays),
+            "paid": float(paid_total or 0),
             "payments": [{"id": p["payment_id"], "rub": float(p["amount_rub"]), "credits": p["credits"], "at": fmt(p["created_at"])} for p in pays],
             "history": [{"delta": t["delta"], "balance": t["balance_after"], "kind": KIND_TITLES.get(t["kind"], t["kind"]),
                          "note": t["note"] or "", "at": fmt(t["created_at"])} for t in tx]}
