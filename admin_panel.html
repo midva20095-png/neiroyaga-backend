@@ -215,7 +215,9 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     forum: 'Работы людей в ленте. Скрыть убирает с сайта, стереть удаляет совсем.',
     hall: 'Общий чат ленты.',
     promo: 'Коды на кредиты и бонус к пополнению.',
-    support: 'Входящие обращения, уведомления и подключённые устройства.'
+    support: 'Входящие обращения, уведомления и подключённые устройства.',
+    finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
+    system: 'Проверка связи с базой данных и настройки действующего сайта.'
   };
   var CAT = { chat: '💬 Чат', image: '🎨 Картинки', template: '✨ Шаблоны', video: '🎬 Видео', audio: '🎵 Музыка', storage: '💾 Хранилище', other: '• Прочее' };
   var SIZES = [['1:1', 'Квадрат'], ['4:5', 'Пост'], ['3:4', 'Портрет'], ['9:16', 'Сторис'], ['4:3', 'Альбом'], ['16:9', 'Широкий']];
@@ -293,7 +295,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function main() {
     if (location.hash === '#support') S.tab = 'support';
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = function () { sessionStorage.removeItem('ny_admin'); T = ''; stopAlerts(); login(); };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
@@ -316,7 +318,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -662,22 +664,66 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
 
   /* ---------- клиенты ---------- */
+  function pages(r){
+    var p=Math.max(1,r.page||1), max=Math.max(1,Math.ceil((r.total||0)/(r.limit||50)));
+    return '<div class="admin-actions"><span class="dim">Найдено: '+n(r.total)+' · Страница '+p+' из '+max+'</span><button class="ghost" id="pgPrev"'+(p<=1?' disabled':'')+'>← Назад</button><button class="ghost" id="pgNext"'+(p>=max?' disabled':'')+'>Далее →</button></div>';
+  }
   function users() {
-    view('<div class="card"><div class="row"><input class="in" id="q" placeholder="Поиск по почте или нику" value="' + esc(S.q) + '"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
-    var run = function () {
-      S.q = document.getElementById('q').value.trim();
-      api('/api/admin/users?q=' + encodeURIComponent(S.q)).then(function (r) {
-        document.getElementById('list').innerHTML = '<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Баланс</th><th>Оплатил</th><th>Статус</th><th>Последний вход</th></tr>' +
-          (r.users.map(function (u) {
-            return '<tr class="click" data-u="' + esc(u.email) + '"><td>' + esc(u.email) + (u.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') + '</td><td>' + esc(u.nick || '—') + '</td><td>' + n(u.credits) + ' кр.</td><td>' + n(u.paid) + ' ₽</td><td>' +
-              (u.vip ? '<span class="tag vip">👑 VIP до ' + esc(u.vip) + '</span>' : '') + '</td><td>' + dt(u.last || u.created) + '</td></tr>';
-          }).join('') || '<tr><td colspan="6" class="dim">Никого не нашли</td></tr>') + '</table></div>';
-        bindUsers();
-      }).catch(function () {});
+    view('<h2 class="admin-head">Клиенты сайта</h2><div class="card"><div class="row"><input class="in" id="q" aria-label="Поиск клиента" placeholder="Поиск по почте или нику" value="'+esc(S.q)+'"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
+    var seq=0, target=document.getElementById('list');
+    var run=function(page){
+      var call=++seq;S.q=document.getElementById('q').value.trim();
+      target.innerHTML='<p class="dim">Загружаю…</p>';
+      api('/api/admin/users?q='+encodeURIComponent(S.q)+'&page='+(page||1)+'&limit=50').then(function(r){
+        if(call!==seq||!target.isConnected)return;
+        if(!r.ok)throw Error(r.error||'Ошибка списка клиентов');
+        S.userPage=r.page;
+        target.innerHTML=pages(r)+'<div class="card tbl"><table><tr><th>Почта</th><th>Ник</th><th>Баланс</th><th>Оплатил</th><th>Статус</th><th>Последний вход</th></tr>'+
+          (r.users.map(function(u){return '<tr><td><button class="ghost" data-u="'+esc(u.email)+'">'+esc(u.email)+'</button>'+(u.blocked?' <span class="tag">ЧС</span>':'')+'</td><td>'+esc(u.nick||'—')+'</td><td>'+n(u.credits)+' кр.</td><td>'+n(u.paid)+' ₽</td><td>'+(u.vip?'<span class="tag vip">VIP до '+esc(u.vip)+'</span>':'Обычный')+'</td><td>'+dt(u.last||u.created)+'</td></tr>';}).join('')||'<tr><td colspan="6" class="dim">Клиенты не найдены</td></tr>')+'</table></div>';
+        bindUsers();document.getElementById('pgPrev').onclick=function(){run(r.page-1);};document.getElementById('pgNext').onclick=function(){run(r.page+1);};
+      }).catch(function(e){if(target.isConnected&&call===seq)target.innerHTML='<p role="alert">'+esc(e.message==='auth'?'Войдите снова':e.message||'Не удалось загрузить')+'</p>';});
     };
-    document.getElementById('go').onclick = run;
-    document.getElementById('q').onkeydown = function (e) { if (e.key === 'Enter') run(); };
-    run();
+    document.getElementById('go').onclick=function(){run(1);};
+    document.getElementById('q').onkeydown=function(e){if(e.key==='Enter')run(1);};
+    run(S.userPage||1);
+  }
+  function csvCell(value){
+    var v=String(value==null?'':value);
+    // Prevent spreadsheet formula execution on user-provided fields.
+    if(/^[\s]*[=+\-@]/.test(v)||/^[\t\r\n]/.test(v))v="'"+v;
+    return '"'+v.replace(/"/g,'""')+'"';
+  }
+  function exportPayments(items){
+    var csv=[['Дата','Клиент','ID платежа','Сумма, RUB','Кредиты']].concat(items.map(function(p){return [p.at,p.email,p.id,p.rub,p.credits];})).map(function(row){return row.map(csvCell).join(';');}).join('\r\n');
+    var url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})), a=document.createElement('a');
+    a.href=url;a.download='neiroyaga-payments-page.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  }
+  function financePage(){
+    view('<h2 class="admin-head">Платежи и финансы</h2><p class="admin-sub">Реестр зарегистрированных оплат. Не включает внешние расходы и не является расчётом прибыли.</p><div class="card"><div class="row"><input class="in" id="paySearch" aria-label="Поиск платежей" placeholder="Почта или ID платежа" value="'+esc(S.paySearch||'')+'"><select class="in" id="payPeriod"><option value="today">Сегодня</option><option value="7">7 дней</option><option value="30">30 дней</option><option value="all">Весь период</option></select><button class="btn" id="payGo">Найти</button></div></div><div id="payResult"></div>');
+    var target=document.getElementById('payResult'), period=document.getElementById('payPeriod'), seq=0;period.value=S.payPeriod||'30';
+    function run(page){
+      var call=++seq;S.paySearch=document.getElementById('paySearch').value.trim();S.payPeriod=period.value;
+      target.innerHTML='<p class="dim">Загружаю…</p>';
+      api('/api/admin/payments?q='+encodeURIComponent(S.paySearch)+'&period='+encodeURIComponent(S.payPeriod)+'&page='+(page||1)).then(function(r){
+        if(call!==seq||!target.isConnected)return;if(!r.ok)throw Error(r.error||'Ошибка реестра');
+        S.payPage=r.page;
+        target.innerHTML='<div class="grid"><div class="kpi hot"><small>Сумма оплат</small><b>'+Number(r.rub).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</b></div><div class="kpi"><small>Платежей</small><b>'+n(r.total)+'</b></div><div class="kpi"><small>Кредитов по оплатам</small><b>'+n(r.credits)+'</b></div></div>'+pages(r)+'<div class="card tbl"><button class="ghost" id="payExport"'+(r.items.length?'':' disabled')+'>CSV текущей страницы</button><table class="admin-table"><tr><th>Дата</th><th>Клиент</th><th>ID платежа</th><th>Сумма</th><th>Кредиты</th></tr>'+
+          (r.items.map(function(p){return '<tr><td>'+esc(dt(p.at))+'</td><td><button class="ghost" data-u="'+esc(p.email)+'">'+esc(p.email)+'</button></td><td>'+esc(p.id)+'</td><td>'+Number(p.rub).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</td><td>'+n(p.credits)+'</td></tr>';}).join('')||'<tr><td colspan="5" class="dim">Платежей нет</td></tr>')+'</table></div>';
+        bindUsers();document.getElementById('pgPrev').onclick=function(){run(r.page-1);};document.getElementById('pgNext').onclick=function(){run(r.page+1);};document.getElementById('payExport').onclick=function(){exportPayments(r.items);};
+      }).catch(function(e){if(target.isConnected&&call===seq)target.innerHTML='<p role="alert">'+esc(e.message||'Не удалось загрузить')+'</p>';});
+    }
+    document.getElementById('payGo').onclick=function(){run(1);};period.onchange=function(){run(1);};
+    document.getElementById('paySearch').onkeydown=function(e){if(e.key==='Enter')run(1);};run(S.payPage||1);
+  }
+  function systemPage(){
+    view('<h2 class="admin-head">Состояние сайта</h2><p class="admin-sub">Проверка выполняется только при открытии раздела или по кнопке. Без постоянного опроса.</p><div class="admin-actions"><button class="ghost" id="sysReload">Обновить</button><a class="ghost" target="_blank" rel="noopener noreferrer" href="https://railway.com/project/294343de-2bdd-45e8-8f77-55399d46e9de">Railway: ресурсы и резервные копии</a></div><div id="sysResult" class="card"></div>');
+    var target=document.getElementById('sysResult'), button=document.getElementById('sysReload');
+    function run(){button.disabled=true;target.textContent='Проверяю…';
+      api('/api/admin/system-status').then(function(r){if(!target.isConnected)return;if(!r.ok)throw Error(r.error||'Проверка недоступна');
+        var rows=[['Сервер сайта',r.backend?'Ответ получен':'Нет ответа'],['PostgreSQL',r.database?'SELECT 1: успешно':'Нет связи'],['Перенос пользователей',r.database_migrated?'Флаг включён':'Флаг не включён'],['Telegram',r.telegram_configured?'Настройки заданы (доставка не проверялась)':'Не настроен'],['Административные уведомления',r.admin_alerts_available?'Модуль подключён':'Не подключён'],['Открытые подключения поддержки',n(r.support_connections)]];
+        target.innerHTML='<p class="dim">Проверено: '+esc(dt(r.checked_at))+'</p><table>'+rows.map(function(v){return '<tr><th>'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>';}).join('')+'</table><p class="admin-help">CPU, память, расходы и резервные копии проверяются в Railway. Здесь не показываются неподтверждённые метрики.</p>';
+      }).catch(function(e){if(target.isConnected)target.textContent=e.message||'Не удалось проверить';}).finally(function(){button.disabled=false;});
+    }button.onclick=run;run();
   }
   function bindUsers() {
     document.querySelectorAll('[data-u]').forEach(function (tr) { tr.onclick = function () { S.user = tr.getAttribute('data-u'); show(); window.scrollTo(0, 0); }; });
