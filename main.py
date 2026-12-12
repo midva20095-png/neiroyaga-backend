@@ -1766,23 +1766,17 @@ ADMIN_TTL = 12 * 3600
 _admin_code = {"hash": None, "exp": 0.0, "tries": 0, "sent": []}
 
 
-def _admin_secret() -> bytes:
-    return ("admin|" + (APP_SECRET or "") + "|" + TG_BOT_TOKEN).encode()
-
-
-def make_admin_token() -> str:
-    exp = int(time.time()) + ADMIN_TTL
-    return f"{exp}.{hmac.new(_admin_secret(), str(exp).encode(), hashlib.sha256).hexdigest()}"
+# Admin-only server-side sessions. Old signed tokens intentionally expire at rollout.
+_admin_security = None
+try:
+    from admin_security import install as _install_admin_security, active_session as _admin_active_session
+    _admin_security = _install_admin_security(app, lambda: db_pool)
+except Exception as e:
+    print(f"Admin session registration unavailable: {type(e).__name__}")
 
 
 def check_admin(request: Request) -> bool:
-    tok = request.headers.get("x-admin-token", "")
-    try:
-        exp, sig = tok.split(".", 1)
-        good = hmac.new(_admin_secret(), exp.encode(), hashlib.sha256).hexdigest()
-        return bool(APP_SECRET) and hmac.compare_digest(sig, good) and int(exp) > time.time()
-    except Exception:
-        return False
+    return _admin_security is not None and bool(_admin_active_session(request))
 
 
 def _admin_denied():
@@ -1881,8 +1875,14 @@ async def admin_login(request: Request):
         return {"ok": False, "error": "Неверный код"}
     _admin_code["hash"] = None
     ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if _admin_security is None:
+        return JSONResponse({"ok": False, "error": "Административные сессии недоступны"}, status_code=503)
+    try:
+        token = await _admin_security.issue()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Не удалось создать сессию. Запросите новый код."}, status_code=503)
     tg_notify(f"🔐 Выполнен вход в админ-панель{(' (IP ' + ip + ')') if ip else ''}")
-    return {"ok": True, "token": make_admin_token()}
+    return {"ok": True, "token": token}
 
 
 @app.get("/api/admin/stats")
