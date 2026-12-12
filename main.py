@@ -1538,6 +1538,11 @@ async def support_ws(websocket: WebSocket, client_id: str):
             await websocket.send_text(f"SYSTEM_ACK:{data[:20]}")
             try:
                 await _support_save(client_id, "user", data)
+                # Independent operator journal; no change to Telegram forwarding.
+                try:
+                    await asyncio.wait_for(_admin_operator.capture(client_id, data, email=acc_email), timeout=1.5)
+                except Exception:
+                    print("Operator journal unavailable; support delivery continues")
                 # Admin-only notification, isolated from live delivery.
                 if _admin_alerts is not None:
                     try:
@@ -1625,6 +1630,11 @@ async def _tg_admin_message(m: dict):
         await reply("⚠️ Такой тип сообщений не поддерживается: отправьте текст, фото или голосовое.")
         return
     online = await _support_deliver(target, payload)
+    try:
+        await asyncio.wait_for(_admin_operator.capture(target, payload, role="operator",
+            email=_admin_operator.current_email(target), actor="telegram", state="socket" if online else "stored"), timeout=1.5)
+    except Exception:
+        print("Operator journal unavailable; Telegram reply continues")
     if online:
         await reply(f"✅ Доставлено клиенту {target}")
     elif target.startswith("acc_"):
@@ -1850,6 +1860,8 @@ async def _admin_load_model_prices():
 _admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows(), _admin_load_model_prices)
 from admin_support import install as _install_admin_support
 _admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
+from admin_operator import install as _install_admin_operator
+_admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id)
 
 
 @app.post("/api/admin/code")
