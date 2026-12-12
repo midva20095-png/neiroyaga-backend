@@ -318,7 +318,7 @@ def support_protocol(browser):
 
 def account_support_protocol(browser):
     origin="https://support.test"
-    cid="acc_"+"a"*20
+    cid="acc_s"+"a"*20
     html=Path("tilda/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
     context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     page=context.new_page()
@@ -334,7 +334,7 @@ def account_support_protocol(browser):
     page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
         localStorage.setItem('chat_client_id','user_test1');
         localStorage.setItem('chat_history',JSON.stringify([{type:'outgoing',text:'Guest-only message'}]));
-        localStorage.setItem('chat_history:acc_aaaaaaaaaaaaaaaaaaaa',JSON.stringify([{type:'incoming',text:'Account-only message'}]));
+        localStorage.setItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa',JSON.stringify([{type:'incoming',text:'Account-only message'}]));
         window.__sockets=[];window.__sent=[];
         window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
         send(v){window.__sent.push(v);}
@@ -353,7 +353,7 @@ def account_support_protocol(browser):
     page.evaluate("window.__sockets[0].emit('SYSTEM_ACK:New account question'.slice(0,31))")
     expect(page.locator("#nyhelp .log")).to_contain_text("New account question")
     assert "New account question" not in page.evaluate("localStorage.getItem('chat_history')")
-    assert "New account question" in page.evaluate("localStorage.getItem('chat_history:acc_aaaaaaaaaaaaaaaaaaaa')")
+    assert "New account question" in page.evaluate("localStorage.getItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa')")
     context.close()
 
 
