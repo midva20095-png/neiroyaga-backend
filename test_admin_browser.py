@@ -231,12 +231,57 @@ def run(browser):
     context.close()
 
 
+def support_protocol(browser):
+    # Exercise actual client HTML on a fake transport; no production traffic.
+    origin="https://support.test"
+    html=Path("tilda/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    page=context.new_page()
+    sent=[]
+    def route_handler(route):
+        path=urlsplit(route.request.url).path
+        if path=="/support":
+            return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        if path=="/api/support/operator-rating":
+            sent.append(route.request.post_data_json)
+            return route.fulfill(status=200,json={"ok":True})
+        return route.fulfill(status=403,json={"off":True})
+    page.route("**/*",route_handler)
+    page.add_init_script("""window.__sockets=[]; window.__sent=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);}
+        send(v){window.__sent.push(v);}
+        close(){this.readyState=3;if(this.onclose)this.onclose({});}
+        emit(v){if(this.onmessage)this.onmessage({data:v});}};""")
+    page.goto(origin+"/support")
+    page.wait_for_function("window.__sockets.length>0")
+    page.evaluate("window.__sockets[0].emit('SYSTEM_CONNECTED')")
+    page.locator("#nyhelp textarea").fill("unsent secret draft")
+    assert page.evaluate("window.__sent.length")==0
+    page.evaluate("window.__sockets[0].emit('SYSTEM_OP_READY:1')")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_HELLO:1')")
+    page.locator("#nyhelp textarea").fill("new private draft")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_TYPING:1')")
+    assert not any("draft" in x for x in page.evaluate("window.__sent"))
+    page.evaluate("""window.__sockets[0].emit('SYSTEM_OP_MESSAGE:'+JSON.stringify({id:17,nonce:'abcde1234567890ABCDE12345',body:'Operator response'}))""")
+    expect(page.locator("#nyhelp .log")).to_contain_text("Operator response")
+    page.locator("#nyhelp .log .incoming").last.scroll_into_view_if_needed()
+    page.evaluate("document.querySelector('#nyhelp .log').dispatchEvent(new Event('scroll'))")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_READ:17:abcde1234567890ABCDE12345')")
+    page.evaluate("window.__sockets[0].emit('SYSTEM_OP_RATE:'+'A'.repeat(43));window.__sockets[0].emit('SYSTEM_CLOSE_DIALOG')")
+    expect(page.locator("#nyhelp .ny-op-rating")).to_be_visible()
+    page.locator('#nyhelp [aria-label="Оценка 5 из 5"]').click()
+    expect(page.locator("#nyhelp .ny-op-rating")).to_contain_text("Спасибо за оценку")
+    assert sent==[{"token":"A"*43,"score":5}],sent
+    context.close()
+
+
 if __name__=="__main__":
     engine=os.environ.get("ADMIN_BROWSER","chromium")
     with sync_playwright() as p:
         browser=getattr(p,engine).launch(headless=True)
         try:
             run(browser)
+            support_protocol(browser)
             print(engine+": 4 owner sizes, 3 staff roles, report export passed")
         finally:
             browser.close()
