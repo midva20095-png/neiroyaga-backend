@@ -42,7 +42,7 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
                 ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked BOOLEAN DEFAULT FALSE;
                 CREATE TABLE IF NOT EXISTS payments(payment_id TEXT PRIMARY KEY,email TEXT,amount_rub NUMERIC,created_at TIMESTAMPTZ);
                 CREATE TABLE IF NOT EXISTS support_msgs(id BIGSERIAL PRIMARY KEY,client_id TEXT,role TEXT,payload TEXT,created_at TIMESTAMPTZ DEFAULT now());
-                TRUNCATE admin_dialog_msg_v1,admin_dialog_v1,users,payments,support_msgs RESTART IDENTITY;
+                TRUNCATE admin_dialog_rating_v1,admin_dialog_msg_v1,admin_dialog_v1,users,payments,support_msgs RESTART IDENTITY;
                 DELETE FROM admin_support_alerts;
                 INSERT INTO users(email,nick,credits) VALUES('ci@example.test','CI',10);
                 INSERT INTO payments(payment_id,email,amount_rub,created_at) VALUES('test','ci@example.test',50,now());
@@ -160,3 +160,56 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(p+"/metrics",params={"days":90})).status_code,400)
         self.assertFalse(permitted("support","GET",p+"/metrics"))
         self.assertTrue(permitted("support","GET",p+"/search"))
+
+    async def test_negotiated_presence_and_receipt(self):
+        import time
+        from unittest.mock import AsyncMock
+        cid="acc_test1"
+        ws=AsyncMock()
+        self.connections[cid]["ws"]=ws
+        await self.service.capture(cid,"Hello",email="ci@example.test")
+        self.assertFalse(await self.service.control(cid,ws,"Hello"))
+        self.assertTrue(await self.service.control(cid,ws,"SYSTEM_OP_TYPING:1"))
+        self.assertFalse(self.service.presence(cid)["typing"])
+        await self.service.control(cid,ws,"SYSTEM_OP_HELLO:1")
+        await self.service.control(cid,ws,"SYSTEM_OP_CONTEXT:Europe/Moscow|ru-RU")
+        await self.service.control(cid,ws,"SYSTEM_OP_TYPING:1")
+        self.assertTrue(self.service.presence(cid)["typing"])
+        self.assertEqual(self.service.presence(cid)["timezone"],"Europe/Moscow")
+        await self.service.control(cid,ws,"SYSTEM_OP_TYPING:0")
+        self.assertFalse(self.service.presence(cid)["typing"])
+        p="/api/admin/dialogs"
+        result=(await self.client.post(p+"/send",json={"client_id":cid,"body":"Answer","request_id":str(uuid.uuid4())})).json()
+        ident=result["id"]
+        self.connections[cid]["operator_receipts"]={ident:("valid_token",time.monotonic()+100)}
+        await self.service.control(cid,AsyncMock(),f"SYSTEM_OP_READ:{ident}:valid_token")
+        await self.service.control(cid,ws,f"SYSTEM_OP_READ:{ident}:wrong")
+        detail=(await self.client.get(p+"/detail",params={"client_id":cid})).json()
+        self.assertEqual(detail["receipts"],[])
+        await self.service.control(cid,ws,f"SYSTEM_OP_READ:{ident}:valid_token")
+        detail=(await self.client.get(p+"/detail",params={"client_id":cid})).json()
+        self.assertEqual(detail["receipts"][0]["id"],ident)
+        self.assertIsNotNone(detail["items"][-1]["read_at"])
+        self.assertNotIn(ident,self.connections[cid]["operator_receipts"])
+        self.assertEqual([x["text"] for x in detail["items"]],["Hello","Answer"])
+
+    async def test_single_use_rating(self):
+        from unittest.mock import AsyncMock
+        cid="acc_test1"
+        ws=AsyncMock()
+        self.connections[cid].update({"ws":ws,"operator_v1":True})
+        await self.service.capture(cid,"question",email="ci@example.test")
+        await self.service.invite_rating(cid,ws)
+        await self.service.invite_rating(cid,ws)
+        ws.send_text.assert_awaited_once()
+        token=ws.send_text.await_args.args[0].split(":",1)[1]
+        p="/api/support/operator-rating"
+        self.assertEqual((await self.client.post(p,json={"token":token,"score":6})).status_code,400)
+        self.assertEqual((await self.client.post(p,json={"token":"X"*43,"score":5})).status_code,409)
+        self.assertTrue((await self.client.post(p,json={"token":token,"score":5})).json()["ok"])
+        self.assertTrue((await self.client.post(p,json={"token":token,"score":5})).json()["ok"])
+        self.assertEqual((await self.client.post(p,json={"token":token,"score":1})).status_code,409)
+        metrics=(await self.client.get("/api/admin/dialogs/metrics")).json()
+        self.assertEqual(metrics["feedback"],{"count":1,"average":5.0})
+        detail=(await self.client.get("/api/admin/dialogs/detail",params={"client_id":cid})).json()
+        self.assertEqual(detail["rating"]["score"],5)
