@@ -35,3 +35,27 @@ class MainSmoke(unittest.TestCase):
 
     def test_admin_page_not_cached(self):
         self.assertEqual(self.client.get("/admin").headers.get("cache-control"),"no-store")
+
+    def test_existing_live_bridge_and_enhanced_delivery(self):
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock
+        m=self.main
+        async def run():
+            legacy=AsyncMock()
+            enhanced=AsyncMock()
+            connections={"user_legacy1":{"ws":legacy},"user_enhanced1":{"ws":enhanced,"operator_v1":True}}
+            with patch.object(m,"support_conns",connections),patch.object(m,"db_ready",return_value=False):
+                self.assertTrue(await m._support_deliver("user_legacy1","Text",123))
+                legacy.send_text.assert_awaited_once_with("Text")
+                self.assertTrue(await m._support_deliver("user_enhanced1","Text",124))
+                frame=enhanced.send_text.await_args.args[0]
+                self.assertTrue(frame.startswith("SYSTEM_OP_MESSAGE:"))
+                data=json.loads(frame.split(":",1)[1])
+                self.assertEqual(data["body"],"Text")
+                self.assertEqual(data["id"],124)
+                self.assertEqual(connections["user_enhanced1"]["operator_receipts"][124][0],data["nonce"])
+                enhanced.send_text.reset_mock()
+                self.assertTrue(await m._support_deliver("user_enhanced1","Telegram text"))
+                enhanced.send_text.assert_awaited_once_with("Telegram text")
+        asyncio.run(run())
