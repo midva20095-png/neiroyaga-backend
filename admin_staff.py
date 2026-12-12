@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS admin_staff_login_limit_v1 (
 ROLES = {
     "support": {("GET","/api/admin/support/cases"),("POST","/api/admin/support/workflow"),
                 ("GET","/api/admin/dialogs"),("GET","/api/admin/dialogs/detail"),("GET","/api/admin/dialogs/history"),("GET","/api/admin/dialogs/media"),
-                ("POST","/api/admin/dialogs/send"),("POST","/api/admin/dialogs/workflow"),("POST","/api/admin/dialogs/read"),
+                ("POST","/api/admin/dialogs/send"),("POST","/api/admin/dialogs/workflow"),("POST","/api/admin/dialogs/read"),("POST","/api/admin/dialogs/close-live"),
                 ("GET","/api/admin/dialogs/operators"),("GET","/api/admin/dialogs/replies")},
     "moderator": {("GET","/api/admin/forum"),("GET","/api/admin/hall"),
                   ("POST","/api/admin/forum/hide"),("POST","/api/admin/forum/comment/hide"),("POST","/api/admin/hall/hide")},
