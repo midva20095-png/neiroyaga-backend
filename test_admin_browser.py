@@ -357,6 +357,81 @@ def account_support_protocol(browser):
     context.close()
 
 
+def support_v2_account_protocol(browser):
+    origin="https://support.test"
+    cid="acc_s"+"a"*20
+    html=Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    page=context.new_page()
+    def route_handler(route):
+        path=urlsplit(route.request.url).path
+        if path=="/support":
+            return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        if path=="/api/support/operator-identity":
+            assert route.request.headers.get("authorization")=="Bearer ci-site-token"
+            return route.fulfill(status=200,json={"ok":True,"client_id":cid})
+        return route.fulfill(status=404,json={"off":True})
+    page.route("**/*",route_handler)
+    page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
+        localStorage.setItem('chat_client_id','user_test1');
+        localStorage.setItem('chat_history',JSON.stringify([{type:'outgoing',text:'Guest-only message'}]));
+        localStorage.setItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa',JSON.stringify([{type:'incoming',text:'Account-only message'}]));
+        window.__sockets=[];window.__sent=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
+        send(v){window.__sent.push(v);}
+        close(){this.readyState=3;if(this.onclose)this.onclose({});}
+        emit(v){if(this.onmessage)this.onmessage({data:v});}};""")
+    page.goto(origin+"/support")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_AUTH:ci-site-token')")
+    urls=page.evaluate("window.__sockets.map(s=>s.url)")
+    assert any(u.endswith("/"+cid+"?op=1&auth=frame") for u in urls), urls
+    assert all("ci-site-token" not in u for u in urls)
+    assert not any("/user_" in u for u in urls), urls
+    expect(page.locator("#nyhelp .log")).to_contain_text("Account-only message")
+    expect(page.locator("#nyhelp .log")).not_to_contain_text("Guest-only message")
+    context.close()
+
+
+def support_v2_keeps_guest_and_blocks_bad_token(browser):
+    origin="https://support.test"
+    html=Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    page=context.new_page()
+    def route_handler(route):
+        path=urlsplit(route.request.url).path
+        if path=="/support":
+            return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        return route.fulfill(status=404,json={"off":True})
+    page.route("**/*",route_handler)
+    page.add_init_script("""localStorage.setItem('chat_client_id','user_test1');
+        window.__sockets=[];window.__sent=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
+        send(v){window.__sent.push(v);}
+        close(){this.readyState=3;if(this.onclose)this.onclose({});}};""")
+    page.goto(origin+"/support")
+    page.wait_for_function("window.__sockets.some(s=>s.url.endsWith('/user_test1'))")
+    assert page.evaluate("window.__sockets.filter(s=>s.url.includes('/support/ws/')).length")==1
+    context.close()
+    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    page=context.new_page()
+    def denied(route):
+        path=urlsplit(route.request.url).path
+        if path=="/support":
+            return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        if path=="/api/support/operator-identity":
+            return route.fulfill(status=401,json={"ok":False})
+        return route.fulfill(status=404,json={"off":True})
+    page.route("**/*",denied)
+    page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
+        localStorage.setItem('chat_client_id','user_test1');
+        window.__sockets=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);}
+        send(){} close(){this.readyState=3;}};""")
+    page.goto(origin+"/support")
+    expect(page.locator("#nyhelp .status span")).to_have_text("Вход не подтверждён")
+    assert page.evaluate("window.__sockets.length")==0
+    context.close()
+
 
 if __name__=="__main__":
     engine=os.environ.get("ADMIN_BROWSER","chromium")
@@ -366,6 +441,8 @@ if __name__=="__main__":
             run(browser)
             support_protocol(browser)
             account_support_protocol(browser)
+            support_v2_account_protocol(browser)
+            support_v2_keeps_guest_and_blocks_bad_token(browser)
             print(engine+": 6 owner sizes, 3 staff roles, guest and account protocol passed")
         finally:
             browser.close()
