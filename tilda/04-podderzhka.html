@@ -112,9 +112,10 @@ all('[data-help-view]').forEach(function(b){b.addEventListener('click',function(
 liveToken=get('nyt_token')||'';
 if(liveToken){
  identityPending=true;busy();state('connecting','Проверяем аккаунт…');
- window.nyhelpLiveIdentityReady=fetch(WS.replace(/^wss:/,'https:').replace(/\/support\/ws\/$/,'/api/support/operator-identity'),{credentials:'omit',cache:'no-store',headers:{authorization:'Bearer '+liveToken}})
+ var identityAbort=typeof AbortController==='function'?new AbortController():null,identityTimeout=identityAbort?setTimeout(function(){identityAbort.abort()},7000):null;
+ window.nyhelpLiveIdentityReady=fetch(WS.replace(/^wss:/,'https:').replace(/\/support\/ws\/$/,'/api/support/operator-identity'),{credentials:'omit',cache:'no-store',signal:identityAbort?identityAbort.signal:undefined,headers:{authorization:'Bearer '+liveToken}})
  .then(function(res){if(!res.ok)throw Error('identity');return res.json()}).then(function(data){if(!data.ok||!/^acc_[a-f0-9]{20}$/.test(data.client_id||'')||get('nyt_token')!==liveToken)throw Error('identity');cid=data.client_id;accountScope=cid;startLive();return true})
- .catch(function(){if(get('nyt_token')!==liveToken){identityChanged=true;identityPending=false;busy();state('offline','Аккаунт изменился');notify('Обновите страницу поддержки.');return false}startLive();notify('Аккаунт не подтверждён. Поддержка доступна в гостевом режиме.');return false});
+ .catch(function(){if(get('nyt_token')!==liveToken){identityChanged=true;identityPending=false;busy();state('offline','Аккаунт изменился');notify('Обновите страницу поддержки.');return false}startLive();notify('Аккаунт не подтверждён. Поддержка доступна в гостевом режиме.');return false}).finally(function(){clearTimeout(identityTimeout)});
 }else{startLive();window.nyhelpLiveIdentityReady=Promise.resolve(false);}
 })();
 </script><style>
