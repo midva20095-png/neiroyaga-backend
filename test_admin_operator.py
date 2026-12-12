@@ -213,3 +213,16 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics["feedback"],{"count":1,"average":5.0})
         detail=(await self.client.get("/api/admin/dialogs/detail",params={"client_id":cid})).json()
         self.assertEqual(detail["rating"]["score"],5)
+
+    async def test_geo_persists_coarse_values_only(self):
+        cid="acc_test1"
+        await self.service.capture(cid,"geo question",email="ci@example.test",geo={"country":"Россия","city":"Москва","country_code":"RU"})
+        await self.service.capture(cid,"second question",email="ci@example.test")
+        result=(await self.client.get("/api/admin/dialogs/detail",params={"client_id":cid})).json()
+        self.assertEqual(result["geo"]["country"],"Россия")
+        self.assertEqual(result["geo"]["city"],"Москва")
+        self.assertEqual(result["geo"]["source"],"db-ip")
+        self.assertNotIn("ip",result["geo"])
+        await self.service.capture("user_test1","guest")
+        result=(await self.client.get("/api/admin/dialogs/detail",params={"client_id":"user_test1"})).json()
+        self.assertIsNone(result["geo"])
