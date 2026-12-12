@@ -1841,7 +1841,13 @@ except Exception as e:
 
 # Administrative CRM and financial reporting; no public API or billing changes.
 from admin_business import install as _install_admin_business
-_admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows())
+async def _admin_load_model_prices():
+    await ensure_site_models()
+    if not _SITE_READY:
+        raise RuntimeError("Saved model prices unavailable")
+
+
+_admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows(), _admin_load_model_prices)
 from admin_support import install as _install_admin_support
 _admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
 
