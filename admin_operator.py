@@ -1,0 +1,271 @@
+"""Operator inbox on the existing live support channel. No second Telegram delivery."""
+import asyncio
+import base64
+import binascii
+import re
+import uuid
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS admin_dialog_v1 (
+ client_id TEXT PRIMARY KEY, verified_email TEXT, reported_place TEXT NOT NULL DEFAULT '',
+ note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'open' CHECK(stage IN ('open','resolved')),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS admin_dialog_msg_v1 (
+ id BIGSERIAL PRIMARY KEY, client_id TEXT NOT NULL REFERENCES admin_dialog_v1(client_id),
+ request_id UUID UNIQUE, role TEXT NOT NULL CHECK(role IN ('user','operator')),
+ actor TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, state TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_dialog_msg_cursor_v1 ON admin_dialog_msg_v1(client_id,id DESC);
+CREATE INDEX IF NOT EXISTS admin_dialog_order_v1 ON admin_dialog_v1(updated_at DESC);
+"""
+CID=re.compile(r"(?:user|acc)_[a-z0-9]{4,24}")
+MEDIA=re.compile(r"data:(image/(?:jpeg|png|webp|gif)|audio/(?:ogg|webm|mpeg|mp4|wav));base64,([A-Za-z0-9+/=]+)")
+STATES={"socket":"Передано в соединение","stored":"Сохранено для клиента","unknown":"Результат неизвестен","pending":"Отправка"}
+MAX_BODY=8*1024*1024
+
+def valid_cid(value):
+    return isinstance(value,str) and CID.fullmatch(value) is not None
+
+def payload(value):
+    if not isinstance(value,str) or not value.strip() or len(value)>MAX_BODY:
+        raise ValueError("message")
+    if value.startswith("data:"):
+        m=MEDIA.fullmatch(value)
+        if not m:
+            raise ValueError("media")
+        try:
+            raw=base64.b64decode(m[2],validate=True)
+        except (ValueError,binascii.Error):
+            raise ValueError("media")
+        if not raw or len(raw)>6*1024*1024:
+            raise ValueError("media size")
+        return value
+    if len(value)>3000 or value.startswith(("SYSTEM_","CLIENT_")):
+        raise ValueError("message")
+    return value.strip()
+
+def message_row(r):
+    return {"id":r["id"],"role":r["role"],"actor":r["actor"],"text":r["preview"],
+            "media":r["media"],"state":r["state"],"at":r["created_at"].isoformat()}
+
+MSG_COLS="""id,role,actor,CASE WHEN body LIKE 'data:%' THEN NULL ELSE body END AS preview,
+ CASE WHEN body LIKE 'data:image/%' THEN 'photo' WHEN body LIKE 'data:audio/%' THEN 'voice'
+ WHEN body LIKE 'data:%' THEN 'other' ELSE NULL END AS media,state,created_at"""
+
+class OperatorChat:
+    def __init__(self,pool_getter,connections,deliver,db_ready,account_id):
+        self.pool_getter=pool_getter
+        self.connections=connections
+        self.deliver=deliver
+        self.db_ready=db_ready
+        self.account_id=account_id
+        self.ready_pool=None
+        self.lock=asyncio.Lock()
+
+    async def pool(self):
+        pool=self.pool_getter()
+        if pool is None:
+            raise RuntimeError("db")
+        if self.ready_pool is not pool:
+            async with self.lock:
+                if self.ready_pool is not pool:
+                    async with pool.acquire(timeout=3) as con:
+                        await con.execute(SCHEMA,timeout=5)
+                    self.ready_pool=pool
+        return pool
+
+    def verified(self,client_id,email):
+        return email if email and client_id.startswith("acc_") and self.account_id(email)==client_id else None
+
+    async def capture(self,client_id,body,role="user",email=None,actor="",state="received"):
+        if not valid_cid(client_id) or not isinstance(body,str) or len(body)>MAX_BODY:
+            return
+        email=self.verified(client_id,email)
+        pool=await self.pool()
+        async with pool.acquire(timeout=3) as con:
+            async with con.transaction():
+                await con.execute("""INSERT INTO admin_dialog_v1(client_id,verified_email)
+                    VALUES($1,$2) ON CONFLICT(client_id) DO UPDATE SET
+                    verified_email=COALESCE(EXCLUDED.verified_email,admin_dialog_v1.verified_email),
+                    stage=CASE WHEN $3='user' THEN 'open' ELSE admin_dialog_v1.stage END,updated_at=now()""",client_id,email,role)
+                await con.execute("INSERT INTO admin_dialog_msg_v1(client_id,role,actor,body,state) VALUES($1,$2,$3,$4,$5)",client_id,role,actor,body,state)
+
+    async def known(self,con,cid):
+        if await con.fetchval("SELECT 1 FROM admin_dialog_v1 WHERE client_id=$1",cid):
+            return True
+        # Prior notifications identify a real conversation, but do not prove an account identity.
+        if await con.fetchval("SELECT to_regclass('public.admin_support_alerts') IS NOT NULL"):
+            return bool(await con.fetchval("SELECT 1 FROM admin_support_alerts WHERE client_id=$1 LIMIT 1",cid))
+        return False
+
+    def online(self,cid):
+        return cid in self.connections()
+
+    def current_email(self,cid):
+        return self.verified(cid,(self.connections().get(cid) or {}).get("email"))
+
+def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id):
+    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id)
+    def err(message,status=400):
+        return JSONResponse({"ok":False,"error":message},status_code=status)
+    def denied():
+        return err("Войдите в админку",401)
+    def unavailable():
+        return err("Диалоги временно недоступны",503)
+
+    @app.get("/api/admin/dialogs")
+    async def dialogs(request:Request,q:str="",stage:str="",page:int=1):
+        if not check_admin(request): return denied()
+        q=q.strip().lower()[:120]
+        if stage not in ("","open","resolved"): return err("Фильтр")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                # Include prior notification history without copying customer messages.
+                old=await con.fetchval("SELECT to_regclass('public.admin_support_alerts') IS NOT NULL")
+                source="""SELECT client_id,verified_email,stage,updated_at FROM admin_dialog_v1"""
+                if old:
+                    source+=""" UNION ALL SELECT a.client_id,NULL,'open',MAX(a.created_at)
+                        FROM admin_support_alerts a WHERE NOT EXISTS (SELECT 1 FROM admin_dialog_v1 d WHERE d.client_id=a.client_id)
+                        GROUP BY a.client_id"""
+                where="""($1='' OR position($1 in lower(client_id))>0 OR position($1 in lower(COALESCE(verified_email,'')))>0) AND ($2='' OR stage=$2)"""
+                count=await con.fetchval("SELECT COUNT(*) FROM ("+source+") s WHERE "+where,q,stage,timeout=5)
+                page=min(max(1,page),max(1,(count+29)//30))
+                rows=await con.fetch("""SELECT s.*,m.role,m.preview,m.media FROM (SELECT * FROM ("""+source+""") x WHERE """+where+"""
+                    ORDER BY updated_at DESC,client_id LIMIT 30 OFFSET $3) s LEFT JOIN LATERAL
+                    (SELECT role,CASE WHEN body LIKE 'data:%' THEN NULL ELSE left(body,120) END AS preview,
+                     body LIKE 'data:%' AS media FROM admin_dialog_msg_v1 WHERE client_id=s.client_id ORDER BY id DESC LIMIT 1) m ON TRUE
+                     ORDER BY s.updated_at DESC,s.client_id""",q,stage,(page-1)*30,timeout=5)
+            return {"ok":True,"page":page,"limit":30,"total":count,"items":[{"client_id":r["client_id"],"email":service.current_email(r["client_id"]) or r["verified_email"],"stage":r["stage"],"online":service.online(r["client_id"]),"at":r["updated_at"].isoformat(),"preview":r["preview"],"media":r["media"],"role":r["role"]} for r in rows]}
+        except Exception:
+            return unavailable()
+
+    @app.get("/api/admin/dialogs/detail")
+    async def detail(request:Request,client_id:str,before:int=0,after:int=0):
+        if not check_admin(request): return denied()
+        if not valid_cid(client_id) or not 0<=before<=9223372036854775807 or not 0<=after<=9223372036854775807 or (before and after): return err("Идентификатор или курсор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                if not await service.known(con,client_id): return err("Диалог не найден",404)
+                d=await con.fetchrow("SELECT * FROM admin_dialog_v1 WHERE client_id=$1",client_id)
+                email=service.current_email(client_id) or (d["verified_email"] if d else None)
+                email=service.verified(client_id,email)
+                order="ASC" if after else "DESC"
+                rows=await con.fetch("SELECT "+MSG_COLS+" FROM admin_dialog_msg_v1 WHERE client_id=$1 AND ($2::bigint=0 OR id<$2) AND ($3::bigint=0 OR id>$3) ORDER BY id "+order+" LIMIT 51",client_id,before,after,timeout=5)
+                profile=None
+                if email:
+                    u=await con.fetchrow("""SELECT email,nick,credits,created_at,last_login,blocked,
+                        (SELECT COALESCE(SUM(amount_rub),0) FROM payments p WHERE p.email=u.email) AS paid
+                        FROM users u WHERE email=$1""",email,timeout=5)
+                    if u:
+                        profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
+                                 "blocked":bool(u["blocked"]),"registered":u["created_at"].isoformat() if u["created_at"] else None,
+                                 "last_login":u["last_login"].isoformat() if u["last_login"] else None}
+            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":profile,
+                    "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
+                    "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
+                    "more":len(rows)>50,"items":[message_row(r) for r in (rows[:50] if after else list(reversed(rows[:50])))]}
+        except Exception:
+            return unavailable()
+
+    @app.get("/api/admin/dialogs/history")
+    async def history(request:Request,client_id:str,before:int=0):
+        if not check_admin(request): return denied()
+        if not valid_cid(client_id) or not 0<=before<=9223372036854775807: return err("Курсор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                if not await service.known(con,client_id): return err("Диалог не найден",404)
+                rows=await con.fetch("""SELECT id,role,CASE WHEN payload LIKE 'data:%' THEN NULL ELSE left(payload,4000) END AS text,
+                    payload LIKE 'data:%' AS media,created_at FROM support_msgs WHERE client_id=$1 AND ($2::bigint=0 OR id<$2)
+                    ORDER BY id DESC LIMIT 51""",client_id,before,timeout=5)
+            return {"ok":True,"more":len(rows)>50,"items":[{"id":r["id"],"role":r["role"],"text":r["text"],"media":r["media"],"at":r["created_at"].isoformat()} for r in reversed(rows[:50])]}
+        except Exception:
+            return unavailable()
+
+    @app.get("/api/admin/dialogs/media")
+    async def media(request:Request,client_id:str,id:int):
+        if not check_admin(request): return denied()
+        if not valid_cid(client_id) or not 0<id<=9223372036854775807: return err("Идентификатор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                value=await con.fetchval("SELECT body FROM admin_dialog_msg_v1 WHERE client_id=$1 AND id=$2",client_id,id)
+            if not value or not MEDIA.fullmatch(value): return err("Вложение недоступно",404)
+            return {"ok":True,"data":value}
+        except Exception:
+            return unavailable()
+
+    @app.post("/api/admin/dialogs/send")
+    async def send(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            cid=data.get("client_id")
+            ident=uuid.UUID(str(data.get("request_id")))
+            body=payload(data.get("body"))
+            if not valid_cid(cid): raise ValueError()
+        except (ValueError,TypeError,AttributeError):
+            return err("Сообщение не принято")
+        if not service.db_ready(): return unavailable()
+        actor=getattr(request.state,"admin_actor","owner")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                async with con.transaction():
+                    if not await service.known(con,cid): return err("Диалог не найден",404)
+                    await con.execute("""INSERT INTO admin_dialog_v1(client_id,verified_email) VALUES($1,$2)
+                        ON CONFLICT(client_id) DO UPDATE SET verified_email=COALESCE(EXCLUDED.verified_email,admin_dialog_v1.verified_email),updated_at=now()""",cid,service.current_email(cid))
+                    d=await con.fetchrow("SELECT stage FROM admin_dialog_v1 WHERE client_id=$1 FOR UPDATE",cid)
+                    if d["stage"]=="resolved": return err("Сначала откройте диалог повторно",409)
+                    row=await con.fetchrow("""INSERT INTO admin_dialog_msg_v1(client_id,request_id,role,actor,body,state)
+                        VALUES($1,$2,'operator',$3,$4,'pending') ON CONFLICT(request_id) DO NOTHING RETURNING id""",cid,ident,actor,body)
+                    if row is None:
+                        old=await con.fetchrow("SELECT id,client_id,body,state FROM admin_dialog_msg_v1 WHERE request_id=$1",ident)
+                        if old["client_id"]!=cid or old["body"]!=body: return err("Идентификатор уже использован",409)
+                        return {"ok":True,"id":old["id"],"state":old["state"],"replayed":True}
+                    msg_id=row["id"]
+            # Use exactly the existing Telegram-to-client bridge. Do not send to Telegram again.
+            # No automatic retry: a crash between delivery and update has ambiguous outcome.
+            try:
+                online=await service.deliver(cid,body)
+                state="socket" if online else "stored"
+            except Exception:
+                state="unknown"
+            async with pool.acquire(timeout=3) as con:
+                await con.execute("UPDATE admin_dialog_msg_v1 SET state=$2 WHERE id=$1",msg_id,state)
+            return {"ok":True,"id":msg_id,"state":state}
+        except Exception:
+            return unavailable()
+
+    @app.post("/api/admin/dialogs/workflow")
+    async def workflow(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            cid=data.get("client_id")
+            stage=data.get("stage")
+            note=data.get("note","")
+            place=data.get("reported_place","")
+            version=data.get("version")
+            if not valid_cid(cid) or stage not in ("open","resolved") or not isinstance(note,str) or len(note)>4000 or not isinstance(place,str) or len(place)>160 or type(version) is not int or not 0<=version<2147483647: raise ValueError()
+        except (ValueError,TypeError,AttributeError):
+            return err("Проверьте статус, заметку и местоположение")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                async with con.transaction():
+                    if not await service.known(con,cid): return err("Диалог не найден",404)
+                    await con.execute("INSERT INTO admin_dialog_v1(client_id,verified_email) VALUES($1,$2) ON CONFLICT DO NOTHING",cid,service.current_email(cid))
+                    row=await con.fetchrow("""UPDATE admin_dialog_v1 SET stage=$2,note=$3,reported_place=$4,version=version+1,updated_at=now()
+                        WHERE client_id=$1 AND version=$5 RETURNING version""",cid,stage,note.strip(),place.strip(),version)
+            if not row:return err("Карточка изменена другим оператором. Обновите её.",409)
+            return {"ok":True,"version":row["version"]}
+        except Exception:
+            return unavailable()
+    return service
