@@ -123,3 +123,18 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reply["ok"])
         self.assertTrue(any(x["id"]==reply["id"] for x in (await self.client.get(p+"/replies")).json()["items"]))
         self.assertTrue((await self.client.post(p+"/replies/delete",json={"id":reply["id"]})).json()["ok"])
+
+    async def test_close_live_existing_protocol(self):
+        from unittest.mock import AsyncMock
+        await self.service.capture("acc_test1","question",email="ci@example.test")
+        ws=AsyncMock()
+        self.connections["acc_test1"]["ws"]=ws
+        p="/api/admin/dialogs/close-live"
+        self.assertTrue((await self.client.post(p,json={"client_id":"acc_test1"})).json()["ok"])
+        ws.send_text.assert_awaited_once_with("SYSTEM_CLOSE_DIALOG")
+        ws.close.assert_awaited_once()
+        self.assertNotIn("acc_test1",self.connections)
+        self.assertEqual((await self.client.post(p,json={"client_id":"acc_test1"})).status_code,409)
+        r=(await self.client.get("/api/admin/dialogs/detail",params={"client_id":"acc_test1","profile":"false"})).json()
+        self.assertIsNone(r["profile"])
+        self.assertEqual(r["items"][0]["text"],"question")
