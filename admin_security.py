@@ -7,6 +7,7 @@ import secrets
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from admin_staff import SCHEMA as STAFF_SCHEMA, permitted, install_staff
 
 log = logging.getLogger("admin_security")
 TTL = 12 * 3600
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS admin_action_log_v1 (
     http_status INTEGER NOT NULL
 );
 """
-PUBLIC = {"/api/admin/code", "/api/admin/login"}
+PUBLIC = {"/api/admin/code", "/api/admin/login", "/api/admin/staff/login"}
 # Legacy migration endpoint verifies its own TEMPLATES_KEY; preserve its established contract.
 LEGACY_KEY_AUTH = {"/api/admin/import-users"}
 
@@ -69,7 +70,7 @@ class AdminSecurity:
             async with self.lock:
                 if self.ready_pool is not pool:
                     async with pool.acquire(timeout=3) as con:
-                        await con.execute(SCHEMA, timeout=5)
+                        await con.execute(SCHEMA + STAFF_SCHEMA, timeout=5)
                     self.ready_pool = pool
         return pool
 
@@ -95,13 +96,19 @@ class AdminSecurity:
             return None
         pool = await self.pool()
         async with pool.acquire(timeout=3) as con:
-            return await con.fetchval("SELECT token_hash FROM admin_sessions_v1 WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()", digest, timeout=3)
+            row = await con.fetchrow("""SELECT s.token_hash,s.staff_login,a.role FROM admin_sessions_v1 s
+                LEFT JOIN admin_staff_v1 a ON a.login=s.staff_login
+                WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+                AND (s.staff_login IS NULL OR a.enabled)""", digest, timeout=3)
+            if not row:
+                return None
+            return digest if row["staff_login"] is None else {"digest":digest,"role":row["role"],"actor":row["staff_login"]}
 
     async def record(self, digest, path, status, result):
         try:
             pool = await self.pool()
             async with pool.acquire(timeout=2) as con:
-                await con.execute("INSERT INTO admin_action_log_v1(session_ref,action,outcome,http_status) VALUES($1,$2,$3,$4)", digest[:16], path[:200], result, status, timeout=2)
+                await con.execute("INSERT INTO admin_action_log_v1(session_ref,action,outcome,http_status,actor) VALUES($1,$2,$3,$4,COALESCE((SELECT staff_login FROM admin_sessions_v1 WHERE token_hash=$5),'owner'))", digest[:16], path[:200], result, status, digest, timeout=2)
         except Exception:
             log.warning("Admin operation audit write failed")
 
@@ -129,7 +136,13 @@ class AdminSecurityMiddleware:
             return await JSONResponse({"ok": False, "error": "Не удалось проверить сессию. База временно недоступна."}, status_code=503)(scope, receive, send)
         if not digest:
             return await JSONResponse({"ok": False, "error": "Войдите в админку заново"}, status_code=401)(scope, receive, send)
+        principal = digest if isinstance(digest,dict) else {"digest":digest,"role":"owner","actor":"owner"}
+        if not permitted(principal["role"],method,path):
+            return await JSONResponse({"ok":False,"error":"Недостаточно прав"},status_code=403)(scope,receive,send)
+        digest=principal["digest"]
         scope.setdefault("state", {})["admin_session"] = digest
+        scope["state"]["admin_role"]=principal["role"]
+        scope["state"]["admin_actor"]=principal["actor"]
         if method not in ("POST", "PUT", "PATCH", "DELETE"):
             return await self.app(scope, receive, send)
 
@@ -192,10 +205,10 @@ def install(app, pool_getter):
         try:
             pool = await security.pool()
             async with pool.acquire(timeout=3) as con:
-                rows = await con.fetch("SELECT token_hash,created_at,expires_at FROM admin_sessions_v1 WHERE revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100", timeout=3)
+                rows = await con.fetch("SELECT token_hash,created_at,expires_at,staff_login FROM admin_sessions_v1 WHERE revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100", timeout=3)
             return {"ok": True, "items": [
                 {"id": r["token_hash"], "created": r["created_at"].isoformat(),
-                 "expires": r["expires_at"].isoformat(), "current": r["token_hash"] == active_session(request)} for r in rows]}
+                 "expires": r["expires_at"].isoformat(), "actor":r["staff_login"] or "owner", "current": r["token_hash"] == active_session(request)} for r in rows]}
         except Exception:
             return unavailable()
 
@@ -219,10 +232,11 @@ def install(app, pool_getter):
         try:
             pool = await security.pool()
             async with pool.acquire(timeout=3) as con:
-                rows = await con.fetch("SELECT id,created_at,session_ref,action,outcome,http_status FROM admin_action_log_v1 WHERE ($1<=0 OR id<$1) ORDER BY id DESC LIMIT 51", before, timeout=3)
+                rows = await con.fetch("SELECT id,created_at,session_ref,action,outcome,http_status,actor FROM admin_action_log_v1 WHERE ($1::bigint<=0 OR id<$1) ORDER BY id DESC LIMIT 51", before, timeout=3)
             return {"ok": True, "more": len(rows)>50, "items": [
-                {"id":r["id"],"at":r["created_at"].isoformat(),"session":r["session_ref"],"action":r["action"],"outcome":r["outcome"],"status":r["http_status"]} for r in rows[:50]]}
+                {"id":r["id"],"at":r["created_at"].isoformat(),"session":r["session_ref"],"actor":r["actor"],"action":r["action"],"outcome":r["outcome"],"status":r["http_status"]} for r in rows[:50]]}
         except Exception:
             return unavailable()
 
+    install_staff(app, security)
     return security
