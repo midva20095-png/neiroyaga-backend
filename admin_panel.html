@@ -218,7 +218,9 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     support: 'Входящие обращения, уведомления и подключённые устройства.',
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
-    security: 'Активные сессии владельца, выход с других устройств и журнал операций.'
+    security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
+    expenses: 'Учёт оплаченных расходов и разница с зарегистрированными поступлениями.',
+    costs: 'Расчёт экономики модели на основе введённых вами затрат и курса кредита.'
   };
   var CAT = { chat: '💬 Чат', image: '🎨 Картинки', template: '✨ Шаблоны', video: '🎬 Видео', audio: '🎵 Музыка', storage: '💾 Хранилище', other: '• Прочее' };
   var SIZES = [['1:1', 'Квадрат'], ['4:5', 'Пост'], ['3:4', 'Портрет'], ['9:16', 'Сторис'], ['4:3', 'Альбом'], ['16:9', 'Широкий']];
@@ -296,7 +298,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function main() {
     if (location.hash === '#support') S.tab = 'support';
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -328,7 +330,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -679,7 +681,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     return '<div class="admin-actions"><span class="dim">Найдено: '+n(r.total)+' · Страница '+p+' из '+max+'</span><button class="ghost" id="pgPrev"'+(p<=1?' disabled':'')+'>← Назад</button><button class="ghost" id="pgNext"'+(p>=max?' disabled':'')+'>Далее →</button></div>';
   }
   function users() {
-    view('<h2 class="admin-head">Клиенты сайта</h2><div class="card"><div class="row"><input class="in" id="q" aria-label="Поиск клиента" placeholder="Поиск по почте или нику" value="'+esc(S.q)+'"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
+    view('<h2 class="admin-head">Клиенты сайта</h2><div class="card" id="followups"><p class="dim">Загрузка задач…</p></div><div class="card"><div class="row"><input class="in" id="q" aria-label="Поиск клиента" placeholder="Поиск по почте или нику" value="'+esc(S.q)+'"><button class="btn" id="go">Найти</button></div></div><div id="list"><p class="dim">Загружаю…</p></div>');
     var seq=0, target=document.getElementById('list');
     var run=function(page){
       var call=++seq;S.q=document.getElementById('q').value.trim();
@@ -695,7 +697,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     };
     document.getElementById('go').onclick=function(){run(1);};
     document.getElementById('q').onkeydown=function(e){if(e.key==='Enter')run(1);};
-    run(S.userPage||1);
+    run(S.userPage||1);loadFollowups();
   }
   function csvCell(value){
     var v=String(value==null?'':value);
@@ -759,6 +761,88 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     }
     loadSessions();loadAudit(0);
   }
+  var crmStages={new:'Новый',active:'В работе',followup:'Связаться повторно',resolved:'Завершено'};
+  function rub(v){return Number(v).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:4})+' ₽';}
+  function stageOptions(value){return Object.keys(crmStages).map(function(k){return '<option value="'+k+'"'+(k===value?' selected':'')+'>'+crmStages[k]+'</option>';}).join('');}
+  async function loadFollowups(){
+    var box=document.getElementById('followups');if(!box)return;
+    try{
+      var r=await api('/api/admin/crm/followups');if(!r.ok)throw Error(r.error);
+      if(!box.isConnected)return;
+      box.innerHTML='<h3>Задачи по клиентам на сегодня и просроченные</h3><p class="dim">До 100 ближайших задач по московскому времени.</p>'+
+        (r.items.length?r.items.map(function(x){return '<div class="admin-device"><div><b>'+esc(x.nick||x.email)+'</b><br><span class="dim">'+esc(x.follow_up)+' · '+esc(crmStages[x.stage]||x.stage)+'</span></div><button class="ghost" data-u="'+esc(x.email)+'">Карточка</button></div>';}).join(''):'<p class="dim">Нет задач на сегодня.</p>');
+      bindUsers();
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить задачи';}
+  }
+  async function loadCrm(email){
+    var box=document.getElementById('crmProfile');if(!box)return;
+    try{
+      var r=await api('/api/admin/crm?email='+encodeURIComponent(email));if(!r.ok)throw Error(r.error);
+      if(!box.isConnected||S.user!==email)return;
+      var p=r.profile,t=r.stats;
+      box.innerHTML='<h3>CRM · Работа с клиентом</h3><p class="admin-help">Внутренние заметки и статус, не видны клиенту. Не вносите пароли, данные карт и другие секреты.</p>'+
+        '<div class="grid"><div class="kpi"><small>Операций списания</small><b>'+n(t.spend_ops)+'</b></div><div class="kpi"><small>Списано кредитов</small><b>'+n(t.spent)+'</b></div><div class="kpi"><small>Возвращено кредитов</small><b>'+n(t.refunded)+'</b></div><div class="kpi"><small>Ручные изменения (нетто)</small><b>'+n(t.admin_delta)+'</b></div></div>'+
+        '<p class="dim">Оплат: '+n(t.payments)+' · Последняя: '+esc(dt(t.last_payment))+'. Операции списания не равны числу успешных генераций.</p>'+
+        '<div class="two"><label>Статус<select class="in" id="crmStage">'+stageOptions(p.stage)+'</select></label><label>Дата следующего контакта<input class="in" type="date" id="crmFollow" value="'+esc(p.follow_up)+'"></label></div>'+
+        '<label>Внутренняя заметка<textarea class="in" rows="5" maxlength="4000" id="crmNotes">'+esc(p.notes)+'</textarea></label><div class="admin-actions"><button class="btn" id="crmSave">Сохранить карточку</button><span id="crmResult" role="status" class="dim">'+(p.updated_at?'Обновлено: '+esc(dt(p.updated_at)):'Новая карточка')+'</span></div>';
+      document.getElementById('crmSave').onclick=async function(){var b=this,status=document.getElementById('crmResult');b.disabled=true;try{
+        var x=await api('/api/admin/crm',{email:email,stage:document.getElementById('crmStage').value,follow_up:document.getElementById('crmFollow').value,notes:document.getElementById('crmNotes').value,version:p.version});
+        if(!x.ok)throw Error(x.error);p=x.profile;status.textContent='Сохранено: '+dt(p.updated_at);
+      }catch(e){status.textContent=e.message||'Не удалось сохранить';}finally{b.disabled=false;}};
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить CRM';}
+  }
+  var expenseCats={ai:'ИИ-провайдеры',hosting:'Хостинг и инфраструктура',payment_fee:'Комиссии платежей',refund:'Денежные возвраты',marketing:'Маркетинг',tax:'Налоги',other:'Прочее'};
+  function moscowDate(offset){var d=new Date(Date.now()+offset*86400000);return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}
+  function expensesPage(){
+    view('<h2 class="admin-head">Расходы и финансовый результат</h2><p class="admin-sub">Поступления — из реестра сайта; расходы — только внесённые по документам. Разница не является полной бухгалтерской прибылью. Не включайте пополнение счёта провайдера и списание с него дважды.</p>'+
+      '<div class="card"><h3>Период (МСК)</h3><div class="row"><label>С<input class="in" type="date" id="expenseStart" value="'+esc(S.expenseStart||moscowDate(-29))+'"></label><label>По<input class="in" type="date" id="expenseEnd" value="'+esc(S.expenseEnd||moscowDate(0))+'"></label><button class="ghost" id="expenseSearch">Показать</button></div></div><div id="expenseTotals"></div>'+
+      '<div class="card"><h3>Добавить подтверждённый расход</h3><div class="two"><label>Дата оплаты<input class="in" type="date" id="expenseDate" value="'+esc(moscowDate(0))+'"></label><label>Категория<select class="in" id="expenseCat">'+Object.keys(expenseCats).map(function(k){return '<option value="'+k+'">'+expenseCats[k]+'</option>';}).join('')+'</select></label><label>Сумма в рублях<input class="in" type="number" min=".01" step=".01" id="expenseAmount"></label><label>Описание<input class="in" maxlength="240" id="expenseDescription"></label></div><label>Документ / источник суммы<input class="in" maxlength="240" id="expenseSource" placeholder="Например, номер счёта и дата"></label><div class="admin-actions"><button class="btn" id="expenseSave">Записать расход</button><span class="dim" id="expenseMessage" role="status"></span></div></div><div id="expenseList"></div>');
+    var list=document.getElementById('expenseList'), totals=document.getElementById('expenseTotals'), seq=0, pending=null;
+    async function load(page){
+      var call=++seq;S.expenseStart=document.getElementById('expenseStart').value;S.expenseEnd=document.getElementById('expenseEnd').value;
+      list.innerHTML='<p class="dim">Загрузка…</p>';totals.innerHTML='';
+      try{
+        var r=await api('/api/admin/expenses?start='+encodeURIComponent(S.expenseStart)+'&end='+encodeURIComponent(S.expenseEnd)+'&page='+(page||1));
+        if(call!==seq||!list.isConnected)return;if(!r.ok)throw Error(r.error);
+        totals.innerHTML='<div class="grid"><div class="kpi"><small>Зарегистрированные оплаты</small><b>'+rub(r.income_rub)+'</b><small>'+n(r.payment_count)+' платежей</small></div><div class="kpi"><small>Внесённые расходы</small><b>'+rub(r.expense_rub)+'</b><small>'+n(r.expense_count)+' записей</small></div><div class="kpi"><small>Разница по внесённым данным</small><b>'+rub(r.recorded_difference_rub)+'</b></div></div>';
+        list.innerHTML=pages(r)+'<div class="card tbl"><table class="admin-table"><tr><th>Дата</th><th>Категория</th><th>Сумма</th><th>Документ и описание</th><th>Статус</th></tr>'+
+          (r.items.map(function(x){return '<tr><td>'+esc(x.paid_on)+'</td><td>'+esc(expenseCats[x.category]||x.category)+'</td><td>'+rub(x.amount_rub)+'</td><td>'+esc(x.description)+'<br><span class="dim">'+esc(x.source_ref)+'</span></td><td>'+(x.voided?'Отменено: '+esc(x.void_reason||''):'<button class="ghost danger" data-void="'+esc(x.id)+'">Отменить запись</button>')+'</td></tr>';}).join('')||'<tr><td colspan="5" class="dim">Расходы не внесены.</td></tr>')+'</table></div>';
+        document.getElementById('pgPrev').onclick=function(){load(r.page-1);};document.getElementById('pgNext').onclick=function(){load(r.page+1);};
+        list.querySelectorAll('[data-void]').forEach(function(b){b.onclick=async function(){var reason=prompt('Причина отмены записи:');if(!reason||!reason.trim())return;b.disabled=true;try{var x=await api('/api/admin/expenses/void',{id:b.dataset.void,reason:reason.trim()});if(!x.ok)throw Error(x.error);await load(r.page);}catch(e){toast(e.message||'Ошибка');b.disabled=false;}};});
+      }catch(e){if(list.isConnected&&call===seq)list.textContent=e.message||'Не удалось загрузить расходы';}
+    }
+    document.getElementById('expenseSearch').onclick=function(){load(1);};
+    document.getElementById('expenseSave').onclick=async function(){
+      var b=this,msg=document.getElementById('expenseMessage'),data={paid_on:document.getElementById('expenseDate').value,category:document.getElementById('expenseCat').value,amount_rub:document.getElementById('expenseAmount').value,description:document.getElementById('expenseDescription').value,source_ref:document.getElementById('expenseSource').value};
+      if(!data.paid_on||!data.amount_rub||!data.description.trim()||!data.source_ref.trim()){msg.textContent='Заполните все поля';return;}
+      var fingerprint=JSON.stringify(data);
+      if(!pending||pending.fingerprint!==fingerprint)pending={fingerprint:fingerprint,id:crypto.randomUUID()};
+      data.id=pending.id;b.disabled=true;
+      try{var r=await api('/api/admin/expenses',data);if(!r.ok)throw Error(r.error);pending=null;msg.textContent='Расход записан';document.getElementById('expenseAmount').value='';document.getElementById('expenseDescription').value='';document.getElementById('expenseSource').value='';await load(1);}catch(e){msg.textContent=e.message||'Ошибка. Повторите сохранение без изменения полей.';}finally{b.disabled=false;}
+    };load(1);
+  }
+  function costsPage(){
+    view('<h2 class="admin-head">Себестоимость ИИ-моделей</h2><p class="admin-sub">Сценарный расчёт на один базовый запуск. Цена модели в кредитах берётся из текущих настроек сайта. Введите подтверждённую стоимость единицы и предполагаемую рублёвую стоимость кредита. Это не фактическая маржа: цена зависит от параметров, бесплатных кредитов, комиссий и реального потребления.</p><div class="card"><label>Поиск модели<input class="in" id="costSearch" placeholder="Модель или провайдер"></label></div><div id="costRows" class="card">Загрузка…</div>');
+    var box=document.getElementById('costRows'),search=document.getElementById('costSearch'),items=[];
+    function draw(){
+      var q=search.value.trim().toLowerCase(),filtered=items.filter(function(x){return (x.name+' '+x.id+' '+x.source).toLowerCase().includes(q);});
+      box.innerHTML=filtered.map(function(x,i){
+        var c=x.cost;
+        return '<div class="card" data-cost="'+esc(x.id)+'"><h3>'+esc(x.name)+' <span class="tag">'+esc(x.source)+'</span></h3><p class="dim">Базовая цена: '+n(x.credits)+' кр. · '+esc(x.id)+'</p><div class="two"><label>Себестоимость, ₽<input class="in costAmount" type="number" min="0" step=".0001" value="'+esc(c?c.cost_rub:'')+'"></label><label>Допущение ₽ / кредит<input class="in costRate" type="number" min="0" step=".0001" value="'+esc(c?c.rub_per_credit:'')+'"></label></div><label>Источник / параметры расчёта<input class="in costBasis" maxlength="400" value="'+esc(c?c.basis:'')+'"></label><p class="dim costPreview">'+(c?'Сохранённый сценарий: '+rub(c.estimated_revenue_rub)+' − '+rub(c.cost_rub)+' = '+rub(c.estimated_contribution_rub):'Сценарий не задан')+'</p><button class="ghost costSave">Сохранить сценарий</button><span class="dim costMessage" role="status"></span></div>';
+      }).join('')||'<p class="dim">Модели не найдены.</p>';
+      box.querySelectorAll('[data-cost]').forEach(function(card){
+        var x=items.find(function(y){return y.id===card.dataset.cost;}),a=card.querySelector('.costAmount'),rate=card.querySelector('.costRate'),basis=card.querySelector('.costBasis'),preview=card.querySelector('.costPreview'),b=card.querySelector('.costSave'),msg=card.querySelector('.costMessage');
+        function calculate(){if(a.value===''||rate.value===''||Number(a.value)<0||Number(rate.value)<0){preview.textContent='Введите обе суммы';return;}var income=Number(rate.value)*Number(x.credits);preview.textContent='Расчёт: '+rub(income)+' − '+rub(a.value)+' = '+rub(income-Number(a.value));}
+        a.oninput=calculate;rate.oninput=calculate;
+        b.onclick=async function(){if(a.value===''||rate.value===''||!basis.value.trim()){msg.textContent=' Заполните поля';return;}b.disabled=true;try{
+          var r=await api('/api/admin/model-costs',{id:x.id,cost_rub:a.value,rub_per_credit:rate.value,basis:basis.value});if(!r.ok)throw Error(r.error);
+          x.cost={cost_rub:Number(a.value),rub_per_credit:Number(rate.value),basis:basis.value,estimated_revenue_rub:Number(rate.value)*x.credits,estimated_contribution_rub:Number(rate.value)*x.credits-Number(a.value)};msg.textContent=' Сохранено';calculate();
+        }catch(e){msg.textContent=' '+(e.message||'Ошибка');}finally{b.disabled=false;}};
+      });
+    }
+    search.oninput=draw;
+    api('/api/admin/model-costs').then(function(r){if(!box.isConnected)return;if(!r.ok)throw Error(r.error);items=r.items;draw();}).catch(function(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить модели';});
+  }
   function bindUsers() {
     document.querySelectorAll('[data-u]').forEach(function (tr) { tr.onclick = function () { S.user = tr.getAttribute('data-u'); show(); window.scrollTo(0, 0); }; });
   }
@@ -773,18 +857,20 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         '<div class="grid" style="margin:0"><div class="kpi hot"><small>Баланс</small><b>' + n(r.credits) + ' кр.</b></div><div class="kpi"><small>Оплатил всего</small><b>' + n(r.paid) + ' ₽</b></div>' +
         '<div class="kpi"><small>Регистрация</small><b style="font-size:15px">' + esc(r.created) + '</b><small>вход: ' + esc(r.last || '—') + '</small></div>' +
         '<div class="kpi"><small>Работ / рефералов</small><b>' + r.works + ' / ' + r.invited + '</b><small>код: ' + esc(r.ref_code || '—') + (r.ref_by ? ' · пригласил ' + esc(r.ref_by.inviter) : '') + '</small></div></div></div>';
+      h += '<div class="card" id="crmProfile"><p class="dim">Загрузка CRM…</p></div>';
       h += '<div class="two"><div class="card"><h3>💰 Начислить или списать кредиты</h3><div class="row"><input class="in" id="cd" type="number" placeholder="Например 100 или -50" style="max-width:190px"><input class="in" id="cr" placeholder="Причина (видна клиенту)"></div>' +
         '<div class="row" style="margin-top:8px"><button class="btn" id="cgo">Применить</button><span class="dim" style="font-size:12.5px">Причина появится в истории клиента</span></div></div>' +
         '<div class="card"><h3>👑 VIP, 🔑 пароль и 🚫 чёрный список</h3><div class="row"><button class="ghost" data-vip="30">VIP +30 дней</button><button class="ghost" data-vip="365">VIP +1 год</button><button class="ghost danger" data-vip="0">Снять VIP</button></div>' +
         '<div class="row" style="margin-top:10px"><button class="ghost" id="pw">Задать новый пароль</button><button class="ghost' + (r.blocked ? '' : ' danger') + '" id="ban">' + (r.blocked ? 'Убрать из ЧС' : 'В чёрный список') + '</button></div><div id="pwbox"></div></div></div>';
       h += '<div class="card"><h3>🏷 Метка и место в ленте</h3><p class="dim" style="margin-top:0">Подпись показывается под аватаром. Закреплённый аккаунт всегда первый в кружках ленты.</p><div class="row"><input class="in" id="mk" maxlength="48" placeholder="Например: НейроЯга AI Поддержка" value="' + esc(r.mark || '') + '"></div>' +
         '<div class="row" style="margin-top:8px"><label class="dim"><input type="checkbox" id="pin"' + (r.pin ? ' checked' : '') + '> Всегда на виду в ленте</label><button class="btn" id="mgo">Сохранить</button></div></div>';
-      h += '<div class="card"><h3>Платежи</h3><div class="tbl"><table><tr><th>Когда</th><th>Сумма</th><th>Кредитов</th><th>ID платежа</th></tr>' +
+      h += '<div class="card"><h3>Платежи (последние 50)</h3><div class="tbl"><table><tr><th>Когда</th><th>Сумма</th><th>Кредитов</th><th>ID платежа</th></tr>' +
         (r.payments.map(function (p) { return '<tr><td>' + esc(p.at) + '</td><td class="p">' + n(p.rub) + ' ₽</td><td>' + n(p.credits) + '</td><td class="dim" style="font-size:12px">' + esc(p.id) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="dim">Платежей нет</td></tr>') + '</table></div></div>';
       h += '<div class="card"><h3>История операций (последние 100)</h3><div class="tbl"><table><tr><th>Когда</th><th>Операция</th><th>Сумма</th><th>Остаток</th></tr>' +
         (r.history.map(function (t) { return '<tr><td>' + esc(t.at) + '</td><td>' + esc(t.kind) + (t.note ? '<br><span class="dim" style="font-size:12.5px">' + esc(t.note) + '</span>' : '') + '</td><td class="' + (t.delta >= 0 ? 'p' : 'm') + '">' + (t.delta > 0 ? '+' : '') + n(t.delta) + '</td><td>' + n(t.balance) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="dim">Операций нет</td></tr>') + '</table></div></div>';
       view(h);
       document.getElementById('back').onclick = function () { S.user = null; show(); };
+      loadCrm(email);
       document.getElementById('cgo').onclick = function () {
         var d = parseInt(document.getElementById('cd').value, 10), reason = document.getElementById('cr').value.trim();
         if (!d) { toast('Укажите количество кредитов'); return; }
