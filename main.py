@@ -1570,7 +1570,16 @@ async def support_ws(websocket: WebSocket, client_id: str):
                 await _support_save(client_id, "user", data)
                 # Independent operator journal; no change to Telegram forwarding.
                 try:
-                    await asyncio.wait_for(_admin_operator.capture(client_id, data, email=acc_email), timeout=1.5)
+                    c = support_conns.get(client_id)
+                    geo = None
+                    if c and c.get("ws") is websocket and _admin_geoip.path:
+                        if not c.get("geo_attempted"):
+                            c["geo_attempted"] = True
+                            try:
+                                geo = await asyncio.wait_for(asyncio.to_thread(_admin_geoip.from_headers, websocket.headers), timeout=.5)
+                            except Exception:
+                                pass
+                    await asyncio.wait_for(_admin_operator.capture(client_id, data, email=acc_email, geo=geo), timeout=1.5)
                 except Exception:
                     print("Operator journal unavailable; support delivery continues")
                 # Admin-only notification, isolated from live delivery.
@@ -1890,6 +1899,8 @@ async def _admin_load_model_prices():
 _admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows(), _admin_load_model_prices)
 from admin_support import install as _install_admin_support
 _admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
+from admin_geoip import LocalGeoIP
+_admin_geoip = LocalGeoIP()
 from admin_operator import install as _install_admin_operator
 _admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id, deliver_tagged=_support_deliver)
 
