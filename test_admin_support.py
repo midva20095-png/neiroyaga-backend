@@ -59,6 +59,28 @@ class SupportIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await con.fetchval("SELECT COUNT(*) FROM support_case_message_v2"),2)
             self.assertEqual(await con.fetchval("SELECT COUNT(*) FROM support_delivery_outbox_v2"),0)
 
+    async def test_live_history_is_read_only_and_scoped(self):
+        async with self.pool.acquire() as con:
+            await con.execute("""CREATE TABLE IF NOT EXISTS support_msgs(
+                id BIGSERIAL PRIMARY KEY, client_id TEXT NOT NULL, role TEXT NOT NULL,
+                payload TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+                TRUNCATE support_msgs RESTART IDENTITY;
+                INSERT INTO support_msgs(client_id,role,payload) VALUES
+                ('acc_ci','user','hello'),('acc_ci','operator','data:image/png;base64,secret'),
+                ('acc_other','user','unrelated');""")
+        p="/api/admin/support/live-history"
+        self.assertEqual((await self.client.get(p,params={"client_id":"acc_ci"},headers={"x-admin-token":"bad"})).status_code,401)
+        r=(await self.client.get(p,params={"client_id":"acc_ci"})).json()
+        self.assertEqual(len(r["items"]),2)
+        self.assertTrue(r["items"][0]["attachment"])
+        self.assertIsNone(r["items"][0]["text"])
+        self.assertEqual(r["items"][1]["text"],"hello")
+        older=(await self.client.get(p,params={"client_id":"acc_ci","before":r["items"][0]["id"]})).json()
+        self.assertEqual(len(older["items"]),1)
+        self.assertEqual((await self.client.get(p,params={"client_id":"guest_ci"})).json()["items"],[])
+        async with self.pool.acquire() as con:
+            self.assertEqual(await con.fetchval("SELECT COUNT(*) FROM support_msgs"),3)
+
     async def test_cursor_and_missing(self):
         p="/api/admin/support/case/"
         first=(await self.client.get(p+str(self.id))).json()
