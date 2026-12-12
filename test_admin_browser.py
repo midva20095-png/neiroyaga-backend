@@ -19,7 +19,9 @@ def fixture(route,role):
         "/api/admin/me":{"ok":True,"role":role,"actor":"owner" if role=="owner" else "test-employee"},
         "/api/admin/stats":STATS,
         "/api/admin/analytics":ANALYTICS,
-        "/api/admin/alerts":{"ok":True,"unread":3,"items":[]},
+        "/api/admin/alerts":{"ok":True,"unread":3,"items":[{"id":1,"client_id":"acc_ci","kind":"text","at":NOW,"seen":False}]},
+        "/api/admin/support/live-history":{"ok":True,"client_id":"acc_ci","more":False,"items":[{"id":1,"role":"user","text":"Test support message","attachment":False,"at":NOW}]},
+        "/api/admin/push/devices":{"ok":True,"items":[]},
         "/api/admin/system-status":{"ok":True,"backend":True,"database":True,"database_migrated":True,"telegram_configured":True,"support_connections":0,"admin_alerts_available":True,"checked_at":NOW},
         "/api/admin/push/status":{"ok":True,"devices":1,"unread":3,"queued":2,"attempted":1,"key_ready":True,"oldest":NOW},
         "/api/admin/support/cases":{"ok":True,"total":0,"page":1,"limit":30,"items":[]},
@@ -66,6 +68,15 @@ def run(browser):
         context,page,errors=open_page(browser,"owner",width,height)
         expect(page.locator("#reportExport")).to_be_visible()
         expect(page.locator("#topUnread")).to_have_text("3")
+        no_horizontal_overflow(page,width)
+        select(page,"support",width)
+        expect(page.locator("[data-live-client]")).to_be_visible()
+        page.locator("[data-live-client]").click()
+        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
+        page.locator("#reloadAlerts").click()
+        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
+        page.locator("#liveClose").click()
+        expect(page.locator("#liveHistory")).to_be_hidden()
         no_horizontal_overflow(page,width)
         select(page,"system",width)
         expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
