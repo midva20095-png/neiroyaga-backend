@@ -3,7 +3,9 @@ import asyncio
 import base64
 import binascii
 import re
+import time
 import uuid
+import secrets
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -24,6 +26,11 @@ CREATE INDEX IF NOT EXISTS admin_dialog_order_v1 ON admin_dialog_v1(updated_at D
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS assigned_to TEXT NOT NULL DEFAULT '';
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS read_through BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE admin_dialog_msg_v1 ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS admin_dialog_rating_v1 (
+ id BIGSERIAL PRIMARY KEY, client_id TEXT NOT NULL REFERENCES admin_dialog_v1(client_id),
+ score SMALLINT NOT NULL CHECK(score BETWEEN 1 AND 5), created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS admin_dialog_unread_v1 ON admin_dialog_msg_v1(client_id,id) WHERE role='user';
 CREATE TABLE IF NOT EXISTS admin_dialog_reply_v1 (
  id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_by TEXT NOT NULL
@@ -57,17 +64,18 @@ def payload(value):
 
 def message_row(r):
     return {"id":r["id"],"role":r["role"],"actor":r["actor"],"text":r["preview"],
-            "media":r["media"],"state":r["state"],"at":r["created_at"].isoformat()}
+            "media":r["media"],"state":r["state"],"read_at":r["read_at"].isoformat() if r["read_at"] else None,"at":r["created_at"].isoformat()}
 
 MSG_COLS="""id,role,actor,CASE WHEN body LIKE 'data:%' THEN NULL ELSE body END AS preview,
  CASE WHEN body LIKE 'data:image/%' THEN 'photo' WHEN body LIKE 'data:audio/%' THEN 'voice'
- WHEN body LIKE 'data:%' THEN 'other' ELSE NULL END AS media,state,created_at"""
+ WHEN body LIKE 'data:%' THEN 'other' ELSE NULL END AS media,state,read_at,created_at"""
 
 class OperatorChat:
-    def __init__(self,pool_getter,connections,deliver,db_ready,account_id):
+    def __init__(self,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
         self.pool_getter=pool_getter
         self.connections=connections
         self.deliver=deliver
+        self.deliver_tagged=deliver_tagged
         self.db_ready=db_ready
         self.account_id=account_id
         self.ready_pool=None
@@ -101,6 +109,61 @@ class OperatorChat:
                     stage=CASE WHEN $3='user' THEN 'open' ELSE admin_dialog_v1.stage END,updated_at=now()""",client_id,email,role)
                 await con.execute("INSERT INTO admin_dialog_msg_v1(client_id,role,actor,body,state) VALUES($1,$2,$3,$4,$5)",client_id,role,actor,body,state)
 
+    def capability(self,cid):
+        c=self.connections().get(cid) or {}
+        return c.get("operator_v1") is True
+
+    def presence(self,cid):
+        c=self.connections().get(cid) or {}
+        return {"enhanced":c.get("operator_v1") is True,
+                "typing":c.get("typing_until",0)>time.monotonic(),
+                "timezone":c.get("timezone",""),"language":c.get("language","")}
+
+    async def control(self,cid,ws,data):
+        """Only fixed protocol frames, never draft text. Bound to the current socket."""
+        if not data.startswith("SYSTEM_OP_"):
+            return False
+        c=self.connections().get(cid)
+        if not c or c.get("ws") is not ws:
+            return True
+        now=time.monotonic()
+        if data=="SYSTEM_OP_HELLO:1":
+            c["operator_v1"]=True
+            return True
+        if not c.get("operator_v1"):
+            return True
+        if data in ("SYSTEM_OP_TYPING:1","SYSTEM_OP_TYPING:0"):
+            if data.endswith(":0"):
+                c["typing_until"]=0
+            elif now-c.get("last_typing",0)>=2:
+                c["typing_until"]=now+6
+                c["last_typing"]=now
+            return True
+        if data.startswith("SYSTEM_OP_CONTEXT:") and len(data)<=180 and not c.get("context_seen"):
+            parts=data.split(":",1)[1].split("|")
+            if len(parts)==2 and re.fullmatch(r"[A-Za-z0-9_+/\-]{1,80}",parts[0]) and re.fullmatch(r"[A-Za-z0-9\-]{1,35}",parts[1]):
+                c["timezone"],c["language"]=parts
+                c["context_seen"]=True
+            return True
+        if data.startswith("SYSTEM_OP_READ:") and len(data)<=100:
+            parts=data.split(":")
+            if len(parts)!=3 or not parts[1].isdigit():
+                return True
+            ident=int(parts[1])
+            receipts=c.get("operator_receipts",{})
+            expected=receipts.get(ident)
+            if not expected or expected[1]<now or not secrets.compare_digest(expected[0],parts[2]):
+                return True
+            try:
+                pool=await self.pool()
+                async with pool.acquire(timeout=2) as con:
+                    await con.execute("UPDATE admin_dialog_msg_v1 SET read_at=COALESCE(read_at,now()) WHERE client_id=$1 AND id=$2 AND role='operator'",cid,ident,timeout=3)
+                receipts.pop(ident,None)
+            except Exception:
+                pass
+            return True
+        return True
+
     async def known(self,con,cid):
         if await con.fetchval("SELECT 1 FROM admin_dialog_v1 WHERE client_id=$1",cid):
             return True
@@ -115,8 +178,8 @@ class OperatorChat:
     def current_email(self,cid):
         return self.verified(cid,(self.connections().get(cid) or {}).get("email"))
 
-def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id):
-    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id)
+def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
+    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged)
     def err(message,status=400):
         return JSONResponse({"ok":False,"error":message},status_code=status)
     def denied():
@@ -165,6 +228,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
                 email=service.verified(client_id,email)
                 order="ASC" if after else "DESC"
                 rows=await con.fetch("SELECT "+MSG_COLS+" FROM admin_dialog_msg_v1 WHERE client_id=$1 AND ($2::bigint=0 OR id<$2) AND ($3::bigint=0 OR id>$3) ORDER BY id "+order+" LIMIT 51",client_id,before,after,timeout=5)
+                receipts=await con.fetch("SELECT id,read_at FROM admin_dialog_msg_v1 WHERE client_id=$1 AND role='operator' AND read_at IS NOT NULL ORDER BY id DESC LIMIT 100",client_id,timeout=5)
                 account_profile=None
                 if email and profile:
                     u=await con.fetchrow("""SELECT email,nick,credits,created_at,last_login,blocked,
@@ -174,7 +238,8 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
                         account_profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
                                  "blocked":bool(u["blocked"]),"registered":u["created_at"].isoformat() if u["created_at"] else None,
                                  "last_login":u["last_login"].isoformat() if u["last_login"] else None}
-            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,
+            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"presence":service.presence(client_id),
+                    "receipts":[{"id":r["id"],"read_at":r["read_at"].isoformat()} for r in receipts],
                     "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
                     "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
                     "priority":d["priority"] if d else "normal","assigned_to":d["assigned_to"] if d else "",
@@ -242,7 +307,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             # Use exactly the existing Telegram-to-client bridge. Do not send to Telegram again.
             # No automatic retry: a crash between delivery and update has ambiguous outcome.
             try:
-                online=await service.deliver(cid,body)
+                online=await (service.deliver_tagged(cid,body,msg_id) if service.deliver_tagged else service.deliver(cid,body))
                 state="socket" if online else "stored"
             except Exception:
                 state="unknown"
