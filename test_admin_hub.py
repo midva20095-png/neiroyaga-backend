@@ -14,7 +14,7 @@ class AdminHubTest(unittest.TestCase):
         self.assertIn("neirozhiga-ai-telegram-bot-production-7ae5.up.railway.app/admin", hub)
         self.assertIn("Клиенты, кредиты, модели", hub)
         self.assertNotIn("сообщества ВК", hub)
-        self.assertIn("vkdonutassistantbot-production.up.railway.app/admin", hub)
+        self.assertNotIn("vkdonutassistantbot-production.up.railway.app", hub)
         self.assertIn('@app.get("/admins")', server)
         self.assertIn('href="/admins"', (ROOT / "admin_panel.html").read_text(encoding="utf-8"))
         self.assertIn(".nya-model>button,.nya-model>.nya-menu{display:none!important}", chat)

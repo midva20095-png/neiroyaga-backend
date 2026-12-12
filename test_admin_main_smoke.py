@@ -18,8 +18,9 @@ class MainSmoke(unittest.TestCase):
     def test_admin_registration(self):
         self.assertIsNotNone(self.main._admin_security)
         self.assertIsNotNone(self.main._admin_alerts)
-        for p in ("/admin","/admin/app/","/admin/manifest.webmanifest","/admin/sw.js","/admin/icon/192.png"):
+        for p in ("/admin","/admin/app/","/admin/manifest.webmanifest","/admin/sw.js","/admin/icon/192.png","/favicon.ico"):
             self.assertEqual(self.client.get(p).status_code,200,p)
+        self.assertIn("image/png", self.client.get("/favicon.ico").headers.get("content-type",""))
 
     def test_real_admin_routes_default_deny(self):
         for route in self.main.app.routes:

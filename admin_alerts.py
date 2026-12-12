@@ -310,6 +310,10 @@ def install(app, check_admin, pool_getter, admin_page):
             return Response(status_code=404)
         return Response(icon_png(size), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
+    @app.get("/favicon.ico")
+    async def favicon():
+        return Response(icon_png(192), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
     @app.get("/api/admin/alerts")
     async def list_alerts(request: Request, summary: int = 0):
         if not check_admin(request):
