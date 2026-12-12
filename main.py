@@ -1516,7 +1516,8 @@ async def support_ws(websocket: WebSocket, client_id: str):
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", "")}
     await websocket.send_text("SYSTEM_CONNECTED")
-    await websocket.send_text("SYSTEM_OP_READY:1")
+    if websocket.query_params.get("op") == "1":
+        await websocket.send_text("SYSTEM_OP_READY:1")
     if db_ready():  # отдаём ответы, которые пришли, пока клиента не было
         async with db_pool.acquire() as con:
             rows = await con.fetch("DELETE FROM support_queue WHERE client_id=$1 RETURNING id, payload", client_id)
@@ -1552,6 +1553,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
                     support_conns[client_id]["email"] = em
                 continue
             if data == "CLIENT_CLOSED_DIALOG":
+                await _admin_operator.invite_rating(client_id, websocket)
                 await websocket.send_text("SYSTEM_CLOSE_DIALOG")
                 await asyncio.to_thread(_tg_call, "sendMessage", {"chat_id": TG_ADMIN_CHAT, "text": f"🔴 Клиент {_support_label(client_id)} завершил диалог."})
                 break
