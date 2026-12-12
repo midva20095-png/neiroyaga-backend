@@ -65,3 +65,48 @@ class SupportIntegration(unittest.IsolatedAsyncioTestCase):
         older=(await self.client.get(p+str(self.id),params={"before":first["items"][0]["id"]})).json()
         self.assertEqual(len(older["items"]),1)
         self.assertEqual((await self.client.get(p+str(uuid.uuid4()))).status_code,404)
+
+
+@unittest.skipUnless(os.getenv("ADMIN_CI_POSTGRES")=="1","CI database not enabled")
+class HallIntegration(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import ast
+        from fastapi import Request
+        from fastapi.responses import JSONResponse
+        self.pool=await asyncpg.create_pool("postgresql://admin_ci:admin_ci@127.0.0.1:5432/admin_ci",min_size=1,max_size=3)
+        async with self.pool.acquire() as con:
+            await con.execute("""CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,nick TEXT);
+                CREATE TABLE IF NOT EXISTS hall_messages(id BIGSERIAL PRIMARY KEY,email TEXT,text TEXT,hidden BOOL DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT now());
+                CREATE TABLE IF NOT EXISTS hall_bans(email TEXT PRIMARY KEY,created_at TIMESTAMPTZ DEFAULT now());
+                TRUNCATE users,hall_messages,hall_bans RESTART IDENTITY;
+                INSERT INTO users VALUES('ci@example.test','CI');
+                INSERT INTO hall_messages(email,text,hidden) SELECT 'ci@example.test','hello '||i,i%2=0 FROM generate_series(1,170) i;""")
+        # Exercise the actual administrative functions without booting production services.
+        tree=ast.parse(Path("main.py").read_text())
+        nodes=[n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name in {"admin_hall","admin_hall_hide"}]
+        for node in nodes:
+            node.decorator_list=[]
+        mod=ast.Module(body=nodes,type_ignores=[])
+        scope={"Request":Request,"JSONResponse":JSONResponse,"db_pool":self.pool,"db_ready":lambda:True,
+               "check_admin":lambda r:r.headers.get("x-admin-token")=="ci","_admin_denied":lambda:JSONResponse({"ok":False},401)}
+        exec(compile(mod,"main-admin-routes","exec"),scope)
+        app=FastAPI()
+        app.get("/api/admin/hall")(scope["admin_hall"])
+        app.post("/api/admin/hall/hide")(scope["admin_hall_hide"])
+        self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test",headers={"x-admin-token":"ci"})
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        await self.pool.close()
+
+    async def test_filters_cursor_and_missing(self):
+        p="/api/admin/hall"
+        r=(await self.client.get(p,params={"q":"hello","visibility":"hidden"})).json()
+        self.assertEqual(len(r["messages"]),80)
+        self.assertTrue(r["more"])
+        self.assertTrue(all(m["hidden"] for m in r["messages"]))
+        older=(await self.client.get(p,params={"q":"hello","visibility":"hidden","before":r["messages"][-1]["id"]})).json()
+        self.assertEqual(len(older["messages"]),5)
+        self.assertFalse(older["more"])
+        self.assertFalse((await self.client.post(p+"/hide",json={"id":99999})).json()["ok"])
+        self.assertTrue((await self.client.post(p+"/hide",json={"id":1,"hidden":True})).json()["ok"])
