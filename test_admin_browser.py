@@ -41,10 +41,10 @@ def fixture(route,role):
         "/api/admin/system-status":{"ok":True,"backend":True,"database":True,"database_migrated":True,"telegram_configured":True,"support_connections":0,"admin_alerts_available":True,"checked_at":NOW},
         "/api/admin/push/status":{"ok":True,"devices":1,"unread":3,"queued":2,"attempted":1,"key_ready":True,"oldest":NOW},
         "/api/admin/dialogs":{"ok":True,"page":1,"limit":30,"total":1,"items":[{"client_id":"acc_ci","email":"ci@example.test","stage":"open","online":True,"at":NOW,"preview":"Test support message"}]},
-        "/api/admin/dialogs/detail":{"ok":True,"client_id":"acc_ci","online":True,"stage":"open","version":0,"reported_place":"","note":"","profile":{"email":"ci@example.test","nick":"CI customer","credits":10,"paid":50,"registered":NOW,"last_login":NOW},"more":False,"items":[{"id":1,"role":"user","text":"Test support message","at":NOW}]},
+        "/api/admin/dialogs/detail":{"ok":True,"client_id":"acc_ci","online":True,"stage":"open","version":0,"reported_place":"","note":"","presence":{"enhanced":True,"typing":True,"timezone":"Europe/Moscow","language":"ru-RU"},"rating":{"score":5,"at":NOW},"profile":{"email":"ci@example.test","nick":"CI customer","credits":10,"paid":50,"registered":NOW,"last_login":NOW},"more":False,"items":[{"id":1,"role":"user","text":"Test support message","at":NOW}]},
         "/api/admin/dialogs/read":{"ok":True},
         "/api/admin/dialogs/search":{"ok":True,"more":False,"items":[{"id":1,"client_id":"acc_ci","email":"ci@example.test","text":"Test support message","role":"user","at":NOW}]},
-        "/api/admin/dialogs/metrics":{"ok":True,"overview":{"opened":1,"resolved":0,"unassigned":1,"urgent":0},"totals":{"incoming":1,"outgoing":1,"active_dialogs":1},"operators":[{"actor":"owner","replies":1,"dialogs":1,"uncertain":0}]},
+        "/api/admin/dialogs/metrics":{"ok":True,"overview":{"opened":1,"resolved":0,"unassigned":1,"urgent":0},"totals":{"incoming":1,"outgoing":1,"active_dialogs":1},"feedback":{"count":1,"average":5.0},"operators":[{"actor":"owner","replies":1,"dialogs":1,"uncertain":0}]},
         "/api/admin/dialogs/operators":{"ok":True,"items":[{"login":"owner","name":"Владелец"}]},
         "/api/admin/dialogs/replies":{"ok":True,"items":[{"id":1,"title":"Тестовый ответ","body":"Спасибо!"}]},
         "/api/admin/dialogs/send":{"ok":True,"id":2,"state":"socket"},
@@ -100,6 +100,9 @@ def run(browser):
         page.locator("[data-live-client]").click()
         expect(page.locator("#dialogMessages")).to_contain_text("Test support message")
         expect(page.locator("#dialogClientInfo")).to_contain_text("ci@example.test")
+        expect(page.locator("#dialogTyping")).to_be_visible()
+        expect(page.locator("#dialogContext")).to_contain_text("Europe/Moscow")
+        expect(page.locator("#dialogClientInfo")).to_contain_text("5 / 5")
         page.locator("#dialogHistory").click()
         expect(page.locator("#dialogOldHistory")).to_contain_text("Previous chat")
         page.locator("#dialogQuick").click()
@@ -156,6 +159,7 @@ def run(browser):
         page.locator("#dialogExtraClose").click()
         page.locator("#dialogMetrics").click()
         expect(page.locator("#dialogMetricResult")).to_contain_text("Входящие за период")
+        expect(page.locator("#dialogMetricResult")).to_contain_text("5.0/5")
         page.locator("#dialogExtraClose").click()
         no_horizontal_overflow(page,width)
         select(page,"system",width)
