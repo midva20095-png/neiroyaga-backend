@@ -43,6 +43,7 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE IF NOT EXISTS payments(payment_id TEXT PRIMARY KEY,email TEXT,amount_rub NUMERIC,created_at TIMESTAMPTZ);
                 CREATE TABLE IF NOT EXISTS support_msgs(id BIGSERIAL PRIMARY KEY,client_id TEXT,role TEXT,payload TEXT,created_at TIMESTAMPTZ DEFAULT now());
                 TRUNCATE admin_dialog_msg_v1,admin_dialog_v1,users,payments,support_msgs RESTART IDENTITY;
+                DELETE FROM admin_support_alerts;
                 INSERT INTO users(email,nick,credits) VALUES('ci@example.test','CI',10);
                 INSERT INTO payments(payment_id,email,amount_rub,created_at) VALUES('test','ci@example.test',50,now());
                 INSERT INTO support_msgs(client_id,role,payload) VALUES('acc_test1','user','old history');""")
