@@ -40,6 +40,11 @@ def fixture(route,role):
         "/api/admin/push/devices":{"ok":True,"items":[]},
         "/api/admin/system-status":{"ok":True,"backend":True,"database":True,"database_migrated":True,"telegram_configured":True,"support_connections":0,"admin_alerts_available":True,"checked_at":NOW},
         "/api/admin/push/status":{"ok":True,"devices":1,"unread":3,"queued":2,"attempted":1,"key_ready":True,"oldest":NOW},
+        "/api/admin/dialogs":{"ok":True,"page":1,"limit":30,"total":1,"items":[{"client_id":"acc_ci","email":"ci@example.test","stage":"open","online":True,"at":NOW,"preview":"Test support message"}]},
+        "/api/admin/dialogs/detail":{"ok":True,"client_id":"acc_ci","online":True,"stage":"open","version":0,"reported_place":"","note":"","profile":{"email":"ci@example.test","nick":"CI customer","credits":10,"paid":50,"registered":NOW,"last_login":NOW},"more":False,"items":[{"id":1,"role":"user","text":"Test support message","at":NOW}]},
+        "/api/admin/dialogs/send":{"ok":True,"id":2,"state":"socket"},
+        "/api/admin/dialogs/workflow":{"ok":True,"version":1},
+        "/api/admin/dialogs/history":{"ok":True,"more":False,"items":[{"id":1,"role":"user","text":"Previous chat","at":NOW}]},
         "/api/admin/support/cases":{"ok":True,"total":0,"page":1,"limit":30,"items":[]},
         "/api/admin/payments":{"ok":True,"total":0,"page":1,"limit":50,"items":[],"rub":0,"credits":0},
         "/api/admin/expenses":{"ok":True,"total":0,"page":1,"limit":50,"items":[],"income_rub":0,"expense_rub":0,"recorded_difference_rub":0,"payment_count":0,"expense_count":0},
@@ -88,11 +93,15 @@ def run(browser):
         select(page,"support",width)
         expect(page.locator("[data-live-client]")).to_be_visible()
         page.locator("[data-live-client]").click()
-        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
-        page.locator("#reloadAlerts").click()
-        expect(page.locator("#liveHistory")).to_contain_text("Test support message")
-        page.locator("#liveClose").click()
-        expect(page.locator("#liveHistory")).to_be_hidden()
+        expect(page.locator("#dialogMessages")).to_contain_text("Test support message")
+        expect(page.locator("#dialogClientInfo")).to_contain_text("ci@example.test")
+        page.locator("#dialogHistory").click()
+        expect(page.locator("#dialogOldHistory")).to_contain_text("Previous chat")
+        page.locator("#dialogText").fill("Hello client")
+        with page.expect_request(lambda r:"/api/admin/dialogs/send" in r.url and r.method=="POST") as send:
+            page.locator("#dialogSend").click()
+        assert send.value.post_data_json["body"]=="Hello client"
+        expect(page.locator("#dialogSendState")).to_contain_text("Передано")
         no_horizontal_overflow(page,width)
         select(page,"system",width)
         expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
@@ -104,7 +113,7 @@ def run(browser):
         expect(page.locator("#getcode")).to_be_visible()
         assert not errors,errors
         context.close()
-    for role,expected in [("support",["cases"]),("moderator",["forum","hall"]),("finance",["finance","expenses","costs"])]:
+    for role,expected in [("support",["dialogs","cases"]),("moderator",["forum","hall"]),("finance",["finance","expenses","costs"])]:
         context,page,errors=open_page(browser,role,390,844)
         expect(page.locator('[data-t]')).to_have_count(len(expected))
         assert page.locator('[data-t]').evaluate_all("(els)=>els.map(e=>e.dataset.t)")==expected
