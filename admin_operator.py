@@ -227,6 +227,13 @@ class OperatorChat:
     def current_email(self,cid):
         return self.verified(cid,(self.connections().get(cid) or {}).get("email"))
 
+    def contact_hint(self,cid):
+        # Legacy HELLO is an assertion, not proof of account ownership.
+        value=(self.connections().get(cid) or {}).get("email","")
+        if cid.startswith("user_") and isinstance(value,str) and re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,120}",value):
+            return value
+        return None
+
 def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None,site_account_id=None):
     service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged,site_account_id)
     def err(message,status=400):
@@ -312,7 +319,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                         account_profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
                                  "blocked":bool(u["blocked"]),"registered":u["created_at"].isoformat() if u["created_at"] else None,
                                  "last_login":u["last_login"].isoformat() if u["last_login"] else None}
-            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"presence":service.presence(client_id),
+            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"contact_hint":service.contact_hint(client_id),"presence":service.presence(client_id),
                     "receipts":[{"id":r["id"],"read_at":r["read_at"].isoformat()} for r in receipts],
                     "rating":{"score":rating["score"],"at":rating["rated_at"].isoformat()} if rating else None,
                     "geo":{"country":d["geo_country"],"city":d["geo_city"],"country_code":d["geo_country_code"],"at":d["geo_at"].isoformat(),"source":"db-ip"} if d and d["geo_at"] else None,
