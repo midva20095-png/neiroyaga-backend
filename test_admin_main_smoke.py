@@ -59,3 +59,33 @@ class MainSmoke(unittest.TestCase):
                 self.assertTrue(await m._support_deliver("user_enhanced1","Telegram text"))
                 enhanced.send_text.assert_awaited_once_with("Telegram text")
         asyncio.run(run())
+
+    def test_site_support_identity_and_socket(self):
+        from starlette.websockets import WebSocketDisconnect
+        m=self.main
+        email="ci@example.test"
+        token=m.make_token(email)
+        path="/api/support/operator-identity"
+        self.assertEqual(self.client.get(path).status_code,401)
+        self.assertEqual(self.client.get(path,headers={"Authorization":"Bearer bogus"}).status_code,401)
+        result=self.client.get(path,headers={"Authorization":"Bearer "+token})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.headers["cache-control"],"no-store")
+        cid=result.json()["client_id"]
+        self.assertEqual(cid,m.support_site_acc_id(email))
+        self.assertNotEqual(cid,m.support_acc_id(email))
+        self.assertEqual(m._admin_operator.verified(cid,email),email)
+        self.assertIsNone(m._admin_operator.verified(cid,"other@example.test"))
+        with patch.object(m,"db_ready",return_value=False):
+            with self.client.websocket_connect("/support/ws/"+cid+"?op=1&auth=frame") as ws:
+                ws.send_text("SYSTEM_OP_AUTH:"+token)
+                self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
+                self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
+            with self.client.websocket_connect("/support/ws/"+cid+"?op=1&auth=frame") as ws:
+                ws.send_text("SYSTEM_OP_AUTH:"+m.make_token("other@example.test"))
+                with self.assertRaises(WebSocketDisconnect) as exc:
+                    ws.receive_text()
+                self.assertEqual(exc.exception.code,1008)
+            with self.client.websocket_connect("/support/ws/user_test1?op=1") as ws:
+                self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
+                self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
