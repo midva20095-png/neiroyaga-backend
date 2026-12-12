@@ -1,7 +1,7 @@
 name: Admin panel checks
 on:
   push:
-    branches: ['admin/site-panel-rework', 'admin/operator-chat']
+    branches: ['admin/site-panel-rework', 'admin/operator-chat', 'admin/operator-workspace']
   workflow_dispatch:
 permissions:
   contents: read
