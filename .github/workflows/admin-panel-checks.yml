@@ -1,0 +1,24 @@
+name: Admin panel checks
+on:
+  push:
+    branches: ['admin/site-panel-rework']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admin-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install fastapi httpx pillow 'pywebpush>=2.0,<3'
+      - run: python -m py_compile main.py admin_alerts.py
+      - run: python -m unittest test_admin_alerts test_admin_hub -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          python -c "from pathlib import Path; s=Path('admin_panel.html').read_text(); Path('/tmp/admin-panel.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])"
+          node --check /tmp/admin-panel.js
