@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 import secrets
+import hashlib
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -29,8 +30,10 @@ ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS read_through BIGINT NOT NUL
 ALTER TABLE admin_dialog_msg_v1 ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS admin_dialog_rating_v1 (
  id BIGSERIAL PRIMARY KEY, client_id TEXT NOT NULL REFERENCES admin_dialog_v1(client_id),
- score SMALLINT NOT NULL CHECK(score BETWEEN 1 AND 5), created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ score SMALLINT CHECK(score BETWEEN 1 AND 5), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ token_hash TEXT NOT NULL UNIQUE, expires_at TIMESTAMPTZ NOT NULL, rated_at TIMESTAMPTZ
 );
+CREATE INDEX IF NOT EXISTS admin_dialog_rating_client_v1 ON admin_dialog_rating_v1(client_id,rated_at DESC) WHERE score IS NOT NULL;
 CREATE INDEX IF NOT EXISTS admin_dialog_unread_v1 ON admin_dialog_msg_v1(client_id,id) WHERE role='user';
 CREATE TABLE IF NOT EXISTS admin_dialog_reply_v1 (
  id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_by TEXT NOT NULL
@@ -164,6 +167,28 @@ class OperatorChat:
             return True
         return True
 
+    async def invite_rating(self,cid,ws):
+        """One optional, short-lived rating link per negotiated closing connection."""
+        c=self.connections().get(cid)
+        if not c or c.get("ws") is not ws or not c.get("operator_v1") or c.get("rating_invited"):
+            return
+        c["rating_invited"]=True
+        try:
+            pool=await self.pool()
+            token=secrets.token_urlsafe(32)
+            digest=hashlib.sha256(token.encode()).hexdigest()
+            async with pool.acquire(timeout=2) as con:
+                # Only conversations with actual messages can request feedback.
+                row=await con.fetchval("""INSERT INTO admin_dialog_rating_v1(client_id,token_hash,expires_at)
+                    SELECT $1,$2,now()+interval '30 minutes'
+                    WHERE EXISTS (SELECT 1 FROM admin_dialog_msg_v1 WHERE client_id=$1 AND role='user')
+                    RETURNING id""",cid,digest,timeout=3)
+            if row:
+                await asyncio.wait_for(ws.send_text("SYSTEM_OP_RATE:"+token),timeout=2)
+        except Exception:
+            # Feedback must not prevent closing the old chat.
+            pass
+
     async def known(self,con,cid):
         if await con.fetchval("SELECT 1 FROM admin_dialog_v1 WHERE client_id=$1",cid):
             return True
@@ -186,6 +211,30 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
         return err("Войдите в админку",401)
     def unavailable():
         return err("Диалоги временно недоступны",503)
+
+    @app.post("/api/support/operator-rating")
+    async def submit_rating(request:Request):
+        # Public endpoint, authorized by an opaque, one-use invitation sent only to the live socket.
+        try:
+            raw=await request.body()
+            if len(raw)>512: raise ValueError()
+            import json
+            data=json.loads(raw)
+            token=data.get("token")
+            score=data.get("score")
+            if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token) or type(score) is not int or not 1<=score<=5: raise ValueError()
+        except (ValueError,TypeError,AttributeError): return err("Некорректная оценка")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=2) as con:
+                digest=hashlib.sha256(token.encode()).hexdigest()
+                row=await con.fetchrow("""UPDATE admin_dialog_rating_v1 SET score=$2,rated_at=now()
+                    WHERE token_hash=$1 AND score IS NULL AND expires_at>now() RETURNING id""",digest,score,timeout=3)
+                if row: return {"ok":True}
+                prior=await con.fetchrow("SELECT score FROM admin_dialog_rating_v1 WHERE token_hash=$1 AND expires_at>now()",digest,timeout=3)
+                if prior and prior["score"]==score: return {"ok":True}
+            return err("Приглашение недоступно или оценка уже сохранена",409)
+        except Exception: return unavailable()
 
     @app.get("/api/admin/dialogs")
     async def dialogs(request:Request,q:str="",stage:str="",page:int=1,filter:str=""):
@@ -229,6 +278,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                 order="ASC" if after else "DESC"
                 rows=await con.fetch("SELECT "+MSG_COLS+" FROM admin_dialog_msg_v1 WHERE client_id=$1 AND ($2::bigint=0 OR id<$2) AND ($3::bigint=0 OR id>$3) ORDER BY id "+order+" LIMIT 51",client_id,before,after,timeout=5)
                 receipts=await con.fetch("SELECT id,read_at FROM admin_dialog_msg_v1 WHERE client_id=$1 AND role='operator' AND read_at IS NOT NULL ORDER BY id DESC LIMIT 100",client_id,timeout=5)
+                rating=await con.fetchrow("SELECT score,rated_at FROM admin_dialog_rating_v1 WHERE client_id=$1 AND score IS NOT NULL ORDER BY rated_at DESC LIMIT 1",client_id,timeout=3) if profile else None
                 account_profile=None
                 if email and profile:
                     u=await con.fetchrow("""SELECT email,nick,credits,created_at,last_login,blocked,
@@ -240,6 +290,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                                  "last_login":u["last_login"].isoformat() if u["last_login"] else None}
             return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"presence":service.presence(client_id),
                     "receipts":[{"id":r["id"],"read_at":r["read_at"].isoformat()} for r in receipts],
+                    "rating":{"score":rating["score"],"at":rating["rated_at"].isoformat()} if rating else None,
                     "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
                     "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
                     "priority":d["priority"] if d else "normal","assigned_to":d["assigned_to"] if d else "",
@@ -382,11 +433,12 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                     COUNT(*) FILTER (WHERE role='operator') AS outgoing,
                     COUNT(DISTINCT client_id) AS active_dialogs
                     FROM admin_dialog_msg_v1 WHERE created_at>=now()-$1::int*interval '1 day'""",days,timeout=5)
+                feedback=await con.fetchrow("SELECT COUNT(*) AS count,AVG(score)::float AS average FROM admin_dialog_rating_v1 WHERE rated_at>=now()-$1::int*interval '1 day'",days,timeout=5)
                 rows=await con.fetch("""SELECT actor,COUNT(*) AS replies,COUNT(DISTINCT client_id) AS dialogs,
                     COUNT(*) FILTER (WHERE state IN ('unknown','pending')) AS uncertain
                     FROM admin_dialog_msg_v1 WHERE role='operator' AND created_at>=now()-$1::int*interval '1 day'
                     GROUP BY actor ORDER BY replies DESC,actor LIMIT 101""",days,timeout=5)
-            return {"ok":True,"days":days,"overview":dict(overview),"totals":dict(totals),"operators":[dict(r) for r in rows]}
+            return {"ok":True,"days":days,"overview":dict(overview),"totals":dict(totals),"feedback":dict(feedback),"operators":[dict(r) for r in rows]}
         except Exception: return unavailable()
 
     @app.post("/api/admin/dialogs/close-live")
@@ -405,6 +457,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
             if not connection: return err("Клиент не в сети. Можно отметить обращение решённым.",409)
             ws=connection["ws"]
             # Use the existing Telegram /close protocol, never close a newer replacement socket.
+            await service.invite_rating(cid,ws)
             await asyncio.wait_for(ws.send_text("SYSTEM_CLOSE_DIALOG"),timeout=3)
             try:
                 await asyncio.wait_for(ws.close(),timeout=3)
