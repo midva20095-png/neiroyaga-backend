@@ -43,6 +43,8 @@ def fixture(route,role):
         "/api/admin/dialogs":{"ok":True,"page":1,"limit":30,"total":1,"items":[{"client_id":"acc_ci","email":"ci@example.test","stage":"open","online":True,"at":NOW,"preview":"Test support message"}]},
         "/api/admin/dialogs/detail":{"ok":True,"client_id":"acc_ci","online":True,"stage":"open","version":0,"reported_place":"","note":"","profile":{"email":"ci@example.test","nick":"CI customer","credits":10,"paid":50,"registered":NOW,"last_login":NOW},"more":False,"items":[{"id":1,"role":"user","text":"Test support message","at":NOW}]},
         "/api/admin/dialogs/read":{"ok":True},
+        "/api/admin/dialogs/search":{"ok":True,"more":False,"items":[{"id":1,"client_id":"acc_ci","email":"ci@example.test","text":"Test support message","role":"user","at":NOW}]},
+        "/api/admin/dialogs/metrics":{"ok":True,"overview":{"opened":1,"resolved":0,"unassigned":1,"urgent":0},"totals":{"incoming":1,"outgoing":1,"active_dialogs":1},"operators":[{"actor":"owner","replies":1,"dialogs":1,"uncertain":0}]},
         "/api/admin/dialogs/operators":{"ok":True,"items":[{"login":"owner","name":"Владелец"}]},
         "/api/admin/dialogs/replies":{"ok":True,"items":[{"id":1,"title":"Тестовый ответ","body":"Спасибо!"}]},
         "/api/admin/dialogs/send":{"ok":True,"id":2,"state":"socket"},
@@ -112,6 +114,20 @@ def run(browser):
             page.locator("#dialogSend").click()
         assert send.value.post_data_json["body"]=="Hello client"
         expect(page.locator("#dialogSendState")).to_contain_text("Передано")
+        page.locator("#dialogAppearance").click()
+        page.locator("[data-theme-choice=forest]").click()
+        page.locator("[data-wall-choice=grid]").click()
+        expect(page.locator("#dialogShell")).to_have_attribute("data-theme","forest")
+        expect(page.locator("#dialogShell")).to_have_attribute("data-wall","grid")
+        page.locator("#dialogExtraClose").click()
+        page.locator("#dialogGlobalSearch").click()
+        page.locator("#dialogSearchText").fill("support")
+        page.locator("#dialogSearchRun").click()
+        expect(page.locator("#dialogSearchResults")).to_contain_text("Test support message")
+        page.locator("#dialogExtraClose").click()
+        page.locator("#dialogMetrics").click()
+        expect(page.locator("#dialogMetricResult")).to_contain_text("Входящие за период")
+        page.locator("#dialogExtraClose").click()
         no_horizontal_overflow(page,width)
         select(page,"system",width)
         expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
