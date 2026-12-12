@@ -195,6 +195,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
  .admin-device{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -252,6 +253,9 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
 
   /* ---------- вход ---------- */
+  var adminRole='owner', adminActor='owner';
+  var roleNames={owner:'Владелец',support:'Поддержка',moderator:'Модератор',finance:'Финансист'};
+  var roleTabs={support:['cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
   function login(msg) {
     stopAlerts();
     app.innerHTML = '<div class="login card"><h2 style="margin:0 0 8px">🔐 Админ-панель <span style="background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent">НейроЯги</span></h2>' +
@@ -259,7 +263,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       '<button class="btn" id="getcode" style="width:100%">Получить код в Telegram</button>' +
       '<div id="codebox" style="display:none;margin-top:14px"><div class="secret"><input class="in code" id="code" type="password" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"><button type="button" class="eye" aria-label="Показать код" tabindex="-1"></button></div>' +
       '<button class="btn" id="enter" style="width:100%;margin-top:10px">Войти</button></div>' +
-      '<p id="lerr" style="color:#ff9fb8;min-height:20px">' + esc(msg || '') + '</p></div>';
+      '<p id="lerr" style="color:#ff9fb8;min-height:20px">' + esc(msg || '') + '</p><details><summary>Вход сотрудника</summary><div style="margin-top:12px"><label>Логин<input class="in" id="staffLogin" autocomplete="username"></label><label>Пароль<input class="in" id="staffPassword" type="password" autocomplete="current-password"></label><button class="btn" id="staffEnter">Войти как сотрудник</button><p id="staffLoginMsg" role="status"></p></div></details></div>';
+    document.getElementById('staffEnter').onclick=async function(){var b=this,m=document.getElementById('staffLoginMsg');b.disabled=true;try{var r=await fetch('/api/admin/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:document.getElementById('staffLogin').value.trim().toLowerCase(),password:document.getElementById('staffPassword').value})});var x=await r.json();if(!x.ok)throw Error(x.error);T=x.token;sessionStorage.setItem('ny_admin',T);main();}catch(e){m.textContent=e.message||'Ошибка входа';}finally{b.disabled=false;}};
     document.getElementById('getcode').onclick = function () {
       var b = this; b.disabled = true;
       fetch('/api/admin/code', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (r) {
@@ -296,8 +301,11 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
 
   /* ---------- каркас ---------- */
-  function main() {
+  async function main() {
+    try{var identity=await api('/api/admin/me');if(!identity.ok)throw Error(identity.error||'Не удалось проверить роль');adminRole=identity.role;adminActor=identity.actor;}
+    catch(e){if(T)login(e.message||'Не удалось проверить сессию');return;}
     if (location.hash === '#support') S.tab = 'support';
+    if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
       '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
@@ -311,6 +319,8 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       } finally {b.disabled=false;}
     };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
+    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;document.querySelector('.top-links').prepend(roleTitle);
+    if(adminRole!=='owner'){nav.querySelectorAll('[data-t]').forEach(function(b){if(!(roleTabs[adminRole]||[]).includes(b.dataset.t))b.remove();});nav.querySelectorAll('.nav-label').forEach(function(x){x.remove();});document.getElementById('quickSupport').hidden=true;document.getElementById('installApp').hidden=true;document.querySelector('.top-links a[href="/admins"]').hidden=true;}
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
       S.tab = b.getAttribute('data-t'); S.user = null; nav.classList.remove('open'); toggle.setAttribute('aria-expanded','false');
@@ -324,16 +334,23 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       if (installPrompt) { installPrompt.prompt(); installPrompt.userChoice.finally(function(){installPrompt=null;}); }
       else { openSupport(); setTimeout(function(){var x=document.getElementById('pwaHelp');if(x)x.scrollIntoView({block:'center'});},100); }
     };
-    show(); startAlerts();
+    show(); if(adminRole==='owner')startAlerts();
   }
   function show() {
     app.querySelectorAll('[data-t]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-t') === S.tab); });
     var hint = document.getElementById('hint');
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
+    if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
     if (S.tab === 'support') supportPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
+  function lockStaffControls(){
+    if(adminRole==='owner')return;
+    var selectors=adminRole==='moderator'?'#hclear,#fclear,#cclear,[data-hpurge],[data-fpurge],[data-cpurge],[data-hban],[data-unban],[data-ban],[data-boost],[data-bl],[data-bv]':adminRole==='finance'?'#expenseSave,[data-void],.costSave,[data-u]':'';
+    if(selectors)document.querySelectorAll(selectors).forEach(function(el){el.disabled=true;el.hidden=true;});
+  }
+  new MutationObserver(lockStaffControls).observe(app,{childList:true,subtree:true});
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
   function siteModels() {
     view('<p class="dim">Загружаю…</p>');
@@ -757,6 +774,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function securityPage(){
     view('<h2 class="admin-head">Безопасность админки</h2><p class="admin-sub">Вход владельца по коду Telegram. Сессия действует 12 часов. Выход отзывает её на сервере; push-подписки управляются отдельно в «Поддержке».</p><div class="card"><h3>Активные сессии</h3><p class="admin-help">Каждый новый вход создаёт отдельную сессию. Если видите незнакомую — завершите её.</p><div id="adminSessions">Загрузка…</div></div><div class="card"><h3>Журнал административных операций</h3><p class="admin-help">Записываются входы и результаты административных запросов на изменение. Без паролей, кодов, текстов переписки и платёжных данных. «Неизвестно» означает, что API не вернул явный результат.</p><div id="adminAudit">Загрузка…</div></div>');
     var sessionBox=document.getElementById('adminSessions'), auditBox=document.getElementById('adminAudit');
+    var staffBox=document.createElement('div');staffBox.className='card';staffBox.id='staffBox';document.getElementById('view').appendChild(staffBox);loadStaff();
     var names={'/api/admin/login':'Вход в админку','/api/admin/logout':'Выход','/api/admin/credits':'Изменение кредитов','/api/admin/vip':'Изменение VIP','/api/admin/block':'Блокировка клиента','/api/admin/password':'Сброс пароля','/api/admin/site-models':'Настройки моделей','/api/admin/templates':'Сохранение шаблона','/api/admin/templates/delete':'Удаление шаблона','/api/admin/sessions/revoke':'Отзыв сессии','/api/admin/push/subscribe':'Подключение push','/api/admin/push/revoke':'Отключение push','/api/admin/alerts/read':'Отметка обращений'};
     var results={ok:'Выполнено',rejected:'Отклонено',http_error:'HTTP-ошибка',exception:'Ошибка сервера',unknown:'Неизвестно'};
     async function loadSessions(){
@@ -771,7 +789,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
         var r=await api('/api/admin/audit?before='+(before||0));if(!r.ok)throw Error(r.error);if(!auditBox.isConnected)return;
         var items=r.items||[];
         auditBox.innerHTML='<div class="admin-actions"><button class="ghost" id="auditLatest">Последние / обновить</button><button class="ghost" id="auditOlder"'+(r.more&&items.length?'':' disabled')+'>Более ранние</button></div>'+
-          (items.length?'<div class="tbl"><table class="admin-table"><tr><th>Время</th><th>Операция</th><th>Результат</th><th>Сессия</th></tr>'+items.map(function(x){return '<tr><td>'+esc(dt(x.at))+'</td><td>'+esc(names[x.action]||x.action)+'</td><td>'+esc(results[x.outcome]||x.outcome)+' · '+esc(x.status)+'</td><td>'+esc(x.session.slice(0,8))+'</td></tr>';}).join('')+'</table></div>':'<p class="dim">Операций пока нет.</p>');
+          (items.length?'<div class="tbl"><table class="admin-table"><tr><th>Время</th><th>Операция</th><th>Результат</th><th>Сессия</th></tr>'+items.map(function(x){return '<tr><td>'+esc(dt(x.at))+'</td><td>'+esc(names[x.action]||x.action)+'</td><td>'+esc(results[x.outcome]||x.outcome)+' · '+esc(x.status)+'</td><td>'+esc((x.actor||'owner')+' · '+x.session.slice(0,8))+'</td></tr>';}).join('')+'</table></div>':'<p class="dim">Операций пока нет.</p>');
         document.getElementById('auditLatest').onclick=function(){loadAudit(0);};
         document.getElementById('auditOlder').onclick=function(){if(items.length)loadAudit(items[items.length-1].id);};
       }catch(e){if(auditBox.isConnected)auditBox.textContent=e.message||'Не удалось загрузить журнал';}
@@ -859,6 +877,17 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     }
     search.oninput=draw;
     api('/api/admin/model-costs').then(function(r){if(!box.isConnected)return;if(!r.ok)throw Error(r.error);items=r.items;draw();}).catch(function(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить модели';});
+  }
+  function staffOptions(role){return ['support','moderator','finance'].map(function(k){return '<option value="'+k+'"'+(role===k?' selected':'')+'>'+roleNames[k]+'</option>';}).join('');}
+  async function loadStaff(){
+    var box=document.getElementById('staffBox');if(!box)return;
+    try{
+      var r=await api('/api/admin/staff');if(!r.ok)throw Error(r.error);if(!box.isConnected)return;
+      box.innerHTML='<h3>Сотрудники и права доступа</h3><p class="admin-help">Владелец сохраняет вход через Telegram. Сотрудники используют свой логин и пароль. Поддержка видит архив, модератор может скрывать и возвращать контент, финансист только просматривает финансы. Изменение роли или пароля завершает все сессии сотрудника.</p><div class="two"><label>Логин<input class="in" id="newStaffLogin" placeholder="operator_1" autocomplete="off"></label><label>Имя<input class="in" id="newStaffName" maxlength="80"></label><label>Роль<select class="in" id="newStaffRole">'+staffOptions('support')+'</select></label><label>Пароль (от 12 символов)<input class="in" type="password" id="newStaffPassword" autocomplete="new-password"></label></div><button class="btn" id="staffCreate">Создать сотрудника</button><p id="staffMsg" role="status"></p>'+
+        (r.items.map(function(x){return '<div class="admin-status" data-staff="'+esc(x.login)+'"><b>'+esc(x.login)+'</b><div class="two"><label>Имя<input class="in staffName" maxlength="80" value="'+esc(x.name)+'"></label><label>Роль<select class="in staffRole">'+staffOptions(x.role)+'</select></label><label>Новый пароль (если меняется)<input class="in staffPass" type="password" autocomplete="new-password"></label><label><input class="staffEnabled" type="checkbox"'+(x.enabled?' checked':'')+'> Доступ разрешён</label></div><button class="ghost staffSave">Сохранить и завершить сессии</button><span class="dim staffResult" role="status"></span></div>';}).join('')||'<p class="dim">Сотрудники ещё не созданы.</p>');
+      document.getElementById('staffCreate').onclick=async function(){var b=this,m=document.getElementById('staffMsg');b.disabled=true;try{var x=await api('/api/admin/staff',{login:document.getElementById('newStaffLogin').value.trim().toLowerCase(),name:document.getElementById('newStaffName').value,role:document.getElementById('newStaffRole').value,password:document.getElementById('newStaffPassword').value});if(!x.ok)throw Error(x.error);await loadStaff();toast('Сотрудник создан');}catch(e){m.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
+      box.querySelectorAll('[data-staff]').forEach(function(c){var b=c.querySelector('.staffSave');b.onclick=async function(){if(!confirm('Сохранить изменения и завершить все сессии этого сотрудника?'))return;b.disabled=true;var m=c.querySelector('.staffResult');try{var x=await api('/api/admin/staff/update',{login:c.dataset.staff,name:c.querySelector('.staffName').value,role:c.querySelector('.staffRole').value,password:c.querySelector('.staffPass').value,enabled:c.querySelector('.staffEnabled').checked});if(!x.ok)throw Error(x.error);c.querySelector('.staffPass').value='';m.textContent=' Сохранено';}catch(e){m.textContent=' '+(e.message||'Ошибка');}finally{b.disabled=false;}};});
+    }catch(e){if(box.isConnected)box.textContent=e.message||'Не удалось загрузить сотрудников';}
   }
   function bindUsers() {
     document.querySelectorAll('[data-u]').forEach(function (tr) { tr.onclick = function () { S.user = tr.getAttribute('data-u'); show(); window.scrollTo(0, 0); }; });
@@ -1186,7 +1215,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   /* ---------- admin PWA / support notifications ---------- */
   var alertTimer = null, alertPending = null, installPrompt = null, workerReg = null;
   var alertState = {unread:null, items:[], error:'', latest:0};
-  function openSupport() { if (!T) return; S.tab='support'; S.user=null; show(); }
+  function openSupport() { if (!T||adminRole!=='owner') return; S.tab='support'; S.user=null; show(); }
   window.addEventListener('beforeinstallprompt', function(e){e.preventDefault();installPrompt=e;});
   window.addEventListener('hashchange', function(){if(location.hash==='#support')openSupport();});
   if ('serviceWorker' in navigator) {
@@ -1207,7 +1236,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
   document.addEventListener('visibilitychange',function(){if(T&&!document.hidden)refreshAlerts(S.tab==='support');});
   function refreshAlerts(full){
-    if(!T||document.hidden)return Promise.resolve();
+    if(!T||adminRole!=='owner'||document.hidden)return Promise.resolve();
     if(alertPending)return alertPending;
     alertPending=api('/api/admin/alerts'+(full?'':'?summary=1')).then(function(r){
       if(!r.ok){alertState.error=r.error||'Не удалось загрузить уведомления';}
