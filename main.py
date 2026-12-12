@@ -2888,25 +2888,25 @@ async def admin_template_save(request: Request):
     if data.get("vip"):
         cats.append("VIP")
     async with db_pool.acquire() as con:
-      async with con.transaction():
-        await con.execute("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", "admin-template:" + tid)
-        if data.get("create_only") is True and await con.fetchval("SELECT 1 FROM site_templates WHERE id=$1", tid):
-            return {"ok": False, "error": "Этот код уже занят. Выберите другой."}
-        try:
-            image = await _store_template_cover(tid, data.get("image"))
-        except ValueError as e:
-            return {"ok": False, "error": str(e)}
-        await con.execute(
-            """INSERT INTO site_templates(id, title, descr, image, price, prompt, fields, cats, formats, model, trend, vip, active, sort)
-               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-               ON CONFLICT (id) DO UPDATE SET
-                 title=EXCLUDED.title, descr=EXCLUDED.descr, image=EXCLUDED.image, price=EXCLUDED.price,
-                 prompt=EXCLUDED.prompt, fields=EXCLUDED.fields, cats=EXCLUDED.cats, formats=EXCLUDED.formats,
-                 model=EXCLUDED.model, trend=EXCLUDED.trend, vip=EXCLUDED.vip, active=EXCLUDED.active, sort=EXCLUDED.sort""",
-            tid, title[:120], str(data.get("desc") or "")[:500], image,
-            price, prompt[:20000], str(data.get("fields") or "")[:4000], ", ".join(cats)[:300],
-            str(data.get("formats") or "")[:120], model, bool(data.get("trend")), bool(data.get("vip")),
-            bool(data.get("active", True)), sort)
+        async with con.transaction():
+            await con.execute("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", "admin-template:" + tid)
+            if data.get("create_only") is True and await con.fetchval("SELECT 1 FROM site_templates WHERE id=$1", tid):
+                return {"ok": False, "error": "Этот код уже занят. Выберите другой."}
+            try:
+                image = await _store_template_cover(tid, data.get("image"))
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            await con.execute(
+                """INSERT INTO site_templates(id, title, descr, image, price, prompt, fields, cats, formats, model, trend, vip, active, sort)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                   ON CONFLICT (id) DO UPDATE SET
+                     title=EXCLUDED.title, descr=EXCLUDED.descr, image=EXCLUDED.image, price=EXCLUDED.price,
+                     prompt=EXCLUDED.prompt, fields=EXCLUDED.fields, cats=EXCLUDED.cats, formats=EXCLUDED.formats,
+                     model=EXCLUDED.model, trend=EXCLUDED.trend, vip=EXCLUDED.vip, active=EXCLUDED.active, sort=EXCLUDED.sort""",
+                tid, title[:120], str(data.get("desc") or "")[:500], image,
+                price, prompt[:20000], str(data.get("fields") or "")[:4000], ", ".join(cats)[:300],
+                str(data.get("formats") or "")[:120], model, bool(data.get("trend")), bool(data.get("vip")),
+                bool(data.get("active", True)), sort)
     _tpl_cache["at"] = 0.0
     return {"ok": True, "id": tid}
 
@@ -6988,7 +6988,7 @@ async def admin_hall(request: Request, q: str = "", visibility: str = "all", bef
             "EXISTS(SELECT 1 FROM hall_bans b WHERE b.email=m.email) AS banned "
             "FROM hall_messages m JOIN users u ON u.email=m.email "
             "WHERE ($1=\'\' OR position($1 in lower(COALESCE(u.nick,\'\'))) > 0 OR position($1 in lower(m.email)) > 0 OR position($1 in lower(m.text)) > 0) "
-            "AND ($2=\'all\' OR m.hidden=($2=\'hidden\')) AND ($3<=0 OR m.id<$3) ORDER BY m.id DESC LIMIT 81", q, visibility, before)
+            "AND ($2=\'all\' OR m.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR m.id<$3) ORDER BY m.id DESC LIMIT 81", q, visibility, before)
         bans = await con.fetch(
             "SELECT b.email, u.nick, b.created_at FROM hall_bans b LEFT JOIN users u ON u.email=b.email ORDER BY b.created_at DESC LIMIT 50")
     return {"ok": True, "more": len(rows)>80, "messages": [{
@@ -7474,7 +7474,7 @@ async def admin_forum(request: Request, q: str = "", visibility: str = "all", po
             "FROM forum_posts p JOIN users u ON u.email=p.author_email "
             "WHERE ($1 = '' OR lower(u.nick) LIKE '%' || $1 || '%' OR lower(p.caption) LIKE '%' || $1 || '%' "
             "OR p.author_email LIKE '%' || $1 || '%') "
-            "AND ($2=\'all\' OR p.hidden=($2=\'hidden\')) AND ($3<=0 OR p.id<$3) "
+            "AND ($2=\'all\' OR p.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR p.id<$3) "
             "ORDER BY p.id DESC LIMIT 51", q, visibility, posts_before)
         crows = await con.fetch(
             "SELECT c.id, c.post_id, c.text, c.hidden, c.created_at, c.author_email, u.nick, "
@@ -7482,7 +7482,7 @@ async def admin_forum(request: Request, q: str = "", visibility: str = "all", po
             "FROM forum_comments c JOIN users u ON u.email=c.author_email "
             "WHERE ($1 = '' OR lower(COALESCE(u.nick,'')) LIKE '%' || $1 || '%' OR c.author_email LIKE '%' || $1 || '%' "
             "OR lower(c.text) LIKE '%' || $1 || '%') "
-            "AND ($2=\'all\' OR c.hidden=($2=\'hidden\')) AND ($3<=0 OR c.id<$3) "
+            "AND ($2=\'all\' OR c.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR c.id<$3) "
             "ORDER BY c.id DESC LIMIT 81", q, visibility, comments_before)
         start, end = _race_bounds()
         await _race_sync_boosts(con)
