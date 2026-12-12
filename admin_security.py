@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS admin_action_log_v1 (
 );
 """
 PUBLIC = {"/api/admin/code", "/api/admin/login"}
+# Legacy migration endpoint verifies its own TEMPLATES_KEY; preserve its established contract.
+LEGACY_KEY_AUTH = {"/api/admin/import-users"}
 
 
 def token_hash(token):
@@ -117,7 +119,7 @@ class AdminSecurityMiddleware:
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         method = scope.get("method", "")
-        if scope["type"] != "http" or not path.startswith("/api/admin/") or path.rstrip("/") in PUBLIC or method == "OPTIONS":
+        if scope["type"] != "http" or not path.startswith("/api/admin/") or path.rstrip("/") in PUBLIC or (method == "POST" and path.rstrip("/") in LEGACY_KEY_AUTH) or method == "OPTIONS":
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers", []))
         token = headers.get(b"x-admin-token", b"").decode("latin1")
