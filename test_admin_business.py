@@ -35,8 +35,14 @@ class BusinessIntegration(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.pool=await asyncpg.create_pool("postgresql://admin_ci:admin_ci@127.0.0.1:5432/admin_ci",min_size=1,max_size=3)
         app=FastAPI()
-        self.service=install(app,lambda r:r.headers.get("x-admin-token")=="ci",lambda:self.pool,
-                             lambda:[{"id":"sample","name":"Sample","source":"test","credits":10}])
+        self.price_loaded=False
+        async def load_models():
+            self.price_loaded=True
+        def models():
+            if not self.price_loaded:
+                raise AssertionError("prices must load before calculation")
+            return [{"id":"sample","name":"Sample","source":"test","credits":10}]
+        self.service=install(app,lambda r:r.headers.get("x-admin-token")=="ci",lambda:self.pool,models,load_models)
         await self.service.pool()
         async with self.pool.acquire() as con:
             await con.execute("""CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,nick TEXT);
