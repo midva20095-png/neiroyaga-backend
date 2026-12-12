@@ -27,6 +27,10 @@ CREATE INDEX IF NOT EXISTS admin_dialog_order_v1 ON admin_dialog_v1(updated_at D
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS assigned_to TEXT NOT NULL DEFAULT '';
 ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS read_through BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS geo_country TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS geo_city TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS geo_country_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_dialog_v1 ADD COLUMN IF NOT EXISTS geo_at TIMESTAMPTZ;
 ALTER TABLE admin_dialog_msg_v1 ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS admin_dialog_rating_v1 (
  id BIGSERIAL PRIMARY KEY, client_id TEXT NOT NULL REFERENCES admin_dialog_v1(client_id),
@@ -99,7 +103,7 @@ class OperatorChat:
     def verified(self,client_id,email):
         return email if email and client_id.startswith("acc_") and self.account_id(email)==client_id else None
 
-    async def capture(self,client_id,body,role="user",email=None,actor="",state="received"):
+    async def capture(self,client_id,body,role="user",email=None,actor="",state="received",geo=None):
         if not valid_cid(client_id) or not isinstance(body,str) or len(body)>MAX_BODY:
             return
         email=self.verified(client_id,email)
@@ -111,6 +115,8 @@ class OperatorChat:
                     verified_email=COALESCE(EXCLUDED.verified_email,admin_dialog_v1.verified_email),
                     stage=CASE WHEN $3='user' THEN 'open' ELSE admin_dialog_v1.stage END,updated_at=now()""",client_id,email,role)
                 await con.execute("INSERT INTO admin_dialog_msg_v1(client_id,role,actor,body,state) VALUES($1,$2,$3,$4,$5)",client_id,role,actor,body,state)
+                if role=="user" and geo and geo.get("country_code"):
+                    await con.execute("UPDATE admin_dialog_v1 SET geo_country=$2,geo_city=$3,geo_country_code=$4,geo_at=now() WHERE client_id=$1",client_id,geo["country"],geo["city"],geo["country_code"])
 
     def capability(self,cid):
         c=self.connections().get(cid) or {}
@@ -291,6 +297,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
             return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"presence":service.presence(client_id),
                     "receipts":[{"id":r["id"],"read_at":r["read_at"].isoformat()} for r in receipts],
                     "rating":{"score":rating["score"],"at":rating["rated_at"].isoformat()} if rating else None,
+                    "geo":{"country":d["geo_country"],"city":d["geo_city"],"country_code":d["geo_country_code"],"at":d["geo_at"].isoformat(),"source":"db-ip"} if d and d["geo_at"] else None,
                     "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
                     "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
                     "priority":d["priority"] if d else "normal","assigned_to":d["assigned_to"] if d else "",
