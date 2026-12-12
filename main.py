@@ -1528,8 +1528,11 @@ async def support_ws(websocket: WebSocket, client_id: str):
             frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
             if frame.startswith("SYSTEM_OP_AUTH:") and len(frame) <= 2048:
                 acc_email = token_subject(frame[len("SYSTEM_OP_AUTH:"):])
-        except (asyncio.TimeoutError, WebSocketDisconnect):
-            return await websocket.close(code=1008)
+        except WebSocketDisconnect:
+            return
+        except (asyncio.TimeoutError, KeyError, RuntimeError):
+            await websocket.close(code=1008)
+            return
         if not acc_email or not hmac.compare_digest(client_id, support_site_acc_id(acc_email)):
             await websocket.close(code=1008)
             return
@@ -1544,7 +1547,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
         await websocket.accept()
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
-    if acc_email and db_ready():
+    if acc_email and (site_account or token_subject(websocket.query_params.get('token', '')) == acc_email) and db_ready():
         try:
             await asyncio.wait_for(_admin_operator.remember_account(client_id, acc_email), timeout=1.0)
         except Exception:
