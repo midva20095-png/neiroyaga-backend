@@ -78,13 +78,14 @@ MSG_COLS="""id,role,actor,CASE WHEN body LIKE 'data:%' THEN NULL ELSE body END A
  WHEN body LIKE 'data:%' THEN 'other' ELSE NULL END AS media,state,read_at,created_at"""
 
 class OperatorChat:
-    def __init__(self,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
+    def __init__(self,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None,site_account_id=None):
         self.pool_getter=pool_getter
         self.connections=connections
         self.deliver=deliver
         self.deliver_tagged=deliver_tagged
         self.db_ready=db_ready
         self.account_id=account_id
+        self.site_account_id=site_account_id
         self.ready_pool=None
         self.lock=asyncio.Lock()
 
@@ -101,7 +102,24 @@ class OperatorChat:
         return pool
 
     def verified(self,client_id,email):
-        return email if email and client_id.startswith("acc_") and self.account_id(email)==client_id else None
+        if not email or not client_id.startswith("acc_"):
+            return None
+        if self.account_id(email)==client_id or (self.site_account_id and self.site_account_id(email)==client_id):
+            return email
+        return None
+
+    async def remember_account(self,cid,email):
+        """Remember a verified account on reconnect to an existing conversation."""
+        email=self.verified(cid,email)
+        if not email:
+            return
+        pool=await self.pool()
+        async with pool.acquire(timeout=3) as con:
+            if not await self.known(con,cid):
+                return
+            await con.execute("""INSERT INTO admin_dialog_v1(client_id,verified_email)
+                VALUES($1,$2) ON CONFLICT(client_id) DO UPDATE
+                SET verified_email=COALESCE(admin_dialog_v1.verified_email,EXCLUDED.verified_email)""",cid,email,timeout=3)
 
     async def capture(self,client_id,body,role="user",email=None,actor="",state="received",geo=None):
         if not valid_cid(client_id) or not isinstance(body,str) or len(body)>MAX_BODY:
@@ -200,7 +218,11 @@ class OperatorChat:
             return True
         # Prior notifications identify a real conversation, but do not prove an account identity.
         if await con.fetchval("SELECT to_regclass('public.admin_support_alerts') IS NOT NULL"):
-            return bool(await con.fetchval("SELECT 1 FROM admin_support_alerts WHERE client_id=$1 LIMIT 1",cid))
+            if await con.fetchval("SELECT 1 FROM admin_support_alerts WHERE client_id=$1 LIMIT 1",cid):
+                return True
+        # Old cabinet conversations predate the operator journal.
+        if await con.fetchval("SELECT to_regclass('public.support_msgs') IS NOT NULL"):
+            return bool(await con.fetchval("SELECT 1 FROM support_msgs WHERE client_id=$1 LIMIT 1",cid))
         return False
 
     def online(self,cid):
@@ -209,8 +231,15 @@ class OperatorChat:
     def current_email(self,cid):
         return self.verified(cid,(self.connections().get(cid) or {}).get("email"))
 
-def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None):
-    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged)
+    def contact_hint(self,cid):
+        # Legacy HELLO is an assertion, not proof of account ownership.
+        value=(self.connections().get(cid) or {}).get("email","")
+        if cid.startswith("user_") and isinstance(value,str) and re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,120}",value):
+            return value
+        return None
+
+def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,deliver_tagged=None,site_account_id=None):
+    service=OperatorChat(pool_getter,connections,deliver,db_ready,account_id,deliver_tagged,site_account_id)
     def err(message,status=400):
         return JSONResponse({"ok":False,"error":message},status_code=status)
     def denied():
@@ -241,6 +270,55 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                 if prior and prior["score"]==score: return {"ok":True}
             return err("Приглашение недоступно или оценка уже сохранена",409)
         except Exception: return unavailable()
+
+    @app.post("/api/admin/dialogs/recover-accounts")
+    async def recover_accounts(request:Request):
+        if not check_admin(request): return denied()
+        if getattr(request.state,"admin_role","owner")!="owner": return err("Только владелец",403)
+        try:
+            data=await request.json()
+            cursor=data.get("cursor","")
+            if not isinstance(cursor,str) or len(cursor)>320: return err("Курсор")
+        except (ValueError,AttributeError,TypeError): return err("Курсор")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                users=await con.fetch("SELECT email FROM users WHERE email>$1 ORDER BY email LIMIT 201",cursor,timeout=5)
+                batch=users[:200]
+                identities={}
+                for u in batch:
+                    email=u["email"]
+                    if not email: continue
+                    for cid in (service.account_id(email),service.site_account_id(email) if service.site_account_id else None):
+                        if valid_cid(cid) and service.verified(cid,email):
+                            identities[cid]=email
+                restored=0
+                if identities:
+                    ids=list(identities)
+                    emails=list(identities.values())
+                    # Only known conversations and server-derived IDs; never create chats for users who did not contact support.
+                    async with con.transaction():
+                        rows=await con.fetch("""UPDATE admin_dialog_v1 d SET verified_email=x.email
+                            FROM unnest($1::text[],$2::text[]) x(cid,email)
+                            WHERE d.client_id=x.cid AND d.verified_email IS DISTINCT FROM x.email
+                            RETURNING d.client_id""",ids,emails,timeout=5)
+                        restored+=len(rows)
+                        if await con.fetchval("SELECT to_regclass('public.support_msgs') IS NOT NULL"):
+                            rows=await con.fetch("""INSERT INTO admin_dialog_v1(client_id,verified_email,updated_at)
+                                SELECT x.cid,x.email,m.at FROM unnest($1::text[],$2::text[]) x(cid,email)
+                                JOIN LATERAL (SELECT MAX(created_at) AS at FROM support_msgs WHERE client_id=x.cid) m ON m.at IS NOT NULL
+                                ON CONFLICT(client_id) DO NOTHING RETURNING client_id""",ids,emails,timeout=5)
+                            restored+=len(rows)
+                        if await con.fetchval("SELECT to_regclass('public.admin_support_alerts') IS NOT NULL"):
+                            rows=await con.fetch("""INSERT INTO admin_dialog_v1(client_id,verified_email,updated_at)
+                                SELECT x.cid,x.email,MAX(a.created_at) FROM unnest($1::text[],$2::text[]) x(cid,email)
+                                JOIN admin_support_alerts a ON a.client_id=x.cid GROUP BY x.cid,x.email
+                                ON CONFLICT(client_id) DO NOTHING RETURNING client_id""",ids,emails,timeout=5)
+                            restored+=len(rows)
+            return {"ok":True,"scanned":len(batch),"restored":restored,
+                    "next_cursor":batch[-1]["email"] if len(users)>200 else None}
+        except Exception:
+            return unavailable()
 
     @app.get("/api/admin/dialogs")
     async def dialogs(request:Request,q:str="",stage:str="",page:int=1,filter:str=""):
@@ -286,6 +364,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                 receipts=await con.fetch("SELECT id,read_at FROM admin_dialog_msg_v1 WHERE client_id=$1 AND role='operator' AND read_at IS NOT NULL ORDER BY id DESC LIMIT 100",client_id,timeout=5)
                 rating=await con.fetchrow("SELECT score,rated_at FROM admin_dialog_rating_v1 WHERE client_id=$1 AND score IS NOT NULL ORDER BY rated_at DESC LIMIT 1",client_id,timeout=3) if profile else None
                 account_profile=None
+                related_dialogs=[]
                 if email and profile:
                     u=await con.fetchrow("""SELECT email,nick,credits,created_at,last_login,blocked,
                         (SELECT COALESCE(SUM(amount_rub),0) FROM payments p WHERE p.email=u.email) AS paid
@@ -294,7 +373,13 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id,
                         account_profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
                                  "blocked":bool(u["blocked"]),"registered":u["created_at"].isoformat() if u["created_at"] else None,
                                  "last_login":u["last_login"].isoformat() if u["last_login"] else None}
-            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"presence":service.presence(client_id),
+                        candidates=[(service.account_id(email),"Личный кабинет")]
+                        if service.site_account_id:
+                            candidates.append((service.site_account_id(email),"Поддержка сайта"))
+                        for cid,label in candidates:
+                            if cid!=client_id and await service.known(con,cid):
+                                related_dialogs.append({"client_id":cid,"label":label})
+            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,"related_dialogs":related_dialogs,"contact_hint":service.contact_hint(client_id),"presence":service.presence(client_id),
                     "receipts":[{"id":r["id"],"read_at":r["read_at"].isoformat()} for r in receipts],
                     "rating":{"score":rating["score"],"at":rating["rated_at"].isoformat()} if rating else None,
                     "geo":{"country":d["geo_country"],"city":d["geo_city"],"country_code":d["geo_country_code"],"at":d["geo_at"].isoformat(),"source":"db-ip"} if d and d["geo_at"] else None,

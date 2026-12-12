@@ -32,7 +32,8 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
             return cid.startswith("acc_")
         app=FastAPI()
         self.service=install(app,lambda r:r.headers.get("x-admin-token")=="ci",lambda:self.pool,
-                             lambda:self.connections,deliver,lambda:True,lambda email:"acc_test1" if email=="ci@example.test" else "acc_other")
+                             lambda:self.connections,deliver,lambda:True,lambda email:"acc_test1" if email=="ci@example.test" else "acc_other",
+                             site_account_id=lambda email:"acc_site1" if email=="ci@example.test" else "acc_site2")
         await self.service.pool()
         async with self.pool.acquire() as con:
             await con.execute("""CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,nick TEXT);
@@ -77,6 +78,49 @@ class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history["items"][0]["text"],"old history")
         r=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
         self.assertEqual([x["text"] for x in r["items"]],["Hello","Reply","Telegram reply"])
+
+    async def test_verified_site_card_and_guest_separation(self):
+        await self.service.capture("acc_site1","Website support",email="ci@example.test")
+        await self.service.capture("user_test1","Guest",email="ci@example.test")
+        p="/api/admin/dialogs/detail"
+        r=(await self.client.get(p,params={"client_id":"acc_site1"})).json()
+        self.assertEqual(r["profile"]["email"],"ci@example.test",r)
+        self.assertEqual(r["profile"]["paid"],50,r)
+        guest=(await self.client.get(p,params={"client_id":"user_test1"})).json()
+        self.assertIsNone(guest["profile"])
+        self.assertIsNone(self.service.verified("acc_site1","other@example.test"))
+        await self.service.capture("acc_test1","Before identity")
+        await self.service.remember_account("acc_test1","ci@example.test")
+        self.connections.clear()
+        r=(await self.client.get(p,params={"client_id":"acc_test1"})).json()
+        self.assertEqual(r["profile"]["email"],"ci@example.test",r)
+
+    async def test_recovery_of_offline_legacy_account(self):
+        self.connections.clear()
+        p="/api/admin/dialogs"
+        before=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertTrue(before["ok"],before)
+        self.assertIsNone(before["profile"])
+        r=(await self.client.post(p+"/recover-accounts",json={"cursor":""})).json()
+        self.assertEqual(r,{"ok":True,"scanned":1,"restored":1,"next_cursor":None})
+        again=(await self.client.post(p+"/recover-accounts",json={"cursor":""})).json()
+        self.assertEqual(again["restored"],0,again)
+        rows=(await self.client.get(p,params={"q":"ci@example.test"})).json()
+        self.assertEqual([x["client_id"] for x in rows["items"]],["acc_test1"])
+        detail=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertEqual(detail["profile"]["email"],"ci@example.test")
+        self.assertEqual(detail["items"],[])
+        history=(await self.client.get(p+"/history",params={"client_id":"acc_test1"})).json()
+        self.assertEqual([x["text"] for x in history["items"]],["old history"])
+        await self.service.capture("acc_site1","Site conversation",email="ci@example.test")
+        site=(await self.client.get(p+"/detail",params={"client_id":"acc_site1"})).json()
+        self.assertEqual(site["related_dialogs"],[{"client_id":"acc_test1","label":"Личный кабинет"}])
+        await self.service.capture("user_test1","Guest",email="ci@example.test")
+        await self.client.post(p+"/recover-accounts",json={"cursor":""})
+        guest=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
+        self.assertIsNone(guest["profile"])
+        self.assertEqual(guest["related_dialogs"],[])
+        self.assertFalse(permitted("support","POST",p+"/recover-accounts"))
 
     async def test_workflow_media_and_offline(self):
         await self.service.capture("user_test1","data:image/png;base64,YQ==")

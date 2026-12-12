@@ -59,3 +59,81 @@ class MainSmoke(unittest.TestCase):
                 self.assertTrue(await m._support_deliver("user_enhanced1","Telegram text"))
                 enhanced.send_text.assert_awaited_once_with("Telegram text")
         asyncio.run(run())
+
+    def test_site_support_identity_and_socket(self):
+        from starlette.websockets import WebSocketDisconnect
+        m=self.main
+        email="ci@example.test"
+        token=m.make_token(email)
+        path="/api/support/operator-identity"
+        self.assertEqual(self.client.get(path).status_code,401)
+        self.assertEqual(self.client.get(path,headers={"Authorization":"Bearer bogus"}).status_code,401)
+        result=self.client.get(path,headers={"Authorization":"Bearer "+token})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.headers["cache-control"],"no-store")
+        cid=result.json()["client_id"]
+        self.assertEqual(cid,m.support_site_acc_id(email))
+        self.assertNotEqual(cid,m.support_acc_id(email))
+        self.assertEqual(m._admin_operator.verified(cid,email),email)
+        self.assertIsNone(m._admin_operator.verified(cid,"other@example.test"))
+        with patch.object(m,"db_ready",return_value=False):
+            with self.client.websocket_connect("/support/ws/"+cid+"?op=1&auth=frame") as ws:
+                ws.send_text("SYSTEM_OP_AUTH:"+token)
+                self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
+                self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
+            with self.client.websocket_connect("/support/ws/"+cid+"?op=1&auth=frame") as ws:
+                ws.send_text("SYSTEM_OP_AUTH:"+m.make_token("other@example.test"))
+                with self.assertRaises(WebSocketDisconnect) as exc:
+                    ws.receive_text()
+                self.assertEqual(exc.exception.code,1008)
+            with self.client.websocket_connect("/support/ws/user_test1?op=1") as ws:
+                self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
+                self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
+
+
+    def test_offline_site_and_legacy_delivery(self):
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+        m=self.main
+        email="ci@example.test"
+        site=m.support_site_acc_id(email)
+        cabinet=m.support_acc_id(email)
+        guest="user_guest1"
+        self.assertTrue(site.startswith("acc_s"))
+        self.assertFalse(cabinet.startswith("acc_s"))
+        con=AsyncMock()
+        pool=MagicMock()
+        pool.acquire.return_value.__aenter__.return_value=con
+        async def run():
+            with patch.object(m,"support_conns",{}),patch.object(m,"db_ready",return_value=True),patch.object(m,"db_pool",pool),patch.object(m,"_support_save",new_callable=AsyncMock) as save:
+                self.assertFalse(await m._support_deliver(site,"Offline site reply"))
+                save.assert_awaited_once_with(site,"admin","Offline site reply")
+                con.execute.assert_awaited_once_with("INSERT INTO support_queue(client_id, payload) VALUES($1,$2)",site,"Offline site reply")
+                con.execute.reset_mock()
+                save.reset_mock()
+                self.assertFalse(await m._support_deliver(cabinet,"Offline cabinet reply"))
+                save.assert_awaited_once_with(cabinet,"admin","Offline cabinet reply")
+                con.execute.assert_not_awaited()
+                save.reset_mock()
+                self.assertFalse(await m._support_deliver(guest,"Offline guest reply"))
+                con.execute.assert_awaited_once_with("INSERT INTO support_queue(client_id, payload) VALUES($1,$2)",guest,"Offline guest reply")
+                save.assert_not_awaited()
+        asyncio.run(run())
+
+    def test_site_reconnect_drains_existing_queue(self):
+        from unittest.mock import AsyncMock, MagicMock
+        m=self.main
+        email="ci@example.test"
+        site=m.support_site_acc_id(email)
+        con=AsyncMock()
+        con.fetch.return_value=[{"id":10,"payload":"Saved reply"}]
+        pool=MagicMock()
+        pool.acquire.return_value.__aenter__.return_value=con
+        with patch.object(m,"support_conns",{}),patch.object(m,"db_ready",return_value=True),patch.object(m,"db_pool",pool),patch.object(m._admin_operator,"remember_account",new_callable=AsyncMock):
+            with self.client.websocket_connect("/support/ws/"+site+"?op=1&auth=frame") as ws:
+                ws.send_text("SYSTEM_OP_AUTH:"+m.make_token(email))
+                self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
+                self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
+                self.assertEqual(ws.receive_text(),"Saved reply")
+            con.fetch.assert_awaited_once_with("SELECT id, payload FROM support_queue WHERE client_id=$1 ORDER BY id",site)
+            con.execute.assert_awaited_once_with("DELETE FROM support_queue WHERE client_id=$1 AND id=$2",site,10)

@@ -1379,6 +1379,20 @@ def support_acc_id(email: str) -> str:
     return "acc_" + hmac.new(("support|" + (APP_SECRET or "")).encode(), norm_email(email).encode(), hashlib.sha256).hexdigest()[:20]
 
 
+def support_site_acc_id(email: str) -> str:
+    """Separate authenticated website chat; never displace the cabinet socket."""
+    return "acc_s" + hmac.new(("support-site|" + (APP_SECRET or "")).encode(), norm_email(email).encode(), hashlib.sha256).hexdigest()[:20]
+
+
+@app.get("/api/support/operator-identity")
+async def support_operator_identity(request: Request):
+    auth = request.headers.get("authorization", "")
+    email = token_subject(auth[7:].strip()) if auth.lower().startswith("bearer ") else ""
+    if not email:
+        return JSONResponse({"ok": False, "error": "Войдите в аккаунт повторно"}, status_code=401, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "client_id": support_site_acc_id(email)}, headers={"Cache-Control": "no-store"})
+
+
 async def _support_save(client_id: str, role: str, payload: str):
     """Переписку из кабинета храним на сервере — её видно с любого устройства."""
     if not client_id.startswith("acc_") or not db_ready():
@@ -1434,7 +1448,7 @@ def _bh_watch_error(err: str):
 
 def _support_label(client_id: str) -> str:
     c = support_conns.get(client_id) or {}
-    return f"({client_id}" + (f" · {c['email']}" if c.get("email") else "") + (" · 👤 из кабинета" if client_id.startswith("acc_") else "") + ")"
+    return f"({client_id}" + (f" · {c['email']}" if c.get("email") else "") + (" · 👤 с сайта" if c.get("site_account") else " · 👤 из кабинета" if client_id.startswith("acc_") else "") + ")"
 
 
 async def _support_forward(client_id: str, data: str):
@@ -1494,7 +1508,7 @@ async def _support_deliver(client_id: str, payload: str, operator_message_id: in
         except Exception:
             if support_conns.get(client_id) is c:
                 support_conns.pop(client_id, None)
-    if db_ready() and not client_id.startswith("acc_"):  # для кабинета ответ уже в истории
+    if db_ready() and (not client_id.startswith("acc_") or client_id.startswith("acc_s")):  # кабинет читает историю; сайт и гости получают очередь
         async with db_pool.acquire() as con:
             await con.execute("INSERT INTO support_queue(client_id, payload) VALUES($1,$2)", client_id, payload)
     return False
@@ -1506,19 +1520,59 @@ async def support_ws(websocket: WebSocket, client_id: str):
         await websocket.close(code=1008)
         return
     acc_email = ""
-    if client_id.startswith("acc_"):
+    site_account = False
+    if client_id.startswith("acc_") and websocket.query_params.get("auth") == "frame":
+        # New website connection: credentials in first encrypted frame, never in URL.
+        await websocket.accept()
+        try:
+            frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+            if frame.startswith("SYSTEM_OP_AUTH:") and len(frame) <= 2048:
+                acc_email = token_subject(frame[len("SYSTEM_OP_AUTH:"):])
+        except WebSocketDisconnect:
+            return
+        except (asyncio.TimeoutError, KeyError, RuntimeError):
+            await websocket.close(code=1008)
+            return
+        if not acc_email or not hmac.compare_digest(client_id, support_site_acc_id(acc_email)):
+            await websocket.close(code=1008)
+            return
+        site_account = True
+    elif client_id.startswith("acc_"):
         acc_email = norm_email(websocket.query_params.get("email", ""))
         if not (acc_email and is_authorized(acc_email, websocket.query_params.get("token", ""))
                 and hmac.compare_digest(client_id, support_acc_id(acc_email))):
             await websocket.close(code=1008)
             return
-    await websocket.accept()
+    if not site_account:
+        await websocket.accept()
     old = support_conns.get(client_id)
-    support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", "")}
+    support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
+    if acc_email and (site_account or token_subject(websocket.query_params.get('token', '')) == acc_email) and db_ready():
+        try:
+            await asyncio.wait_for(_admin_operator.remember_account(client_id, acc_email), timeout=1.0)
+        except Exception:
+            pass
     await websocket.send_text("SYSTEM_CONNECTED")
     if websocket.query_params.get("op") == "1":
         await websocket.send_text("SYSTEM_OP_READY:1")
-    if db_ready():  # отдаём ответы, которые пришли, пока клиента не было
+    if site_account and db_ready():
+        # New site accounts retain queued replies until successful socket send.
+        # Cabinet and guest delivery below are unchanged.
+        try:
+            async with db_pool.acquire() as con:
+                queued = await con.fetch("SELECT id, payload FROM support_queue WHERE client_id=$1 ORDER BY id", client_id)
+            for row in queued:
+                if (support_conns.get(client_id) or {}).get("ws") is not websocket:
+                    break
+                await websocket.send_text(row["payload"])
+                async with db_pool.acquire() as con:
+                    await con.execute("DELETE FROM support_queue WHERE client_id=$1 AND id=$2", client_id, row["id"])
+        except Exception:
+            if (support_conns.get(client_id) or {}).get("ws") is websocket:
+                support_conns.pop(client_id, None)
+            await websocket.close()
+            return
+    elif db_ready():  # отдаём ответы, которые пришли, пока клиента не было
         async with db_pool.acquire() as con:
             rows = await con.fetch("DELETE FROM support_queue WHERE client_id=$1 RETURNING id, payload", client_id)
         for r in sorted(rows, key=lambda x: x["id"]):
@@ -1902,7 +1956,7 @@ _admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
 from admin_geoip import LocalGeoIP
 _admin_geoip = LocalGeoIP()
 from admin_operator import install as _install_admin_operator
-_admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id, deliver_tagged=_support_deliver)
+_admin_operator = _install_admin_operator(app, check_admin, lambda: db_pool, lambda: support_conns, _support_deliver, db_ready, support_acc_id, deliver_tagged=_support_deliver, site_account_id=support_site_acc_id)
 
 
 @app.post("/api/admin/code")

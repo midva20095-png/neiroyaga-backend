@@ -89,20 +89,30 @@ def no_horizontal_overflow(page,width):
     assert actual<=width+2,(width,actual)
 
 
+def assert_fixed_shell(page,width,height):
+    assert page.evaluate("getComputedStyle(document.body).overflowY==='hidden'"),(width,height)
+    assert page.evaluate("document.documentElement.scrollHeight<=innerHeight+2"),(width,height)
+    box=page.locator("#view").bounding_box()
+    assert box and box["y"]>=0 and box["y"]+box["height"]<=height+2,(width,height,box)
+
+
 def assert_workspace(page,width,height):
+    assert_fixed_shell(page,width,height)
     no_horizontal_overflow(page,width)
     assert page.evaluate("document.documentElement.scrollHeight<=innerHeight+2"),(width,height)
-    assert page.locator("#view").evaluate("(e)=>e.scrollHeight<=e.clientHeight+2"),(width,height)
+    assert page.locator("#view").evaluate("(e)=>e.scrollTop===0 && e.scrollHeight<=e.clientHeight+2"),(width,height)
     for selector in ("#dialogShell","#dialogMessages","#dialogSend"):
         box=page.locator(selector).bounding_box()
         assert box and box["y"]>=0 and box["y"]+box["height"]<=height+2,(selector,width,height,box)
     assert page.locator("#dialogMessages").bounding_box()["height"]>=60,(width,height)
 
 def run(browser):
-    for width,height in [(320,640),(390,844),(768,1024),(1280,720),(1440,900)]:
+    for width,height in [(320,640),(390,844),(768,1024),(1280,720),(1440,900),(1536,830)]:
         context,page,errors=open_page(browser,"owner",width,height)
         expect(page.locator("#reportExport")).to_be_visible()
         expect(page.locator("#topUnread")).to_have_text("3")
+        assert_fixed_shell(page,width,height)
+        page.locator("#view").evaluate("(e)=>e.scrollTop=e.scrollHeight")
         no_horizontal_overflow(page,width)
         select(page,"support",width)
         expect(page.locator("[data-live-client]")).to_be_visible()
@@ -193,9 +203,11 @@ def run(browser):
             assert_workspace(page,width,height)
         select(page,"system",width)
         expect(page.locator("#sysResult")).to_contain_text("Push: заданий в очереди")
+        assert_fixed_shell(page,width,height)
         no_horizontal_overflow(page,width)
         select(page,"security",width)
         expect(page.locator("#staffCreate")).to_be_visible()
+        assert_fixed_shell(page,width,height)
         no_horizontal_overflow(page,width)
         page.locator("#logout").click()
         expect(page.locator("#getcode")).to_be_visible()
@@ -304,6 +316,48 @@ def support_protocol(browser):
     context.close()
 
 
+def account_support_protocol(browser):
+    origin="https://support.test"
+    cid="acc_s"+"a"*20
+    html=Path("tilda/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    page=context.new_page()
+    def route_handler(route):
+        path=urlsplit(route.request.url).path
+        if path=="/support":
+            return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        if path=="/api/support/operator-identity":
+            assert route.request.headers.get("authorization")=="Bearer ci-site-token"
+            return route.fulfill(status=200,json={"ok":True,"client_id":cid})
+        return route.fulfill(status=404,json={"off":True})
+    page.route("**/*",route_handler)
+    page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
+        localStorage.setItem('chat_client_id','user_test1');
+        localStorage.setItem('chat_history',JSON.stringify([{type:'outgoing',text:'Guest-only message'}]));
+        localStorage.setItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa',JSON.stringify([{type:'incoming',text:'Account-only message'}]));
+        window.__sockets=[];window.__sent=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
+        send(v){window.__sent.push(v);}
+        close(){this.readyState=3;if(this.onclose)this.onclose({});}
+        emit(v){if(this.onmessage)this.onmessage({data:v});}};""")
+    page.goto(origin+"/support")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_AUTH:ci-site-token')")
+    assert page.evaluate("window.__sockets[0].url").endswith("/"+cid+"?op=1&auth=frame")
+    assert "ci-site-token" not in page.evaluate("window.__sockets[0].url")
+    expect(page.locator("#nyhelp .log")).to_contain_text("Account-only message")
+    expect(page.locator("#nyhelp .log")).not_to_contain_text("Guest-only message")
+    page.evaluate("window.__sockets[0].emit('SYSTEM_CONNECTED')")
+    page.locator("#nyhelp textarea").fill("New account question")
+    page.locator("#nyhelp .send").click()
+    page.wait_for_function("window.__sent.includes('New account question')")
+    page.evaluate("window.__sockets[0].emit('SYSTEM_ACK:New account question'.slice(0,31))")
+    expect(page.locator("#nyhelp .log")).to_contain_text("New account question")
+    assert "New account question" not in page.evaluate("localStorage.getItem('chat_history')")
+    assert "New account question" in page.evaluate("localStorage.getItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa')")
+    context.close()
+
+
+
 if __name__=="__main__":
     engine=os.environ.get("ADMIN_BROWSER","chromium")
     with sync_playwright() as p:
@@ -311,6 +365,7 @@ if __name__=="__main__":
         try:
             run(browser)
             support_protocol(browser)
-            print(engine+": 4 owner sizes, 3 staff roles, report export passed")
+            account_support_protocol(browser)
+            print(engine+": 6 owner sizes, 3 staff roles, guest and account protocol passed")
         finally:
             browser.close()
