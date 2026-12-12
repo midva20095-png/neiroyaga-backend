@@ -1842,6 +1842,8 @@ except Exception as e:
 # Administrative CRM and financial reporting; no public API or billing changes.
 from admin_business import install as _install_admin_business
 _admin_business = _install_admin_business(app, check_admin, lambda: db_pool, lambda: site_model_rows())
+from admin_support import install as _install_admin_support
+_admin_support = _install_admin_support(app, check_admin, lambda: db_pool)
 
 
 @app.post("/api/admin/code")
@@ -2885,11 +2887,15 @@ async def admin_template_save(request: Request):
     cats = [c.strip() for c in str(data.get("cats") or "").replace(";", ",").split(",") if c.strip() and c.strip().lower() != "vip"]
     if data.get("vip"):
         cats.append("VIP")
-    try:
-        image = await _store_template_cover(tid, data.get("image"))
-    except ValueError as e:
-        return {"ok": False, "error": str(e)}
     async with db_pool.acquire() as con:
+      async with con.transaction():
+        await con.execute("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", "admin-template:" + tid)
+        if data.get("create_only") is True and await con.fetchval("SELECT 1 FROM site_templates WHERE id=$1", tid):
+            return {"ok": False, "error": "Этот код уже занят. Выберите другой."}
+        try:
+            image = await _store_template_cover(tid, data.get("image"))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         await con.execute(
             """INSERT INTO site_templates(id, title, descr, image, price, prompt, fields, cats, formats, model, trend, vip, active, sort)
                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
@@ -6969,22 +6975,26 @@ async def hall_delete(request: Request):
 
 
 @app.get("/api/admin/hall")
-async def admin_hall(request: Request):
+async def admin_hall(request: Request, q: str = "", visibility: str = "all", before: int = 0):
     if not check_admin(request):
         return _admin_denied()
     if not db_ready():
-        return {"ok": True, "messages": [], "bans": []}
+        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
+    q = q.strip().lower()[:80]
+    visibility = visibility if visibility in ("all", "visible", "hidden") else "all"
     async with db_pool.acquire() as con:
         rows = await con.fetch(
             "SELECT m.id, m.text, m.hidden, m.created_at, m.email, u.nick, "
             "EXISTS(SELECT 1 FROM hall_bans b WHERE b.email=m.email) AS banned "
-            "FROM hall_messages m JOIN users u ON u.email=m.email ORDER BY m.id DESC LIMIT 80")
+            "FROM hall_messages m JOIN users u ON u.email=m.email "
+            "WHERE ($1=\'\' OR position($1 in lower(COALESCE(u.nick,\'\'))) > 0 OR position($1 in lower(m.email)) > 0 OR position($1 in lower(m.text)) > 0) "
+            "AND ($2=\'all\' OR m.hidden=($2=\'hidden\')) AND ($3<=0 OR m.id<$3) ORDER BY m.id DESC LIMIT 81", q, visibility, before)
         bans = await con.fetch(
             "SELECT b.email, u.nick, b.created_at FROM hall_bans b LEFT JOIN users u ON u.email=b.email ORDER BY b.created_at DESC LIMIT 50")
-    return {"ok": True, "messages": [{
+    return {"ok": True, "more": len(rows)>80, "messages": [{
         "id": r["id"], "text": r["text"], "hidden": r["hidden"], "email": r["email"], "nick": r["nick"] or "",
         "banned": bool(r["banned"]), "at": r["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for r in rows], "bans": [{
+    } for r in rows[:80]], "bans": [{
         "email": b["email"], "nick": b["nick"] or "", "at": b["created_at"].strftime("%d.%m.%Y %H:%M"),
     } for b in bans]}
 
@@ -7001,8 +7011,8 @@ async def admin_hall_hide(request: Request):
     if not db_ready() or not mid:
         return {"ok": False, "error": "Сообщение не найдено"}
     async with db_pool.acquire() as con:
-        await con.execute("UPDATE hall_messages SET hidden=$2 WHERE id=$1", mid, bool(data.get("hidden", True)))
-    return {"ok": True}
+        changed = await con.fetchval("UPDATE hall_messages SET hidden=$2 WHERE id=$1 RETURNING id", mid, bool(data.get("hidden", True)))
+    return {"ok": True} if changed else {"ok": False, "error": "Сообщение не найдено"}
 
 
 @app.post("/api/admin/hall/purge")
@@ -7447,12 +7457,13 @@ async def forum_media(post_id: int):
 
 
 @app.get("/api/admin/forum")
-async def admin_forum(request: Request, q: str = ""):
+async def admin_forum(request: Request, q: str = "", visibility: str = "all", posts_before: int = 0, comments_before: int = 0):
     if not check_admin(request):
         return _admin_denied()
     if not db_ready():
-        return {"ok": True, "posts": [], "comments": []}
+        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
     q = str(q or "").strip().lower()[:80]
+    visibility = visibility if visibility in ("all", "visible", "hidden") else "all"
     async with db_pool.acquire() as con:
         rows = await con.fetch(
             "SELECT p.id, p.caption, p.origin, p.share_prompt, p.hidden, p.created_at, p.author_email, u.nick, "
@@ -7463,14 +7474,16 @@ async def admin_forum(request: Request, q: str = ""):
             "FROM forum_posts p JOIN users u ON u.email=p.author_email "
             "WHERE ($1 = '' OR lower(u.nick) LIKE '%' || $1 || '%' OR lower(p.caption) LIKE '%' || $1 || '%' "
             "OR p.author_email LIKE '%' || $1 || '%') "
-            "ORDER BY p.id DESC LIMIT 50", q)
+            "AND ($2=\'all\' OR p.hidden=($2=\'hidden\')) AND ($3<=0 OR p.id<$3) "
+            "ORDER BY p.id DESC LIMIT 51", q, visibility, posts_before)
         crows = await con.fetch(
             "SELECT c.id, c.post_id, c.text, c.hidden, c.created_at, c.author_email, u.nick, "
             "COALESCE(u.blocked, FALSE) AS blocked "
             "FROM forum_comments c JOIN users u ON u.email=c.author_email "
             "WHERE ($1 = '' OR lower(COALESCE(u.nick,'')) LIKE '%' || $1 || '%' OR c.author_email LIKE '%' || $1 || '%' "
             "OR lower(c.text) LIKE '%' || $1 || '%') "
-            "ORDER BY c.id DESC LIMIT 80", q)
+            "AND ($2=\'all\' OR c.hidden=($2=\'hidden\')) AND ($3<=0 OR c.id<$3) "
+            "ORDER BY c.id DESC LIMIT 81", q, visibility, comments_before)
         start, end = _race_bounds()
         await _race_sync_boosts(con)
         points = _race_points("u")
@@ -7495,18 +7508,18 @@ async def admin_forum(request: Request, q: str = ""):
             "WHERE COALESCE(p.likes_boost,0) > 0 OR COALESCE(p.views_boost,0) > 0 "
             "ORDER BY p.likes_boost DESC, p.id DESC LIMIT 40")
         prizes = await _race_prizes(con)
-    return {"ok": True, "prizes": prizes, "week_ends": int(end.timestamp()), "posts": [{
+    return {"ok": True, "posts_more": len(rows)>50, "comments_more": len(crows)>80, "prizes": prizes, "week_ends": int(end.timestamp()), "posts": [{
         "id": r["id"], "nick": r["nick"], "email": r["author_email"], "caption": r["caption"] or "",
         "origin": r["origin"], "share_prompt": r["share_prompt"], "hidden": r["hidden"],
         "likes": int(r["likes"] or 0), "likes_boost": int(r["likes_boost"] or 0),
         "views": int(r["views"] or 0), "views_boost": int(r["views_boost"] or 0),
         "comments": int(r["comments"] or 0), "blocked": bool(r["blocked"]),
         "at": r["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for r in rows], "comments": [{
+    } for r in rows[:50]], "comments": [{
         "id": c["id"], "post_id": c["post_id"], "nick": c["nick"] or "", "email": c["author_email"],
         "text": c["text"], "hidden": c["hidden"], "blocked": bool(c["blocked"]),
         "at": c["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for c in crows], "leaders": [{
+    } for c in crows[:80]], "leaders": [{
         "nick": x["nick"], "email": x["email"],
         "real": int(x["real_likes"] or 0), "boost": int(x["boost_likes"] or 0),
         "week_real": int(x["real_week"] or 0),
