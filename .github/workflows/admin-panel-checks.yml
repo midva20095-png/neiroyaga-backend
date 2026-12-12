@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt httpx
-      - run: python -m py_compile main.py admin_alerts.py admin_security.py admin_business.py admin_support.py admin_staff.py admin_operator.py
-      - run: python -m unittest test_admin_alerts test_admin_security test_admin_hub test_admin_business test_admin_support test_admin_staff test_admin_operator -v
+      - run: python -m py_compile main.py admin_alerts.py admin_security.py admin_business.py admin_support.py admin_staff.py admin_operator.py admin_geoip.py
+      - run: python -m unittest test_admin_alerts test_admin_security test_admin_hub test_admin_business test_admin_support test_admin_staff test_admin_operator test_admin_geoip -v
       - run: python -m unittest test_admin_main_smoke -v
       - uses: actions/setup-node@v4
         with:
