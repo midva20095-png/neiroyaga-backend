@@ -196,6 +196,10 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 [hidden]{display:none!important}
+ .admin-device>div,.two>label,.row>label{min-width:0;overflow-wrap:anywhere}
+.admin-device>div{flex:1}
+#view{overflow-wrap:anywhere}
+@media(max-width:767px){body:has(#app .top) .top-links{width:100%;justify-content:flex-start;margin-left:0}body:has(#app .top) .top h1{flex-basis:100%;overflow-wrap:anywhere}.gallery{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}.admin-actions .in{min-width:0}.card .two{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -349,6 +353,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     if(adminRole==='owner')return;
     var selectors=adminRole==='moderator'?'#hclear,#fclear,#cclear,[data-hpurge],[data-fpurge],[data-cpurge],[data-hban],[data-unban],[data-ban],[data-boost],[data-bl],[data-bv]':adminRole==='finance'?'#expenseSave,[data-void],.costSave,[data-u]':'';
     if(selectors)document.querySelectorAll(selectors).forEach(function(el){el.disabled=true;el.hidden=true;});
+    if(adminRole==='finance'){document.querySelectorAll('.costAmount,.costRate,.costBasis').forEach(function(el){el.readOnly=true;});var x=document.getElementById('expenseSave');if(x&&x.closest('.card'))x.closest('.card').hidden=true;}
   }
   new MutationObserver(lockStaffControls).observe(app,{childList:true,subtree:true});
   var MODEL_GROUPS = ['Чат', 'Чат дешевле', 'Картинки', 'Картинки дешевле', 'Видео', 'Музыка'];
@@ -432,12 +437,14 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
   function summary() {
     view('<p class="dim">Загружаю…</p>');
+    var requestPeriod=S.period||'30',marker=document.getElementById('view').firstChild;
     Promise.all([api('/api/admin/stats'), api('/api/admin/analytics?period=' + encodeURIComponent(S.period || '30'))]).then(function (pair) {
+      if(!marker.isConnected||S.tab!=='sum'||S.user)return;
       var r = pair[0], a = pair[1];
       if (!r.ok) { view('<p>' + esc(r.error) + '</p>'); return; }
       if (!a.ok) { view('<p>' + esc(a.error || 'Аналитика не открылась') + '</p>'); return; }
       var u = r.users;
-      var h = periodBar() + '<div class="grid">' +
+      var h = periodBar() + '<div class="admin-actions"><button class="ghost" id="reportExport">Выгрузить сводку CSV</button></div><div class="grid">' +
         '<div class="kpi hot"><small>Выручка</small><b>' + n(a.revenue) + ' ₽</b></div>' +
         '<div class="kpi"><small>Оплат</small><b>' + n(a.payments) + '</b></div>' +
         '<div class="kpi"><small>Средний чек</small><b>' + n(a.average) + ' ₽</b></div>' +
@@ -471,6 +478,10 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
       h += '<p class="dim" style="font-size:12.5px">Бот Telegram: ' + (r.bot ? '✅ подключён' : '❌ не настроен') + ' · Чеки 54-ФЗ: ' + (r.receipts ? '✅ передаются в ЮKassa' : '⚪ не передаются (YOOKASSA_RECEIPT)') + ' · в поддержке сейчас: ' + r.support_online + '</p>';
       view(h);
       bindUsers();
+      document.getElementById('reportExport').onclick=function(){
+        var rows=[['Показатель','Значение','Единица'],['Период',requestPeriod,''],['Зарегистрированные оплаты',a.revenue,'RUB'],['Платежи',a.payments,'шт.'],['Средний чек',a.average,'RUB'],['Регистрации',a.registrations,'чел.'],['Клиенты со списаниями',a.generators,'чел.'],['Повторные покупатели',a.repeatBuyers,'чел.'],['Конверсия в оплату',a.toPayment,'%'],['Баланс всех клиентов (текущий)',u.credits,'кредиты'],['Клиенты всего (текущий)',u.total,'чел.']];
+        downloadCsv('neiroyaga-summary-'+requestPeriod+'.csv',rows);
+      };
       document.querySelectorAll('#view [data-period]').forEach(function (b) {
         b.onclick = function () { S.period = b.getAttribute('data-period'); summary(); };
       });
@@ -739,10 +750,13 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     if(/^[\s]*[=+\-@]/.test(v)||/^[\t\r\n]/.test(v))v="'"+v;
     return '"'+v.replace(/"/g,'""')+'"';
   }
+  function downloadCsv(filename,rows){
+    var csv=rows.map(function(row){return row.map(csvCell).join(';');}).join('\r\n');
+    var url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');
+    a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  }
   function exportPayments(items){
-    var csv=[['Дата','Клиент','ID платежа','Сумма, RUB','Кредиты']].concat(items.map(function(p){return [p.at,p.email,p.id,p.rub,p.credits];})).map(function(row){return row.map(csvCell).join(';');}).join('\r\n');
-    var url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})), a=document.createElement('a');
-    a.href=url;a.download='neiroyaga-payments-page.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+    downloadCsv('neiroyaga-payments-page.csv',[['Дата','Клиент','ID платежа','Сумма, RUB','Кредиты']].concat(items.map(function(p){return [p.at,p.email,p.id,p.rub,p.credits];})));
   }
   function financePage(){
     view('<h2 class="admin-head">Платежи и финансы</h2><p class="admin-sub">Реестр зарегистрированных оплат. Не включает внешние расходы и не является расчётом прибыли.</p><div class="card"><div class="row"><input class="in" id="paySearch" aria-label="Поиск платежей" placeholder="Почта или ID платежа" value="'+esc(S.paySearch||'')+'"><select class="in" id="payPeriod"><option value="today">Сегодня</option><option value="7">7 дней</option><option value="30">30 дней</option><option value="all">Весь период</option></select><button class="btn" id="payGo">Найти</button></div></div><div id="payResult"></div>');
@@ -765,8 +779,11 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     view('<h2 class="admin-head">Состояние сайта</h2><p class="admin-sub">Проверка выполняется только при открытии раздела или по кнопке. Без постоянного опроса.</p><div class="admin-actions"><button class="ghost" id="sysReload">Обновить</button><a class="ghost" target="_blank" rel="noopener noreferrer" href="https://railway.com/project/294343de-2bdd-45e8-8f77-55399d46e9de">Railway: ресурсы и резервные копии</a></div><div id="sysResult" class="card"></div>');
     var target=document.getElementById('sysResult'), button=document.getElementById('sysReload');
     function run(){button.disabled=true;target.textContent='Проверяю…';
-      api('/api/admin/system-status').then(function(r){if(!target.isConnected)return;if(!r.ok)throw Error(r.error||'Проверка недоступна');
+      Promise.allSettled([api('/api/admin/system-status'),api('/api/admin/push/status')]).then(function(pair){if(!target.isConnected)return;if(pair[0].status!=='fulfilled')throw Error('Проверка сервера недоступна');var r=pair[0].value;if(!r.ok)throw Error(r.error||'Проверка недоступна');
         var rows=[['Сервер сайта',r.backend?'Ответ получен':'Нет ответа'],['PostgreSQL',r.database?'SELECT 1: успешно':'Нет связи'],['Перенос пользователей',r.database_migrated?'Флаг включён':'Флаг не включён'],['Telegram',r.telegram_configured?'Настройки заданы (доставка не проверялась)':'Не настроен'],['Административные уведомления',r.admin_alerts_available?'Модуль подключён':'Не подключён'],['Открытые подключения поддержки',n(r.support_connections)]];
+        var p=pair[1].status==='fulfilled'?pair[1].value:null;
+        if(p&&p.ok){rows.push(['Push: подписанных устройств',n(p.devices)],['Push: непрочитанных',n(p.unread)],['Push: заданий в очереди',n(p.queued)],['Push: задания с попытками отправки',n(p.attempted)],['Push: ключ VAPID',p.key_ready?'Создан':'Не создан'],['Push: самое раннее задание',p.oldest?dt(p.oldest):'Очередь пуста']);}
+        else rows.push(['Диагностика push','Недоступна']);
         target.innerHTML='<p class="dim">Проверено: '+esc(dt(r.checked_at))+'</p><table>'+rows.map(function(v){return '<tr><th>'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>';}).join('')+'</table><p class="admin-help">CPU, память, расходы и резервные копии проверяются в Railway. Здесь не показываются неподтверждённые метрики.</p>';
       }).catch(function(e){if(target.isConnected)target.textContent=e.message||'Не удалось проверить';}).finally(function(){button.disabled=false;});
     }button.onclick=run;run();
