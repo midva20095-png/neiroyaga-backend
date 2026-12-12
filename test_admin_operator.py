@@ -1,0 +1,99 @@
+"""Operator channel integration on disposable PostgreSQL. No Telegram or real client."""
+import os
+import unittest
+import uuid
+import asyncpg
+import httpx
+from fastapi import FastAPI
+from admin_operator import install,payload
+from admin_staff import permitted
+
+class Validation(unittest.TestCase):
+    def test_payload(self):
+        self.assertEqual(payload(" hello "),"hello")
+        for bad in ("", "SYSTEM_CLOSE_DIALOG","CLIENT_CLOSED_DIALOG","data:text/html;base64,AAAA","data:image/png;base64,@@","x"*3001):
+            with self.assertRaises(ValueError): payload(bad)
+        self.assertEqual(payload("data:audio/ogg;base64,YQ=="),"data:audio/ogg;base64,YQ==")
+
+    def test_permissions(self):
+        self.assertTrue(permitted("support","POST","/api/admin/dialogs/send"))
+        self.assertFalse(permitted("moderator","POST","/api/admin/dialogs/send"))
+        self.assertFalse(permitted("finance","GET","/api/admin/dialogs/detail"))
+        self.assertFalse(permitted("support","POST","/api/admin/credits"))
+
+@unittest.skipUnless(os.getenv("ADMIN_CI_POSTGRES")=="1","CI database not enabled")
+class OperatorIntegration(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.pool=await asyncpg.create_pool("postgresql://admin_ci:admin_ci@127.0.0.1:5432/admin_ci",min_size=1,max_size=3)
+        self.sent=[]
+        self.connections={"acc_test1":{"email":"ci@example.test"},"user_test1":{"email":"ci@example.test"}}
+        async def deliver(cid,body):
+            self.sent.append((cid,body))
+            return cid.startswith("acc_")
+        app=FastAPI()
+        self.service=install(app,lambda r:r.headers.get("x-admin-token")=="ci",lambda:self.pool,
+                             lambda:self.connections,deliver,lambda:True,lambda email:"acc_test1" if email=="ci@example.test" else "acc_other")
+        await self.service.pool()
+        async with self.pool.acquire() as con:
+            await con.execute("""CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,nick TEXT);
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS credits INTEGER DEFAULT 0;
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT now();
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login TIMESTAMPTZ DEFAULT now();
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked BOOLEAN DEFAULT FALSE;
+                CREATE TABLE IF NOT EXISTS payments(payment_id TEXT PRIMARY KEY,email TEXT,amount_rub NUMERIC,created_at TIMESTAMPTZ);
+                CREATE TABLE IF NOT EXISTS support_msgs(id BIGSERIAL PRIMARY KEY,client_id TEXT,role TEXT,payload TEXT,created_at TIMESTAMPTZ DEFAULT now());
+                TRUNCATE admin_dialog_msg_v1,admin_dialog_v1,users,payments,support_msgs RESTART IDENTITY;
+                INSERT INTO users(email,nick,credits) VALUES('ci@example.test','CI',10);
+                INSERT INTO payments(payment_id,email,amount_rub,created_at) VALUES('test','ci@example.test',50,now());
+                INSERT INTO support_msgs(client_id,role,payload) VALUES('acc_test1','user','old history');""")
+        self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test",headers={"x-admin-token":"ci"})
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        await self.pool.close()
+
+    async def test_account_guest_privacy_and_reply(self):
+        await self.service.capture("acc_test1","Hello",email="ci@example.test")
+        await self.service.capture("user_test1","Guest",email="ci@example.test")
+        p="/api/admin/dialogs"
+        self.assertEqual((await self.client.get(p,headers={"x-admin-token":"bad"})).status_code,401)
+        r=(await self.client.get(p)).json()
+        self.assertEqual(r["total"],2,r)
+        r=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertEqual(r["profile"]["paid"],50,r)
+        self.assertEqual(r["items"][0]["text"],"Hello")
+        guest=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
+        self.assertIsNone(guest["profile"])
+        data={"client_id":"acc_test1","request_id":str(uuid.uuid4()),"body":"Reply"}
+        for _ in range(2):
+            r=(await self.client.post(p+"/send",json=data)).json()
+            self.assertEqual(r["state"],"socket",r)
+        self.assertEqual(self.sent,[("acc_test1","Reply")])
+        self.assertEqual((await self.client.post(p+"/send",json={**data,"body":"Changed"})).status_code,409)
+        self.assertEqual((await self.client.post(p+"/send",json={**data,"client_id":"user_unknown","request_id":str(uuid.uuid4())})).status_code,404)
+        await self.service.capture("acc_test1","Telegram reply",role="operator",actor="telegram",state="socket")
+        history=(await self.client.get(p+"/history",params={"client_id":"acc_test1"})).json()
+        self.assertEqual(history["items"][0]["text"],"old history")
+        r=(await self.client.get(p+"/detail",params={"client_id":"acc_test1"})).json()
+        self.assertEqual([x["text"] for x in r["items"]],["Hello","Reply","Telegram reply"])
+
+    async def test_workflow_media_and_offline(self):
+        await self.service.capture("user_test1","data:image/png;base64,YQ==")
+        p="/api/admin/dialogs"
+        r=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
+        msg=r["items"][0]
+        self.assertEqual(msg["media"],"photo")
+        self.assertIsNone(msg["text"])
+        m=(await self.client.get(p+"/media",params={"client_id":"user_test1","id":msg["id"]})).json()
+        self.assertEqual(m["data"],"data:image/png;base64,YQ==")
+        self.assertEqual((await self.client.get(p+"/media",params={"client_id":"acc_test1","id":msg["id"]})).status_code,404)
+        data={"client_id":"user_test1","stage":"resolved","note":"internal","reported_place":"Россия, Москва","version":0}
+        self.assertTrue((await self.client.post(p+"/workflow",json=data)).json()["ok"])
+        self.assertEqual((await self.client.post(p+"/workflow",json=data)).status_code,409)
+        send={"client_id":"user_test1","request_id":str(uuid.uuid4()),"body":"Reply"}
+        self.assertEqual((await self.client.post(p+"/send",json=send)).status_code,409)
+        await self.service.capture("user_test1","new question")
+        self.assertEqual((await self.client.post(p+"/send",json=send)).json()["state"],"stored")
+        r=(await self.client.get(p+"/detail",params={"client_id":"user_test1"})).json()
+        self.assertEqual(r["stage"],"open")
+        self.assertEqual(r["reported_place"],"Россия, Москва")
