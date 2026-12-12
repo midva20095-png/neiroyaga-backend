@@ -2058,24 +2058,68 @@ async def admin_analytics(request: Request, period: str = "30"):
 
 
 @app.get("/api/admin/users")
-async def admin_users(request: Request, q: str = "", blocked: str = ""):
+async def admin_users(request: Request, q: str = "", blocked: str = "", page: int = 1, limit: int = 0):
     if not check_admin(request):
         return _admin_denied()
+    if not db_ready():
+        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
     q = str(q or "").strip().lower()[:80]
     only_blocked = str(blocked or "") == "1"
+    limit = max(1, min(limit or (200 if only_blocked else 50), 200))
+    page = max(1, min(page, 100000))
     async with db_pool.acquire() as con:
+        total = await con.fetchval(
+            "SELECT COUNT(*) FROM users u WHERE ($1 = '' OR u.email LIKE '%' || $1 || '%' OR lower(COALESCE(u.nick, '')) LIKE '%' || $1 || '%') AND ($2 = FALSE OR u.blocked)", q, only_blocked)
+        page = min(page, max(1, (total + limit - 1) // limit))
         rows = await con.fetch(
             "SELECT u.email, u.nick, u.credits, u.created_at, u.last_login, u.blocked, v.until AS vip, "
             " (SELECT COALESCE(SUM(amount_rub),0) FROM payments p WHERE p.email=u.email) AS paid "
             "FROM users u LEFT JOIN vip_subs v ON v.email=u.email "
             "WHERE ($1 = '' OR u.email LIKE '%' || $1 || '%' OR lower(COALESCE(u.nick, '')) LIKE '%' || $1 || '%') "
             "AND ($2 = FALSE OR u.blocked) "
-            "ORDER BY COALESCE(u.last_login, u.created_at) DESC LIMIT $3",
-            q, only_blocked, 200 if only_blocked else 50)
-    return {"ok": True, "users": [{"email": r["email"], "nick": r["nick"], "credits": r["credits"], "created": r["created_at"].isoformat(),
+            "ORDER BY COALESCE(u.last_login, u.created_at) DESC, u.email LIMIT $3 OFFSET $4",
+            q, only_blocked, limit, (page - 1) * limit)
+    return {"ok": True, "total": int(total), "page": page, "limit": limit, "users": [{"email": r["email"], "nick": r["nick"], "credits": r["credits"], "created": r["created_at"].isoformat(),
                                    "last": r["last_login"].isoformat() if r["last_login"] else None, "blocked": bool(r["blocked"]),
                                    "vip": r["vip"].strftime("%d.%m.%Y") if r["vip"] and r["vip"].timestamp() > time.time() else None,
                                    "paid": float(r["paid"] or 0)} for r in rows]}
+
+
+@app.get("/api/admin/payments")
+async def admin_payments(request: Request, q: str = "", period: str = "30", page: int = 1):
+    if not check_admin(request):
+        return _admin_denied()
+    if not db_ready():
+        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
+    q = str(q or "").strip().lower()[:120]
+    key, span, _, _ = _analytics_period(period)
+    # Period expression is produced only by the existing whitelisted helper.
+    where = span("created_at") + " AND ($1 = '' OR lower(email) LIKE '%' || $1 || '%' OR lower(payment_id) LIKE '%' || $1 || '%')"
+    async with db_pool.acquire() as con:
+        totals = await con.fetchrow(f"SELECT COUNT(*) AS n, COALESCE(SUM(amount_rub),0) AS rub, COALESCE(SUM(credits),0) AS credits FROM payments WHERE {where}", q)
+        page = min(max(1, page), max(1, (int(totals["n"]) + 49) // 50))
+        rows = await con.fetch(f"SELECT payment_id, email, amount_rub, credits, created_at FROM payments WHERE {where} ORDER BY created_at DESC, payment_id LIMIT 50 OFFSET $2", q, (page - 1) * 50)
+    return {"ok": True, "period": key, "page": page, "limit": 50, "total": int(totals["n"]),
+            "rub": float(totals["rub"]), "credits": int(totals["credits"]),
+            "items": [{"id": r["payment_id"], "email": r["email"], "rub": float(r["amount_rub"] or 0), "credits": r["credits"], "at": r["created_at"].isoformat()} for r in rows]}
+
+
+@app.get("/api/admin/system-status")
+async def admin_system_status(request: Request):
+    if not check_admin(request):
+        return _admin_denied()
+    db_ok = False
+    if db_pool:
+        try:
+            async with db_pool.acquire(timeout=3) as con:
+                db_ok = (await con.fetchval("SELECT 1", timeout=3)) == 1
+        except Exception:
+            pass
+    return {"ok": True, "backend": True, "database": db_ok, "database_migrated": bool(DB_MIGRATED),
+            "telegram_configured": bool(TG_BOT_TOKEN and TG_ADMIN_CHAT),
+            "support_connections": len(support_conns),
+            "admin_alerts_available": _admin_alerts is not None,
+            "checked_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
 
 
 @app.get("/api/admin/user/{email}")
