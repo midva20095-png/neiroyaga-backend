@@ -1541,9 +1541,9 @@ async def support_ws(websocket: WebSocket, client_id: str):
                 # Admin-only notification, isolated from live delivery.
                 if _admin_alerts is not None:
                     try:
-                        _admin_alerts.enqueue(client_id, data)
+                        await asyncio.wait_for(_admin_alerts.capture(client_id, data), timeout=1.5)
                     except Exception:
-                        pass
+                        print("Admin alert persistence unavailable; support delivery continues")
                 await _support_forward(client_id, data)
             except Exception as e:
                 print(f"⚠️ Поддержка: не удалось переслать сообщение {client_id}: {e}")
