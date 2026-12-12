@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install fastapi httpx pillow asyncpg 'pywebpush>=2.0,<3'
-      - run: python -m py_compile main.py admin_alerts.py admin_security.py
-      - run: python -m unittest test_admin_alerts test_admin_security test_admin_hub -v
+      - run: python -m py_compile main.py admin_alerts.py admin_security.py admin_business.py
+      - run: python -m unittest test_admin_alerts test_admin_security test_admin_hub test_admin_business -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
