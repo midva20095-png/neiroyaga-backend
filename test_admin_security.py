@@ -34,7 +34,14 @@ class MiddlewareTest(unittest.TestCase):
         async def login():
             return {"ok": True}
 
+        @app.post("/api/admin/import-users")
+        async def import_users(request: Request):
+            body = await request.json()
+            return {"ok": body.get("key") == "test-legacy-key"}
+
         client = TestClient(app)
+        self.assertTrue(client.post("/api/admin/import-users",json={"key":"test-legacy-key"}).json()["ok"])
+        self.assertFalse(client.post("/api/admin/import-users",json={"key":"wrong"}).json()["ok"])
         self.assertEqual(client.get("/public").status_code, 200)
         self.assertEqual(client.post("/api/admin/login").status_code, 200)
         self.assertEqual(security.authenticate.await_count, 0)
