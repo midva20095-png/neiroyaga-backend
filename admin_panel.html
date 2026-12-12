@@ -200,6 +200,20 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
 .admin-device>div{flex:1}
 #view{overflow-wrap:anywhere}
 @media(max-width:767px){body:has(#app .top) .top-links{width:100%;justify-content:flex-start;margin-left:0}body:has(#app .top) .top h1{flex-basis:100%;overflow-wrap:anywhere}.gallery{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}.admin-actions .in{min-width:0}.card .two{grid-template-columns:minmax(0,1fr)}}
+
+.dialog-shell{display:grid;grid-template-columns:minmax(210px,0.8fr) minmax(280px,1.7fr) minmax(210px,0.85fr);gap:10px;align-items:start}
+.dialog-shell>*{min-width:0}.dialog-list{display:flex;flex-direction:column;gap:7px;max-height:65vh;overflow:auto}
+.dialog-person{background:rgba(136,86,200,.08);border:1px solid rgba(178,131,250,.2);border-radius:12px;padding:12px;text-align:left;color:inherit;cursor:pointer;width:100%;overflow-wrap:anywhere}
+.dialog-person[aria-current=true]{border-color:#bd85ff;background:rgba(161,97,243,.22)}.dialog-person small{display:block;margin-top:5px;color:var(--dim,#b6a8ca)}
+.dialog-window{display:flex;flex-direction:column;gap:10px;min-height:520px}.dialog-messages{display:flex;flex-direction:column;gap:10px;height:clamp(260px,45vh,540px);overflow:auto;padding:8px;overscroll-behavior:contain}
+.dialog-bubble{align-self:flex-start;background:rgba(151,113,205,.15);border:1px solid rgba(178,131,250,.18);border-radius:14px 14px 14px 4px;padding:10px 13px;max-width:90%;overflow-wrap:anywhere}
+.dialog-bubble.operator{align-self:flex-end;background:linear-gradient(135deg,#54308c,#7339a9);border-radius:14px 14px 4px 14px;color:#fff}
+.dialog-bubble .dialog-text{white-space:pre-wrap}.dialog-bubble small{display:block;margin-top:6px;opacity:.85;font-size:11px}.dialog-bubble img,.dialog-bubble audio{max-width:100%}
+.dialog-compose textarea{width:100%;resize:vertical;min-height:70px}.dialog-profile label{display:block;margin:9px 0}.dialog-profile .in{width:100%}.dialog-profile strong{overflow-wrap:anywhere}
+.dialog-online{display:inline-block;width:8px;height:8px;border-radius:50%;background:#a498b4;margin-right:5px}.dialog-online.yes{background:#54e0a4}
+.dialog-mobile-back{display:none}.dialog-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+@media(max-width:1050px){.dialog-shell{grid-template-columns:minmax(180px,.8fr) minmax(270px,1.5fr)}.dialog-profile{grid-column:1/-1}}
+@media(max-width:767px){.dialog-shell{grid-template-columns:minmax(0,1fr)}.dialog-shell[data-selected=true] .dialog-inbox{display:none}.dialog-shell[data-selected=false] .dialog-window,.dialog-shell[data-selected=false] .dialog-profile{display:none}.dialog-mobile-back{display:inline-flex}.dialog-messages{height:42vh}.dialog-window{min-height:0}.dialog-list{max-height:none}.dialog-profile{grid-column:auto}}
 </style>
 </head>
 <body>
@@ -222,6 +236,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     promo: 'Коды на кредиты и бонус к пополнению.',
     support: 'Входящие обращения, уведомления и подключённые устройства.',
     cases: 'Архив v2, внутренние статусы и заметки по обращениям.',
+    dialogs: 'Общение с клиентами, переписка, карточка клиента и сведения о нём.',
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
     security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
@@ -262,7 +277,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   /* ---------- вход ---------- */
   var adminRole='owner', adminActor='owner';
   var roleNames={owner:'Владелец',support:'Поддержка',moderator:'Модератор',finance:'Финансист'};
-  var roleTabs={support:['cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
+  var roleTabs={support:['dialogs','cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
   function login(msg) {
     stopAlerts();
     S={tab:'sum',q:'',user:null,period:'30',tplShow:'all',tplPhoto:'',tplPhotoTouched:false};
@@ -314,10 +329,10 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   async function main() {
     try{var identity=await api('/api/admin/me');if(!identity.ok)throw Error(identity.error||'Не удалось проверить роль');adminRole=identity.role;adminActor=identity.actor;}
     catch(e){if(T)login(e.message||'Не удалось проверить сессию');return;}
-    if (location.hash === '#support') S.tab = 'support';
+    if (location.hash === '#support') S.tab = 'dialogs';
     if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -352,7 +367,7 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
   function view(h) { document.getElementById('view').innerHTML = h; }
   function lockStaffControls(){
@@ -1292,12 +1307,12 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
     var target=document.getElementById('supportAlerts');if(!target)return;
     var names={text:'Текст',photo:'Фото',voice:'Голосовое'};
     target.innerHTML='<h3>Входящие обращения</h3><p class="dim">Непрочитанные: '+(alertState.unread===null?'—':n(alertState.unread))+
-      '. Последние 100 событий. Ответы остаются в действующем боте поддержки.</p>'+
+      '. Последние 100 событий. Нажмите на клиента, чтобы открыть диалог.</p>'+
       (alertState.error?'<p role="alert" class="admin-status">'+esc(alertState.error)+'</p>':'')+
       '<div class="admin-actions"><button class="ghost" id="reloadAlerts">Обновить</button><button class="ghost" id="readAlerts"'+(alertState.latest&&!alertState.error?'':' disabled')+'>Отметить все до последнего события прочитанными</button></div>'+
       (alertState.items.length?'<div class="tbl"><table class="admin-table"><thead><tr><th>Время</th><th>Посетитель</th><th>Тип</th><th>Статус</th></tr></thead><tbody>'+alertState.items.map(function(row){return '<tr><td>'+esc(dt(row.at))+'</td><td><button class="ghost" data-live-client="'+esc(row.client_id)+'">'+esc(row.client_id)+'</button></td><td>'+esc(names[row.kind]||row.kind)+'</td><td>'+(!row.seen?'<span class="tag on">Новое</span>':'Прочитано')+'</td></tr>';}).join('')+'</tbody></table></div>':
         '<p class="dim">'+(alertState.error?'Данные недоступны':alertState.unread===null?'Загрузка…':'Новых записей пока нет. Журнал начнётся после включения новой версии.')+'</p>');
-    target.querySelectorAll('[data-live-client]').forEach(function(b){b.onclick=function(){openLiveHistory(b.dataset.liveClient,0);};});
+    target.querySelectorAll('[data-live-client]').forEach(function(b){b.onclick=function(){S.dialogClient=b.dataset.liveClient;S.tab='dialogs';S.user=null;show();};});
     document.getElementById('reloadAlerts').onclick=function(){refreshAlerts(true);};
     document.getElementById('readAlerts').onclick=function(){var b=this;b.disabled=true;api('/api/admin/alerts/read',{through:alertState.latest}).then(function(r){if(!r.ok)toast(r.error||'Ошибка');return refreshAlerts(true);}).catch(function(){}).finally(function(){b.disabled=false;});};
   }
@@ -1350,6 +1365,98 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   function caseOptions(selected,all){
     return (all?'<option value="">Все статусы</option>':'')+Object.keys(caseStages).map(function(k){return '<option value="'+k+'"'+(selected===k?' selected':'')+'>'+caseStages[k]+'</option>';}).join('');
   }
+  function dialogsPage(){
+    view('<h2 class="admin-head">💬 Диалоги с клиентами</h2><p class="admin-sub">Отвечайте с сайта или из Telegram. Карточка клиента и история — рядом с перепиской.</p><div class="dialog-shell" id="dialogShell" data-selected="false"><aside class="card dialog-inbox"><h3>Входящие</h3><input class="in" id="dialogQuery" placeholder="Почта или ID" aria-label="Поиск диалогов"><div class="dialog-toolbar"><select class="in" id="dialogFilter"><option value="">Все</option><option value="open">Открытые</option><option value="resolved">Решённые</option></select><button class="ghost" id="dialogSearch">Найти</button></div><div class="dialog-list" id="dialogList">Загрузка…</div><div class="dialog-toolbar"><button class="ghost" id="dialogPrev">←</button><span class="dim" id="dialogPage"></span><button class="ghost" id="dialogNext">→</button></div></aside><section class="card dialog-window"><div class="dialog-toolbar"><button class="ghost dialog-mobile-back" id="dialogBack">← Диалоги</button><strong id="dialogTitle">Выберите клиента</strong><span class="dim" id="dialogOnline"></span><button class="ghost" id="dialogRefresh">Обновить</button></div><div id="dialogStatus" class="dim" role="status"></div><button class="ghost" id="dialogOlder" hidden>Более ранние сообщения</button><div class="dialog-messages" id="dialogMessages" aria-label="Переписка"></div><div class="dialog-compose" id="dialogCompose" hidden><textarea class="in" id="dialogText" maxlength="3000" placeholder="Напишите ответ клиенту…" aria-label="Сообщение"></textarea><div class="dialog-toolbar"><button class="ghost" id="dialogEmoji" aria-label="Добавить эмодзи">☺</button><button class="ghost" id="dialogAttach">📎 Фото / аудио</button><input type="file" id="dialogFile" accept="image/jpeg,image/png,image/webp,image/gif,audio/ogg,audio/webm,audio/mpeg,audio/mp4,audio/wav" hidden><button class="ghost" id="dialogRecord">🎙 Записать голос</button><span id="dialogFileName" class="dim"></span><button class="ghost" id="dialogRemove" hidden>Убрать</button><button class="btn" id="dialogSend">Отправить</button></div><p class="dim" id="dialogSendState" role="status"></p></div></section><aside class="card dialog-profile" id="dialogProfile"><h3>👤 Карточка клиента</h3><div id="dialogClientInfo" class="dim">Выберите диалог</div><div id="dialogWork" hidden><label>Статус<select class="in" id="dialogStage"><option value="open">Открыт</option><option value="resolved">Решён</option></select></label><label>Местоположение (со слов клиента)<input class="in" id="dialogPlace" maxlength="160" placeholder="Страна, город"></label><p class="dim">Автоматическая геолокация не подключена.</p><label>Внутренняя заметка<textarea class="in" id="dialogNote" rows="3" maxlength="4000"></textarea></label><button class="ghost" id="dialogSave">Сохранить карточку</button><p class="dim" id="dialogSaveState" role="status"></p><button class="ghost" id="dialogHistory">Предыдущая история клиента</button><div id="dialogOldHistory"></div></div></aside></div>');
+    var el=function(id){return document.getElementById(id);},shell=el('dialogShell'),list=el('dialogList'),messages=el('dialogMessages'),profile=el('dialogClientInfo'),selected='',listSeq=0,detailSeq=0,page=1,version=0,stage='open',attachment='',pending=null,recorder=null,stream=null,recordChunks=[],recordFor='',lastId=0,firstId=0,more=false,timer=null,busy=false,polling=false;
+    var states={socket:'Передано в соединение',stored:'Сохранено для клиента',unknown:'Результат неизвестен',pending:'Статус отправки не подтверждён'};
+    function alive(){return shell.isConnected;}
+    function resetAttachment(){attachment='';el('dialogFile').value='';el('dialogFileName').textContent='';el('dialogRemove').hidden=true;}
+    function stopRecording(){if(recorder&&recorder.state!=='inactive')recorder.stop();if(stream)stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+    var observer=new MutationObserver(function(){if(!alive()){clearInterval(timer);stopRecording();observer.disconnect();}});observer.observe(app,{childList:true,subtree:true});
+    async function loadList(p,silent){
+      var seq=++listSeq;if(!silent)list.textContent='Загрузка…';
+      try{var r=await api('/api/admin/dialogs?q='+encodeURIComponent(el('dialogQuery').value.trim())+'&stage='+encodeURIComponent(el('dialogFilter').value)+'&page='+p);
+        if(!alive()||seq!==listSeq)return;if(!r.ok)throw Error(r.error);
+        page=r.page;el('dialogPage').textContent=page+' / '+Math.max(1,Math.ceil(r.total/r.limit));el('dialogPrev').disabled=page<=1;el('dialogNext').disabled=page*r.limit>=r.total;
+        list.innerHTML=r.items.map(function(x){return '<button class="dialog-person" data-dialog="'+esc(x.client_id)+'" aria-current="'+(selected===x.client_id)+'"><b><span class="dialog-online'+(x.online?' yes':'')+'"></span>'+esc(x.email||x.client_id)+'</b><small>'+esc(x.stage==='resolved'?'Решён':x.online?'В сети':'Не в сети')+' · '+esc(dt(x.at))+'</small><small>'+esc(x.preview||(x.media?'Вложение':'Предыдущее обращение'))+'</small></button>';}).join('')||'<p class="dim">Диалогов нет. Здесь появятся сообщения клиентов.</p>';
+        list.querySelectorAll('[data-dialog]').forEach(function(b){b.onclick=function(){open(b.dataset.dialog);};});
+      }catch(e){if(alive()&&seq===listSeq&&!silent)list.textContent=e.message||'Не удалось загрузить';}
+    }
+    function bubble(x){
+      var op=x.role==='operator'||x.role==='admin',html='<div class="dialog-bubble'+(op?' operator':'')+'" data-message="'+esc(x.id)+'"><b>'+esc(op?(x.actor==='telegram'?'Telegram':x.actor||'Оператор'):'Клиент')+'</b><div class="dialog-text">'+esc(x.media?'['+(x.media==='photo'?'Фото':x.media==='voice'?'Голосовое':'Вложение')+']':x.text||'')+'</div>';
+      if(x.media)html+='<button class="ghost" data-media="'+esc(x.id)+'">Открыть вложение</button><div data-media-box="'+esc(x.id)+'"></div>';
+      return html+'<small>'+esc(dt(x.at))+(op&&states[x.state]?' · '+esc(states[x.state]):'')+'</small></div>';
+    }
+    function bindMedia(){
+      messages.querySelectorAll('[data-media]').forEach(function(b){if(b.onclick)return;b.onclick=async function(){
+        var cid=selected,seq=detailSeq; b.disabled=true;
+        try{var r=await api('/api/admin/dialogs/media?client_id='+encodeURIComponent(cid)+'&id='+encodeURIComponent(b.dataset.media));if(!r.ok)throw Error(r.error);if(!alive()||seq!==detailSeq||!b.isConnected)return;
+          var box=b.nextElementSibling,v=r.data;
+          if(/^data:image\/(jpeg|png|webp|gif);base64,/i.test(v)){var img=document.createElement('img');img.alt='Фото клиента';img.src=v;box.replaceChildren(img);}
+          else if(/^data:audio\/(ogg|webm|mpeg|mp4|wav);base64,/i.test(v)){var audio=document.createElement('audio');audio.controls=true;audio.src=v;box.replaceChildren(audio);}
+          else throw Error('Формат недоступен');
+          b.hidden=true;
+        }catch(e){if(b.isConnected)toast(e.message||'Ошибка');}finally{b.disabled=false;}
+      };});
+    }
+    function showProfile(r){
+      var p=r.profile;
+      profile.innerHTML=p?'<strong>'+esc(p.nick||p.email)+'</strong><p>'+esc(p.email)+'</p><p>Баланс: <b>'+n(p.credits)+' кр.</b><br>Оплатил: <b>'+rub(p.paid)+'</b><br>Регистрация: '+esc(dt(p.registered))+'<br>Последний вход: '+esc(dt(p.last_login))+'<br>'+ (p.blocked?'В чёрном списке':'Аккаунт активен')+'</p>'+(adminRole==='owner'?'<button class="ghost" id="dialogFullCard">Полная карточка клиента</button>':''):'<strong>Посетитель</strong><p>'+esc(selected)+'</p><p class="dim">Подтверждённый аккаунт не найден.</p>';
+      var b=el('dialogFullCard');if(b)b.onclick=function(){S.dialogClient=selected;S.tab='users';S.user=p.email;show();};
+    }
+    function setState(r,full){
+      el('dialogOnline').textContent=r.online?'● В сети':'○ Не в сети';el('dialogTitle').textContent=r.profile?(r.profile.nick||r.profile.email):selected;
+      if(full){version=r.version;stage=r.stage;el('dialogStage').value=stage;el('dialogPlace').value=r.reported_place;el('dialogNote').value=r.note;showProfile(r);el('dialogWork').hidden=false;el('dialogCompose').hidden=false;}
+      el('dialogSend').disabled=busy||stage==='resolved';
+      el('dialogStatus').textContent=stage==='resolved'?'Диалог отмечен решённым. Выберите «Открыт» и сохраните, чтобы ответить.':'Ответ попадёт в существующий чат клиента. «Передано» не означает прочитано.';
+    }
+    async function loadDetail(full,before){
+      if(!selected||!alive()||polling&&!full&&!before)return;
+      var cid=selected,seq=detailSeq;
+      if(!full&&!before)polling=true;
+      try{var r=await api('/api/admin/dialogs/detail?client_id='+encodeURIComponent(cid)+(before?'&before='+before:!full?'&after='+lastId:''));
+        if(!alive()||seq!==detailSeq||selected!==cid)return;if(!r.ok)throw Error(r.error);
+        setState(r,full);
+        if(full){messages.innerHTML=r.items.map(bubble).join('')||'<p class="dim">Новая история пока пуста. Старые сообщения — в карточке клиента.</p>';firstId=r.items.length?r.items[0].id:0;lastId=r.items.length?r.items[r.items.length-1].id:0;more=r.more;messages.scrollTop=messages.scrollHeight;}
+        else if(before){var height=messages.scrollHeight;messages.insertAdjacentHTML('afterbegin',r.items.map(bubble).join(''));if(r.items.length)firstId=r.items[0].id;more=r.more;messages.scrollTop+=messages.scrollHeight-height;}
+        else if(r.items.length){var nearBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<80;var added=r.items.filter(function(x){return x.id>lastId;});if(added.length){if(!lastId){messages.innerHTML='';firstId=added[0].id;}messages.insertAdjacentHTML('beforeend',added.map(bubble).join(''));lastId=added[added.length-1].id;if(nearBottom)messages.scrollTop=messages.scrollHeight;}}
+        el('dialogOlder').hidden=!more||!firstId;bindMedia();
+      }catch(e){if(alive()&&seq===detailSeq)el('dialogStatus').textContent=e.message||'Не удалось загрузить диалог';}
+      finally{if(seq===detailSeq)polling=false;}
+    }
+    function open(cid){
+      if(!cid)return;if(selected&&selected!==cid&&(el('dialogText').value.trim()||attachment)&&!confirm('Перейти к другому клиенту? Несохранённый текст будет сброшен.'))return;
+      stopRecording();selected=cid;S.dialogClient=cid;detailSeq++;polling=false;lastId=0;firstId=0;more=false;pending=null;resetAttachment();el('dialogText').value='';el('dialogTitle').textContent=cid;el('dialogStatus').textContent='Загрузка…';el('dialogSendState').textContent='';el('dialogOldHistory').innerHTML='';el('dialogSaveState').textContent='';el('dialogCompose').hidden=true;el('dialogWork').hidden=true;messages.innerHTML='';profile.textContent='Загрузка…';shell.dataset.selected='true';
+      list.querySelectorAll('[data-dialog]').forEach(function(b){b.setAttribute('aria-current',String(b.dataset.dialog===cid));});loadDetail(true,0);
+    }
+    async function send(){
+      if(busy||!selected||stage==='resolved')return;
+      var body=attachment||el('dialogText').value.trim();if(!body)return;
+      var cid=selected,seq=detailSeq;busy=true;el('dialogSend').disabled=true;el('dialogSendState').textContent='Отправка…';
+      if(!pending||pending.cid!==cid||pending.body!==body)pending={cid:cid,body:body,id:crypto.randomUUID()};
+      try{var r=await api('/api/admin/dialogs/send',{client_id:cid,request_id:pending.id,body:body});if(!r.ok)throw Error(r.error);
+        if(!alive()||seq!==detailSeq)return;pending=null;if(attachment){resetAttachment();}else el('dialogText').value='';el('dialogSendState').textContent=states[r.state]||'Отправлено';await loadDetail(true,0);await loadList(page,true);
+      }catch(e){if(alive()&&seq===detailSeq)el('dialogSendState').textContent=(e.message||'Ошибка')+'. Повтор с неизменённым текстом использует тот же ID.';}
+      finally{busy=false;if(alive())el('dialogSend').disabled=stage==='resolved';}
+    }
+    el('dialogSearch').onclick=function(){loadList(1,false);};el('dialogQuery').onkeydown=function(e){if(e.key==='Enter')loadList(1,false);};el('dialogFilter').onchange=function(){loadList(1,false);};el('dialogPrev').onclick=function(){loadList(page-1,false);};el('dialogNext').onclick=function(){loadList(page+1,false);};
+    el('dialogBack').onclick=function(){shell.dataset.selected='false';};
+    el('dialogRefresh').onclick=function(){if(selected)loadDetail(false,0);loadList(page,true);};
+    el('dialogOlder').onclick=function(){if(firstId)loadDetail(false,firstId);};
+    el('dialogSend').onclick=send;el('dialogText').onkeydown=function(e){if((e.ctrlKey||e.metaKey)&&e.key==='Enter')send();};
+    el('dialogEmoji').onclick=function(){var t=el('dialogText');t.setRangeText('😊',t.selectionStart,t.selectionEnd,'end');t.focus();};
+    el('dialogAttach').onclick=function(){el('dialogFile').click();};
+    el('dialogRemove').onclick=resetAttachment;
+    function fileData(file){var cid=selected,seq=detailSeq;if(!file||file.size>6*1024*1024){toast('Файл не должен превышать 6 МБ');return;}var reader=new FileReader();reader.onload=function(){if(!alive()||cid!==selected||seq!==detailSeq)return;var value=String(reader.result).replace(/^data:([^;,]+);[^,]*base64,/,function(_,mime){return 'data:'+mime+';base64,';});if(!/^data:(image\/(jpeg|png|webp|gif)|audio\/(ogg|webm|mpeg|mp4|wav));base64,/.test(value)){toast('Формат файла не поддерживается');return;}attachment=value;el('dialogFileName').textContent=file.name||'Голосовое';el('dialogRemove').hidden=false;};reader.readAsDataURL(file);}
+    el('dialogFile').onchange=function(){fileData(this.files[0]);};
+    el('dialogRecord').onclick=async function(){if(recorder&&recorder.state==='recording'){stopRecording();this.textContent='🎙 Записать голос';return;}if(!navigator.mediaDevices||!window.MediaRecorder){toast('Запись голоса недоступна. Можно прикрепить аудиофайл.');return;}var cid=selected,seq=detailSeq;
+      try{var st=await navigator.mediaDevices.getUserMedia({audio:true});if(!alive()||cid!==selected||seq!==detailSeq){st.getTracks().forEach(function(t){t.stop();});return;}stream=st;var types=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'],mime=types.find(function(t){return MediaRecorder.isTypeSupported(t);});recorder=mime?new MediaRecorder(st,{mimeType:mime}):new MediaRecorder(st);recordChunks=[];recordFor=cid;recorder.ondataavailable=function(e){if(e.data.size)recordChunks.push(e.data);};recorder.onstop=function(){var mime=(recorder.mimeType||'audio/webm').split(';')[0],file=new File(recordChunks,'voice.'+mime.split('/')[1],{type:mime});if(alive()&&recordFor===selected&&seq===detailSeq)fileData(file);if(alive())el('dialogRecord').textContent='🎙 Записать голос';};recorder.start();this.textContent='⏹ Остановить запись';}catch(e){stopRecording();toast('Микрофон недоступен');}
+    };
+    el('dialogSave').onclick=async function(){var b=this,cid=selected,seq=detailSeq;b.disabled=true;try{var r=await api('/api/admin/dialogs/workflow',{client_id:cid,stage:el('dialogStage').value,reported_place:el('dialogPlace').value,note:el('dialogNote').value,version:version});if(!r.ok)throw Error(r.error);if(!alive()||seq!==detailSeq)return;version=r.version;stage=el('dialogStage').value;el('dialogSaveState').textContent='Сохранено';el('dialogSend').disabled=busy||stage==='resolved';loadList(page,true);}catch(e){if(alive()&&seq===detailSeq)el('dialogSaveState').textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
+    el('dialogHistory').onclick=async function(){var box=el('dialogOldHistory'),cid=selected,seq=detailSeq;box.textContent='Загрузка…';try{var r=await api('/api/admin/dialogs/history?client_id='+encodeURIComponent(cid));if(!alive()||seq!==detailSeq)return;if(!r.ok)throw Error(r.error);box.innerHTML='<p class="dim">Последние сохранённые сообщения старого чата. Возможны совпадения с новой историей.</p>'+r.items.map(function(x){return '<div class="admin-status"><b>'+esc(x.role==='user'?'Клиент':'Оператор')+'</b> <small>'+esc(dt(x.at))+'</small><div style="white-space:pre-wrap">'+esc(x.media?'[Вложение]':x.text||'')+'</div></div>';}).join('');if(!r.items.length)box.textContent='Предыдущая история отсутствует.';}catch(e){if(alive()&&seq===detailSeq)box.textContent=e.message||'Ошибка';}};
+    loadList(1,false);if(S.dialogClient)open(S.dialogClient);
+    timer=setInterval(function(){if(alive()&&!document.hidden){loadList(page,true);if(selected&&!busy)loadDetail(false,0);}},8000);
+  }
   function casesPage(){
     view('<h2 class="admin-head">Архив обращений v2</h2><p class="admin-sub">Просмотр сохранённых сообщений. Статус обработки и заметки только для администратора. Ответы пока отправляются через действующий Telegram-бот; рабочий статус не закрывает чат клиента.</p><div class="card"><div class="row"><input class="in" id="caseQ" aria-label="Поиск обращений" placeholder="Номер обращения или идентификатор владельца" value="'+esc(S.caseQ||'')+'"><select class="in" id="caseStage">'+caseOptions(S.caseStage||'',true)+'</select><button class="btn" id="caseGo">Найти</button></div></div><div id="caseList"></div>');
     var box=document.getElementById('caseList'),seq=0;
@@ -1392,13 +1499,14 @@ body:has(#app .top) .top-links{max-width:52%;flex-wrap:wrap}
   }
   function supportPage(){
     view('<h2 class="admin-head">Поддержка и уведомления</h2><p class="admin-sub">Новые обращения без вмешательства в переписку и доставку Telegram.</p>'+
-      '<div class="admin-actions"><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="liveHistory" hidden></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
+      '<div class="admin-actions"><button class="btn" id="openDialogs">Диалоги с клиентами</button><button class="ghost" id="openArchive">Архив обращений</button></div><div class="card" id="supportAlerts"></div><div class="card" id="liveHistory" hidden></div><div class="card" id="pwaHelp"><h3>Приложение на телефоне и компьютере</h3>'+
       '<p class="admin-help">iPhone / iPad (iOS 16.4+): откройте приложение в Safari, нажмите «Поделиться» → «На экран Домой», запустите его с иконки и включите push. Android: откройте в Chrome и выберите «Установить приложение» или «Добавить на главный экран». На компьютере используйте меню установки браузера.</p>'+
       (!location.pathname.startsWith('/admin/')?'<a class="btn" href="/admin/app/">Открыть устанавливаемую версию</a>':'<p class="dim">Вы находитесь в устанавливаемой версии. Для установки используйте кнопку «Приложение» или меню браузера.</p>')+
       '<div class="admin-status" id="pushStatus" role="status">Проверка устройства…</div>'+
       '<p class="admin-help">Уведомления содержат только факт нового обращения. Подписка сохраняется после выхода из админки; на общем устройстве отключите её. До 10 устройств.</p>'+
       '<div class="admin-actions"><button class="btn" id="enablePush">Включить push</button><button class="ghost" id="testPush">Проверить</button><button class="ghost danger" id="disablePush">Отключить на этом устройстве</button></div></div>'+
       '<div class="card" id="pushDevices"><p class="dim">Загрузка устройств…</p></div>');
+    document.getElementById('openDialogs').onclick=function(){S.tab='dialogs';S.user=null;show();};
     document.getElementById('openArchive').onclick=function(){S.tab='cases';S.user=null;show();};
     renderAlertList();refreshAlerts(true);refreshDevices();inspectPush();
     var enable=document.getElementById('enablePush'), test=document.getElementById('testPush'), disable=document.getElementById('disablePush');
