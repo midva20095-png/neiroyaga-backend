@@ -153,7 +153,7 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             return unavailable()
 
     @app.get("/api/admin/dialogs/detail")
-    async def detail(request:Request,client_id:str,before:int=0,after:int=0):
+    async def detail(request:Request,client_id:str,before:int=0,after:int=0,profile:bool=True):
         if not check_admin(request): return denied()
         if not valid_cid(client_id) or not 0<=before<=9223372036854775807 or not 0<=after<=9223372036854775807 or (before and after): return err("Идентификатор или курсор")
         try:
@@ -165,16 +165,16 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
                 email=service.verified(client_id,email)
                 order="ASC" if after else "DESC"
                 rows=await con.fetch("SELECT "+MSG_COLS+" FROM admin_dialog_msg_v1 WHERE client_id=$1 AND ($2::bigint=0 OR id<$2) AND ($3::bigint=0 OR id>$3) ORDER BY id "+order+" LIMIT 51",client_id,before,after,timeout=5)
-                profile=None
-                if email:
+                account_profile=None
+                if email and profile:
                     u=await con.fetchrow("""SELECT email,nick,credits,created_at,last_login,blocked,
                         (SELECT COALESCE(SUM(amount_rub),0) FROM payments p WHERE p.email=u.email) AS paid
                         FROM users u WHERE email=$1""",email,timeout=5)
                     if u:
-                        profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
+                        account_profile={"email":u["email"],"nick":u["nick"],"credits":u["credits"],"paid":float(u["paid"]),
                                  "blocked":bool(u["blocked"]),"registered":u["created_at"].isoformat() if u["created_at"] else None,
                                  "last_login":u["last_login"].isoformat() if u["last_login"] else None}
-            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":profile,
+            return {"ok":True,"client_id":client_id,"online":service.online(client_id),"profile":account_profile,
                     "stage":d["stage"] if d else "open","version":d["version"] if d else 0,
                     "reported_place":d["reported_place"] if d else "","note":d["note"] if d else "",
                     "priority":d["priority"] if d else "normal","assigned_to":d["assigned_to"] if d else "",
@@ -284,6 +284,32 @@ def install(app,check_admin,pool_getter,connections,deliver,db_ready,account_id)
             return {"ok":True,"version":row["version"]}
         except Exception:
             return unavailable()
+    @app.post("/api/admin/dialogs/close-live")
+    async def close_live(request:Request):
+        if not check_admin(request): return denied()
+        try:
+            data=await request.json()
+            cid=data.get("client_id")
+            if not valid_cid(cid): raise ValueError()
+        except (ValueError,TypeError,AttributeError): return err("Диалог")
+        try:
+            pool=await service.pool()
+            async with pool.acquire(timeout=3) as con:
+                if not await service.known(con,cid): return err("Диалог не найден",404)
+            connection=service.connections().get(cid)
+            if not connection: return err("Клиент не в сети. Можно отметить обращение решённым.",409)
+            ws=connection["ws"]
+            # Use the existing Telegram /close protocol, never close a newer replacement socket.
+            await asyncio.wait_for(ws.send_text("SYSTEM_CLOSE_DIALOG"),timeout=3)
+            try:
+                await asyncio.wait_for(ws.close(),timeout=3)
+            except Exception:
+                pass
+            if service.connections().get(cid) is connection:
+                service.connections().pop(cid,None)
+            return {"ok":True,"state":"close_sent"}
+        except Exception: return err("Не удалось подтвердить отправку команды завершения",503)
+
     @app.post("/api/admin/dialogs/read")
     async def read(request:Request):
         if not check_admin(request): return denied()
