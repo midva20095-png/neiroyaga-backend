@@ -357,30 +357,75 @@ def account_support_protocol(browser):
     context.close()
 
 
+def support_center_html():
+    return Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+
+
+def install_support_socket(page):
+    page.add_init_script("""window.__sockets=[];window.__sent=[];
+        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
+        send(v){window.__sent.push(v);}
+        close(){this.readyState=3;if(this.onclose)this.onclose({});}
+        emit(v){if(this.onmessage)this.onmessage({data:v});}};""")
+
+
+def exchange_support_dialog(page, rating):
+    page.get_by_role("button", name="Связаться с оператором").click()
+    expect(page.locator("#nyhelp textarea")).to_be_visible()
+    sock="window.__sockets.find(s=>s.url.includes('/support/ws/'))"
+    page.evaluate(sock+".emit('SYSTEM_CONNECTED')")
+    page.locator("#nyhelp textarea").fill("unsent secret draft")
+    assert not any("unsent secret draft" in x for x in page.evaluate("window.__sent"))
+    page.evaluate(sock+".emit('SYSTEM_OP_READY:1')")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_HELLO:1')")
+    page.locator("#nyhelp textarea").fill("new private draft")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_TYPING:1')")
+    assert not any(x=="new private draft" for x in page.evaluate("window.__sent"))
+    page.locator("#nyhelp .send").click()
+    page.wait_for_function("window.__sent.includes('new private draft')")
+    page.evaluate(sock+".emit('SYSTEM_ACK:'+'new private draft')")
+    expect(page.locator("#nyhelp .log")).to_contain_text("new private draft")
+    page.evaluate(sock+".emit('SYSTEM_OP_MESSAGE:'+JSON.stringify({id:17,nonce:'abcde1234567890ABCDE12345',body:'Operator response'}))")
+    expect(page.locator("#nyhelp .log")).to_contain_text("Operator response")
+    page.locator("#nyhelp .log .incoming").last.scroll_into_view_if_needed()
+    page.evaluate("document.querySelector('#nyhelp .log').dispatchEvent(new Event('scroll'))")
+    page.wait_for_function("window.__sent.includes('SYSTEM_OP_READ:17:abcde1234567890ABCDE12345')")
+    page.evaluate(sock+".emit('SYSTEM_OP_RATE:'+'A'.repeat(43));"+sock+".emit('SYSTEM_CLOSE_DIALOG')")
+    expect(page.locator("#nyhelp .ny-op-rating")).to_be_visible()
+    page.locator('#nyhelp [aria-label="Оценка 5 из 5"]').click()
+    expect(page.locator("#nyhelp .ny-op-rating")).to_contain_text("Спасибо за оценку")
+    assert rating==[{"token":"A"*43,"score":5}],rating
+
+
 def support_v2_account_protocol(browser):
     origin="https://support.test"
     cid="acc_s"+"a"*20
-    html=Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
-    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    html=support_center_html()
+    context=browser.new_context(viewport={"width":1280,"height":800},service_workers="block")
     page=context.new_page()
+    calls=[]
+    rating=[]
     def route_handler(route):
         path=urlsplit(route.request.url).path
+        calls.append(path)
         if path=="/support":
             return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
         if path=="/api/support/operator-identity":
             assert route.request.headers.get("authorization")=="Bearer ci-site-token"
             return route.fulfill(status=200,json={"ok":True,"client_id":cid})
+        if path=="/api/support/operator-rating":
+            rating.append(route.request.post_data_json)
+            return route.fulfill(status=200,json={"ok":True})
+        if path=="/api/support/v2/account-case":
+            return route.fulfill(status=500,json={"ok":False})
         return route.fulfill(status=404,json={"off":True})
     page.route("**/*",route_handler)
+    install_support_socket(page)
     page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
         localStorage.setItem('chat_client_id','user_test1');
         localStorage.setItem('chat_history',JSON.stringify([{type:'outgoing',text:'Guest-only message'}]));
         localStorage.setItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa',JSON.stringify([{type:'incoming',text:'Account-only message'}]));
-        window.__sockets=[];window.__sent=[];
-        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
-        send(v){window.__sent.push(v);}
-        close(){this.readyState=3;if(this.onclose)this.onclose({});}
-        emit(v){if(this.onmessage)this.onmessage({data:v});}};""")
+        localStorage.setItem('nyhelp-v2',JSON.stringify({account:false,caseId:'guest-case',sessionId:'sess',secret:'secret'}));""")
     page.goto(origin+"/support")
     page.wait_for_function("window.__sent.includes('SYSTEM_OP_AUTH:ci-site-token')")
     urls=page.evaluate("window.__sockets.map(s=>s.url)")
@@ -389,47 +434,59 @@ def support_v2_account_protocol(browser):
     assert not any("/user_" in u for u in urls), urls
     expect(page.locator("#nyhelp .log")).to_contain_text("Account-only message")
     expect(page.locator("#nyhelp .log")).not_to_contain_text("Guest-only message")
+    exchange_support_dialog(page, rating)
+    assert "new private draft" not in page.evaluate("localStorage.getItem('chat_history')")
+    assert "new private draft" in page.evaluate("localStorage.getItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa')")
+    assert "Account-only message" in page.evaluate("localStorage.getItem('chat_history:acc_saaaaaaaaaaaaaaaaaaaa')")
+    assert "/api/support/v2/guest-session" not in calls
+    assert "/api/support/v2/account-case" in calls
     context.close()
 
 
 def support_v2_keeps_guest_and_blocks_bad_token(browser):
     origin="https://support.test"
-    html=Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
-    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    html=support_center_html()
+    context=browser.new_context(viewport={"width":1280,"height":800},service_workers="block")
     page=context.new_page()
+    rating=[]
     def route_handler(route):
         path=urlsplit(route.request.url).path
         if path=="/support":
             return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+        if path=="/api/support/operator-rating":
+            rating.append(route.request.post_data_json)
+            return route.fulfill(status=200,json={"ok":True})
         return route.fulfill(status=404,json={"off":True})
     page.route("**/*",route_handler)
-    page.add_init_script("""localStorage.setItem('chat_client_id','user_test1');
-        window.__sockets=[];window.__sent=[];
-        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);queueMicrotask(()=>{if(this.onopen)this.onopen({});});}
-        send(v){window.__sent.push(v);}
-        close(){this.readyState=3;if(this.onclose)this.onclose({});}};""")
+    install_support_socket(page)
+    page.add_init_script("localStorage.setItem('chat_client_id','user_test1');")
     page.goto(origin+"/support")
-    page.wait_for_function("window.__sockets.some(s=>s.url.endsWith('/user_test1'))")
-    assert page.evaluate("window.__sockets.filter(s=>s.url.includes('/support/ws/')).length")==1
+    page.wait_for_function("window.__sockets.some(s=>s.url.endsWith('/user_test1?op=1'))")
+    chat=[u for u in page.evaluate("window.__sockets.map(s=>s.url)") if "/support/ws/" in u]
+    assert chat==[origin.replace("https","wss")+"/support/ws/user_test1?op=1"], chat
+    exchange_support_dialog(page, rating)
+    assert "new private draft" in page.evaluate("localStorage.getItem('chat_history')")
     context.close()
-    context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    context=browser.new_context(viewport={"width":1280,"height":800},service_workers="block")
     page=context.new_page()
+    calls=[]
     def denied(route):
         path=urlsplit(route.request.url).path
+        calls.append(path)
         if path=="/support":
             return route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
         if path=="/api/support/operator-identity":
             return route.fulfill(status=401,json={"ok":False})
         return route.fulfill(status=404,json={"off":True})
     page.route("**/*",denied)
+    install_support_socket(page)
     page.add_init_script("""localStorage.setItem('nyt_token','ci-site-token');
         localStorage.setItem('chat_client_id','user_test1');
-        window.__sockets=[];
-        window.WebSocket=class {constructor(url){this.url=url;this.readyState=1;window.__sockets.push(this);}
-        send(){} close(){this.readyState=3;}};""")
+        localStorage.setItem('nyhelp-v2',JSON.stringify({account:false,caseId:'guest-case',sessionId:'sess',secret:'secret'}));""")
     page.goto(origin+"/support")
     expect(page.locator("#nyhelp .status span")).to_have_text("Вход не подтверждён")
-    assert page.evaluate("window.__sockets.length")==0
+    assert page.evaluate("window.__sockets.filter(s=>s.url.includes('/support/ws/')).length")==0
+    assert "/api/support/v2/guest-session" not in calls
     context.close()
 
 
