@@ -411,6 +411,29 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("innerHTML", script)
         self.assertNotIn("new WebSocket", script)
 
+    def test_v2_block_uses_account_socket(self):
+        with open("tilda/05-centr-podderzhki.html", encoding="utf-8") as handle:
+            block = handle.read()
+        self.assertIn('id="nyhelp-v2"', block)
+        self.assertIn("/api/support/operator-identity", block)
+        self.assertIn("SYSTEM_OP_AUTH:", block)
+        self.assertIn("SYSTEM_OP_READY:1", block)
+        self.assertIn("SYSTEM_OP_HELLO:1", block)
+        self.assertIn("SYSTEM_OP_MESSAGE:", block)
+        self.assertIn("SYSTEM_OP_TYPING:1", block)
+        self.assertIn("SYSTEM_OP_READ:", block)
+        self.assertIn("SYSTEM_OP_RATE:", block)
+        self.assertIn("ny-op-rating", block)
+        self.assertIn("?op=1", block)
+        self.assertIn("&auth=frame", block)
+        self.assertNotIn("new WebSocket(WS+cid)}", block)
+        self.assertNotIn("гостевом режиме", block)
+        self.assertNotIn("guestBoot(); return", block)
+        self.assertIn("nyhelpLiveIdentityReady", block)
+        self.assertIn("user_'+Math.random()", block)
+        self.assertIn("nyhelpRestoreMessages", block)
+        self.assertIn("/api/support/kb/categories", block)
+
 
 if __name__ == "__main__":
     unittest.main()
