@@ -5,7 +5,7 @@ import io
 import base64
 import json
 import zipfile
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 from test_admin_browser import fixture, select, no_horizontal_overflow
 
@@ -23,11 +23,17 @@ def run(browser,width,height,role):
             buf=io.BytesIO()
             with zipfile.ZipFile(buf,"w") as z:z.writestr("manifest.json",json.dumps({"count":len(items)}))
             return route.fulfill(status=200,content_type="application/zip",body=buf.getvalue())
+        if path=="/api/admin/site-news/cover":
+            if route.request.method=="POST":
+                assert items and int(parse_qs(urlsplit(route.request.url).query)["version"][0])==items[0]["version"]
+                items[0]={**items[0],"cover_size":100,"version":items[0]["version"]+1}
+                return route.fulfill(json={"ok":True,"item":items[0]})
+            return route.fulfill(status=200,content_type="image/png",body=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNIMToBAAJcAV9HJXTbAAAAAElFTkSuQmCC"))
         if path=="/api/admin/site-news":
             if route.request.method=="POST":
                 data=route.request.post_data_json
                 writes.append(data)
-                item={**data,"version":data["version"]+1,"cover_size":0,"published_at":"2026-12-14T12:00:00Z" if data["visible"] else None}
+                item={**data,"version":data["version"]+1,"cover_size":items[0]["cover_size"] if items else 0,"published_at":"2026-12-14T12:00:00Z" if data["visible"] else None}
                 items[:]=[item]
                 return route.fulfill(json={"ok":True,"item":item})
             return route.fulfill(json={"ok":True,"items":items})
@@ -57,14 +63,14 @@ def run(browser,width,height,role):
 
         expect(page.locator("#newsPreviewBox")).to_contain_text("<script>safe</script>")
         assert page.locator("#newsPreviewBox script").count()==0
-        page.locator("#newsSave").click()
-        expect(page.locator("#newsList")).to_contain_text("Не опубликовано")
         page.locator("#newsPublish").click()
         expect(page.locator("#newsList")).to_contain_text("Опубликовано")
+        expect(page.locator("#newsCoverState")).to_contain_text("Обложка сохранена")
+        assert items[0]["cover_size"]==100
         page.locator("#newsHide").click()
         expect(page.locator("#newsList")).to_contain_text("Не опубликовано")
         assert [x["visible"] for x in writes]==[False,True,False]
-        assert [x["version"] for x in writes]==[0,1,2]
+        assert [x["version"] for x in writes]==[0,2,3]
         page.locator("#newsFilter").select_option("published")
         expect(page.locator("#newsList")).to_contain_text("Ничего не найдено")
         page.locator("#newsFilter").select_option("hidden")
