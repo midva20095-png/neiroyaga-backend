@@ -583,7 +583,17 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     ['newsTitle','newsCategory','newsBody'].forEach(function(k){el(k).oninput=function(){dirty=true}});
     el('newsNew').onclick=function(){if(mayLeave())open(null)};el('newsRefresh').onclick=load;el('newsExport').onclick=exportNews;el('newsSearch').oninput=renderList;el('newsFilter').onchange=renderList;
     el('newsSave').onclick=function(){save(!!(selected&&selected.visible))};el('newsPublish').onclick=function(){save(true)};el('newsHide').onclick=function(){save(false)};el('newsUpload').onclick=function(){cover(false)};el('newsRemoveCover').onclick=function(){cover(true)};
-    el('newsPreview').onclick=function(){var box=el('newsPreviewBox');box.hidden=false;box.replaceChildren();var title=document.createElement('h3'),category=document.createElement('small'),body=document.createElement('p');title.textContent=el('newsTitle').value;category.textContent=el('newsCategory').value;body.textContent=el('newsBody').value;box.append(title,category,body);box.scrollIntoView({block:'nearest'})};load()
+    
+    el('newsPreview').onclick=async function(){
+      var box=el('newsPreviewBox');box.hidden=false;box.replaceChildren();var title=document.createElement('h3'),category=document.createElement('small'),body=document.createElement('p'),imageSlot=document.createElement('div');title.textContent=el('newsTitle').value;category.textContent=el('newsCategory').value;body.textContent=el('newsBody').value;box.append(title,category,imageSlot,body);box.scrollIntoView({block:'nearest'});
+      var file=el('newsFile').files[0],token=T,article=selected;try{
+        var blob=null;
+        if(file){if(file.size>3145728||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Выберите JPEG, PNG или WebP до 3 МБ');blob=file}
+        else if(article&&article.cover_size){var r=await fetch('/api/admin/site-news/cover?id='+encodeURIComponent(article.id),{headers:{'X-Admin-Token':token},cache:'no-store'});if(!r.ok||r.headers.get('content-type')!=='image/webp')throw Error('Обложка недоступна');blob=await r.blob()}
+        if(!blob||!imageSlot.isConnected||box.hidden||T!==token)return;
+        var image=document.createElement('img'),url=URL.createObjectURL(blob);image.alt='Обложка публикации';image.style.cssText='display:block;width:100%;max-width:640px;max-height:380px;object-fit:contain;margin:12px 0;border-radius:12px';image.onload=image.onerror=function(){URL.revokeObjectURL(url)};image.src=url;imageSlot.append(image)
+      }catch(e){if(imageSlot.isConnected)imageSlot.textContent=e.message||'Не удалось показать обложку'}
+    };load()
   }
 
   function view(h) { var v=document.getElementById('view');v.innerHTML=h;if(v.querySelector('#dialogShell'))v.scrollTop=0; }
