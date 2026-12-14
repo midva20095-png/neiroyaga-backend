@@ -45,7 +45,7 @@ def run(browser,width,height,role):
         page.locator("#newsTitle").fill("Новость НЕЙРОЯГА")
         page.locator("#newsCategory").fill("Платформа")
         page.locator("#newsBody").fill("Текст <script>safe</script>")
-        page.locator("#newsFile").set_input_files({"name":"cover.png","mimeType":"image/png","buffer":base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/7u0AAAAASUVORK5CYII=")})
+        page.locator("#newsFile").set_input_files({"name":"cover.png","mimeType":"image/png","buffer":base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNIMToBAAJcAV9HJXTbAAAAAElFTkSuQmCC")})
         page.locator("#newsPreview").click()
         page.wait_for_function("document.querySelector('#newsPreviewBox img')?.naturalWidth===1")
 
