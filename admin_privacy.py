@@ -7,9 +7,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 # Source: migrated frontend fdd671f; existing authentication in main.py.
-POLICY_VERSION = "v2-essential"
+POLICY_VERSION = "v3"
 INVENTORY = (
-    {"name":"ny_cookie_choice","kind":"Cookie","purpose":"Версия и срок действия выбранных настроек cookie","retention":"180 дней","location":"Браузер, текущий домен","source":"portal/public/site-consent.js"},
+    {"name":"ny_cookie_choice","kind":"Cookie","purpose":"Версия, выбранные категории и срок настроек cookie","retention":"180 дней","location":"Браузер, текущий домен","source":"portal/public/site-consent.js"},
     {"name":"ny-cookie-choice","kind":"localStorage","purpose":"Запасное хранение выбора, если cookie недоступны","retention":"180 дней, с проверкой срока при чтении","location":"Браузер, текущий домен","source":"portal/public/site-consent.js"},
     {"name":"nyt_email / neiro_user_email / nyt_token","kind":"localStorage","purpose":"Вход в существующий аккаунт; токен используется для авторизации API","retention":"До выхода или удаления; сервер проверяет действительность токена","location":"Браузер; действующий backend проверяет токен","source":"portal/public/kabinet/index.html; portal/public/aiayaga/index.html; portal/public/lenta/index.html"},
     {"name":"ny13-motion","kind":"localStorage","purpose":"Настройка движения на главной","retention":"До изменения или очистки","location":"Браузер, текущий домен","source":"portal/index.html"},
@@ -34,11 +34,11 @@ def install(app, check_admin):
             "policy_version":POLICY_VERSION,
             "inventory_type":"source_code",
             "scope":"Проверенные основные механизмы хранения; не полный снимок браузера",
-            "analytics_enabled_by_cookie_module":False,
-            "advertising_enabled_by_cookie_module":False,
+            "analytics_enabled_by_cookie_module":True,
+            "advertising_enabled_by_cookie_module":True,
             "server_acknowledgement_log":False,
             "retention_days":180,
-            "user_controls":["Только необходимые","Настроить","Сохранить настройки","Сбросить выбор"],
+            "user_controls":["Принять все","Только необходимые","Настроить","Сохранить настройки","Сбросить выбор"],
             "frontend_release_verified":False,
             "items":list(INVENTORY),
         },headers=headers)
