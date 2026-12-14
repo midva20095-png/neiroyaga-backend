@@ -64,3 +64,16 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         other=sample("copyright")
         self.assertEqual((await self.client.post(p,json=other,headers=self.public)).status_code,200)
         self.assertEqual((await self.client.get(a,headers=self.owner)).json()["total"],2)
+
+    async def test_delete_closed_only(self):
+        a="/api/admin/site-contact"
+        data=sample("copyright")
+        self.assertEqual((await self.client.post("/api/site-contact",json=data,headers=self.public)).status_code,200)
+        deletion={"id":data["id"],"version":1,"confirm":True}
+        self.assertEqual((await self.client.post(a+"/delete",json=deletion,headers={"x-test-role":"support"})).status_code,403)
+        self.assertEqual((await self.client.post(a+"/delete",json=deletion,headers=self.owner)).status_code,409)
+        self.assertEqual((await self.client.post(a+"/status",json={"id":data["id"],"version":1,"status":"closed"},headers=self.owner)).status_code,200)
+        self.assertEqual((await self.client.post(a+"/delete",json={**deletion,"version":2,"confirm":False},headers=self.owner)).status_code,400)
+        self.assertEqual((await self.client.post(a+"/delete",json=deletion,headers=self.owner)).status_code,409)
+        self.assertEqual((await self.client.post(a+"/delete",json={**deletion,"version":2},headers=self.owner)).status_code,200)
+        self.assertEqual((await self.client.get(a,headers=self.owner)).json()["total"],0)
