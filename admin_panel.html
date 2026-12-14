@@ -455,7 +455,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (location.hash === '#support') S.tab = 'dialogs';
     if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button><button data-t="growth">Аналитика и реклама</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -491,7 +491,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'growth') growthPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
 
   function privacyPage() {
@@ -507,6 +507,39 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
       box.innerHTML=h+'</tbody></table></div><p class="dim">Настройки рекламы и аналитики не активируются автоматически. Пользователь может повторно открыть настройки, сохранить или сбросить выбор на сайте.</p><button class="ghost" id="privacyRefresh">Обновить сведения</button>';
       document.getElementById('privacyRefresh').onclick=privacyPage;
     }).catch(function(){if(box.isConnected)box.textContent='Не удалось получить сведения. Попробуйте открыть раздел ещё раз.';});
+  }
+
+
+  function growthPage(){
+    view('<div class="card"><h3>Аналитика и реклама</h3><p class="dim">Только посетители, разрешившие соответствующую категорию. Просмотры не равны уникальным посетителям. Время UTC. Счётчики не предназначены для расчётов с рекламодателями.</p><label>Период <select id="growthDays" class="in"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option></select></label><button class="ghost" id="growthRefresh">Обновить</button><div id="growthReport" role="status"></div></div><div class="card" id="growthCampaigns"></div>');
+    var box=document.getElementById('growthReport'),editor=document.getElementById('growthCampaigns'),days=document.getElementById('growthDays'),seq=0;
+    function load(){
+      var id=++seq;box.textContent='Загрузка…';editor.replaceChildren();
+      api('/api/admin/site-growth?days='+days.value).then(function(r){
+        if(!box.isConnected||id!==seq)return;
+        if(!r.ok)throw Error(r.error);
+        var items=r.items||[],campaigns=r.campaigns||[],sum=function(kind){return items.filter(function(x){return x.kind===kind}).reduce(function(t,x){return t+Number(x.count)},0)};
+        var h='<p><b>Сбор:</b> '+(r.configured?'Ключ приёма настроен на backend (публикацию сайта проверьте отдельно)':'Отключён: не настроен серверный ключ')+'</p><p><b>Просмотры страниц:</b> '+n(sum('page_view'))+' · <b>Показы предложений:</b> '+n(sum('ad_impression'))+' · <b>Клики:</b> '+n(sum('ad_click'))+'</p>';
+        h+='<h3>Страницы</h3><div class="tbl"><table class="admin-table"><tr><th>Страница</th><th>Просмотры</th></tr>'+items.filter(function(x){return x.kind==='page_view'}).map(function(x){return '<tr><td>'+esc(x.dimension)+'</td><td>'+n(x.count)+'</td></tr>'}).join('')+'</table></div>';
+        h+='<h3>По дням (UTC)</h3><div class="tbl"><table class="admin-table"><tr><th>Дата</th><th>Событие</th><th>Количество</th></tr>'+(r.daily||[]).map(function(x){return '<tr><td>'+esc(x.day)+'</td><td>'+esc({page_view:'Просмотр',ad_impression:'Показ',ad_click:'Клик'}[x.kind])+'</td><td>'+n(x.count)+'</td></tr>'}).join('')+'</table></div>';
+        box.innerHTML=h;
+        editor.innerHTML='<h3>Внутренние рекламные кампании</h3><p class="dim">Одно предложение на главной, выбирается последняя обновлённая активная кампания. Показывается только при разрешении рекламы. Внешние рекламные сети не подключены.</p><div id="growthList"></div><h3 id="growthFormTitle">Новая кампания</h3><label>Название<input id="growthTitle" class="in" maxlength="80"></label><label>Описание<textarea id="growthDescription" class="in" maxlength="240" rows="3"></textarea></label><label>Целевая страница<select class="in" id="growthTarget"></select></label><label><input type="checkbox" id="growthEnabled"> Активна</label><button class="btn" id="growthSave">Сохранить</button> <button class="ghost" id="growthNew">Новая</button><p id="growthState" role="status"></p>';
+        var el=function(id){return document.getElementById(id)},selected=null;
+        (r.targets||[]).forEach(function(target){var o=document.createElement('option');o.value=target;o.textContent=target;el('growthTarget').append(o)});
+        var list=el('growthList');
+        campaigns.forEach(function(c){
+          var line=document.createElement('div');line.className='admin-device';
+          var desc=document.createElement('div'),title=document.createElement('b'),counts=document.createElement('p'),button=document.createElement('button');
+          title.textContent=c.title+' · '+(c.enabled?'Активна':'Остановлена');
+          var count=function(k){return items.filter(function(x){return x.kind===k&&x.dimension===c.id}).reduce(function(t,x){return t+Number(x.count)},0)};
+          counts.textContent='Показы: '+n(count('ad_impression'))+' · Клики: '+n(count('ad_click'));
+          desc.append(title,counts);button.className='ghost';button.textContent='Редактировать';button.onclick=function(){selected=c;el('growthFormTitle').textContent='Редактирование';el('growthTitle').value=c.title;el('growthDescription').value=c.description;el('growthTarget').value=c.target;el('growthEnabled').checked=c.enabled;el('growthState').textContent=''};line.append(desc,button);list.append(line);
+        });
+        el('growthNew').onclick=function(){selected=null;el('growthFormTitle').textContent='Новая кампания';el('growthTitle').value='';el('growthDescription').value='';el('growthEnabled').checked=false;el('growthState').textContent=''};
+        el('growthSave').onclick=async function(){var b=this,state=el('growthState');if(!el('growthTitle').value.trim()||!el('growthDescription').value.trim()){state.textContent='Заполните название и описание';return}b.disabled=true;try{var data={id:selected?selected.id:crypto.randomUUID(),version:selected?selected.version:0,title:el('growthTitle').value,description:el('growthDescription').value,target:el('growthTarget').value,enabled:el('growthEnabled').checked};var result=await api('/api/admin/site-growth/campaign',data);if(!result.ok)throw Error(result.error);if(state.isConnected){toast('Кампания сохранена');load()}}catch(e){if(state.isConnected)state.textContent=e.message||'Ошибка сохранения'}finally{b.disabled=false}};
+      }).catch(function(e){if(box.isConnected&&id===seq)box.textContent=e.message||'Не удалось загрузить отчёт'});
+    }
+    days.onchange=load;document.getElementById('growthRefresh').onclick=load;load();
   }
 
   function view(h) { var v=document.getElementById('view');v.innerHTML=h;if(v.querySelector('#dialogShell'))v.scrollTop=0; }
