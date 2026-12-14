@@ -1882,7 +1882,7 @@ def check_admin(request: Request) -> bool:
     return _admin_security is not None and bool(_admin_active_session(request))
 
 
-def _admin_denied():
+# Owner-only browser-storage inventory. No new database or public API.\nfrom admin_privacy import install as _install_admin_privacy\n_install_admin_privacy(app, check_admin)\n\n\ndef _admin_denied():
     return JSONResponse({"ok": False, "error": "Нужно войти в админ-панель"}, status_code=401)
 
 
