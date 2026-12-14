@@ -1,7 +1,7 @@
 name: Admin browser checks
 on:
   push:
-    branches: ['admin/site-panel-rework', 'admin/operator-chat', 'admin/operator-workspace', 'fix/admin-viewport-identity', 'feature/site-privacy-admin']
+    branches: ['admin/site-panel-rework', 'admin/operator-chat', 'admin/operator-workspace', 'fix/admin-viewport-identity', 'feature/site-privacy-admin', 'feature/site-news-editor']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,5 +21,6 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright
       - run: python -m playwright install --with-deps "${{ matrix.engine }}"
+      - run: python test_admin_news_browser.py
       - run: python test_admin_growth_browser.py
       - run: python test_admin_browser.py
