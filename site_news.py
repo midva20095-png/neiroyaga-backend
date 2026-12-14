@@ -62,7 +62,7 @@ def xml_feed(rows,origin):
     for r in rows:
         item=ET.SubElement(channel,"item")
         ident=str(r["id"])
-        for tag,val in (("title",r["title"]),("link",origin+"/novosti?article="+ident),("category",r["category"]),("pubDate",format_datetime(r["published_at"],usegmt=True))):
+        for tag,val in (("title",r["title"]),("link",origin+"/novosti?article="+ident),("category",r["category"]),("pubDate",format_datetime(r["published_at"].astimezone(dt.timezone.utc),usegmt=True))):
             ET.SubElement(item,tag).text=val
         ET.SubElement(item,"guid",isPermaLink="false").text="urn:uuid:"+ident
         ET.SubElement(item,"description").text="".join("<p>"+html.escape(line)+"</p>" for line in r["body"].splitlines() if line.strip())
@@ -137,14 +137,33 @@ def install(app,check_admin,pool_getter):
                 row=await c.fetchrow("UPDATE site_news_v1 SET cover=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING "+SELECT_FIELDS,id,version,data,timeout=5)
             return reply({"ok":True,"item":record(row)}) if row else reply({"ok":False,"error":"Обновите публикацию"},409)
         except Exception:return unavailable()
+    @app.get("/api/admin/site-news/cover")
+    async def admin_preview(request:Request,id:uuid.UUID):
+        if not owner(request):return denied(request)
+        try:
+            pool=await svc.pool()
+            async with pool.acquire(timeout=3) as c:
+                data=await c.fetchval("SELECT cover FROM site_news_v1 WHERE id=$1",id,timeout=3)
+            if not data:return reply({"ok":False},404)
+            return Response(data,media_type="image/webp",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+        except Exception:return unavailable()
+    @app.post("/api/admin/site-news/remove-cover")
+    async def remove_cover(request:Request,id:uuid.UUID,version:int):
+        if not owner(request):return denied(request)
+        try:
+            pool=await svc.pool()
+            async with pool.acquire(timeout=3) as c:
+                row=await c.fetchrow("UPDATE site_news_v1 SET cover=NULL,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING "+SELECT_FIELDS,id,version,timeout=5)
+            return reply({"ok":True,"item":record(row)}) if row else reply({"ok":False,"error":"Обновите публикацию"},409)
+        except Exception:return unavailable()
     @app.get("/api/site-news/rss")
-    async def rss():
+    async def rss(origin:str="https://babayagaland.ru"):
+        if origin not in ("https://babayagaland.ru","https://www.babayagaland.ru","https://neiroyaga-website-production.up.railway.app"):return reply({"ok":False},400)
         try:
             pool=await svc.pool()
             async with pool.acquire(timeout=3) as c:
                 rows=await c.fetch("SELECT "+SELECT_FIELDS+" FROM site_news_v1 WHERE visible ORDER BY published_at DESC,id",timeout=5)
-            # The public site proxy supplies the final origin by rewriting only fixed URLs.
-            return Response(xml_feed(rows,"https://babayagaland.ru"),media_type="application/rss+xml",headers={"Cache-Control":"public, max-age=60","X-Content-Type-Options":"nosniff"})
+            return Response(xml_feed(rows,origin),media_type="application/rss+xml",headers={"Cache-Control":"public, max-age=60","X-Content-Type-Options":"nosniff"})
         except Exception:return unavailable()
     @app.get("/api/site-news/cover/{id}")
     async def cover(id:uuid.UUID):
