@@ -3,14 +3,19 @@ import asyncio
 import datetime as dt
 import html
 import io
+import hashlib
+import json
+import tempfile
+import zipfile
 import re
 import uuid
 import warnings
 from email.utils import format_datetime
 from xml.etree import ElementTree as ET
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image, ImageOps
+from starlette.background import BackgroundTask
 
 MAX_IMAGE=3*1024*1024
 MAX_COVER=384*1024
@@ -79,6 +84,7 @@ class News:
         self.pool_getter=pool_getter
         self.ready=None
         self.lock=asyncio.Lock()
+        self.export_lock=asyncio.Lock()
     async def pool(self):
         pool=self.pool_getter()
         if pool is None:raise RuntimeError("db")
@@ -102,6 +108,50 @@ def install(app,check_admin,pool_getter):
                 rows=await c.fetch("SELECT "+SELECT_FIELDS+" FROM site_news_v1 ORDER BY updated_at DESC LIMIT 200",timeout=5)
             return reply({"ok":True,"items":[record(r) for r in rows]})
         except Exception:return unavailable()
+    @app.get("/api/admin/site-news/export")
+    async def admin_export(request:Request):
+        if not owner(request):return denied(request)
+        if svc.export_lock.locked():return reply({"ok":False,"error":"Архив уже формируется"},409)
+        # A consistent read-only snapshot, with bounded memory and no public draft media.
+        stream=None
+        try:
+            async with svc.export_lock:
+                stream=tempfile.SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b")
+                pool=await svc.pool()
+                manifest={"format":"neiroyaga-site-news-v1","exported_at":dt.datetime.now(dt.timezone.utc).isoformat(),"items":[]}
+                async with pool.acquire(timeout=3) as c:
+                    async with c.transaction(isolation="repeatable_read",readonly=True):
+                        with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as archive:
+                            async for row in c.cursor("SELECT "+SELECT_FIELDS+",cover,updated_at FROM site_news_v1 ORDER BY id",prefetch=5,timeout=10):
+                                item=record(row)
+                                image=item.pop("cover")
+                                item["updated_at"]=item["updated_at"].isoformat()
+                                if image:
+                                    path="covers/"+item["id"]+".webp"
+                                    archive.writestr(path,image,compress_type=zipfile.ZIP_STORED)
+                                    item["cover_file"]=path
+                                    item["cover_sha256"]=hashlib.sha256(image).hexdigest()
+                                else:
+                                    item["cover_file"]=None
+                                    item["cover_sha256"]=None
+                                manifest["items"].append(item)
+                            manifest["count"]=len(manifest["items"])
+                            archive.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2).encode("utf-8"))
+                size=stream.tell()
+                stream.seek(0)
+            def chunks():
+                try:
+                    while True:
+                        part=stream.read(65536)
+                        if not part:break
+                        yield part
+                finally:stream.close()
+            filename="neiroyaga-news-"+dt.datetime.now(dt.timezone.utc).date().isoformat()+".zip"
+            return StreamingResponse(chunks(),media_type="application/zip",headers={"Cache-Control":"no-store","Content-Disposition":'attachment; filename="'+filename+'"',"Content-Length":str(size),"X-Content-Type-Options":"nosniff"},background=BackgroundTask(stream.close))
+        except BaseException as error:
+            if stream is not None:stream.close()
+            if not isinstance(error,Exception):raise
+            return unavailable()
     @app.post("/api/admin/site-news")
     async def admin_save(request:Request):
         if not owner(request):return denied(request)
