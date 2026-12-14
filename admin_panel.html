@@ -362,6 +362,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
     security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
+    privacy: 'Назначение cookie и локальных данных, сроки хранения и статус учёта согласий.',
     expenses: 'Учёт оплаченных расходов и разница с зарегистрированными поступлениями.',
     costs: 'Расчёт экономики модели на основе введённых вами затрат и курса кредита.'
   };
@@ -454,7 +455,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (location.hash === '#support') S.tab = 'dialogs';
     if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -490,8 +491,24 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
+
+  function privacyPage() {
+    view('<div class="card"><h3>Cookie и конфиденциальность</h3><p class="dim">Загружаю сведения…</p><div id="privacyInventory" role="status"></div></div>');
+    var box=document.getElementById('privacyInventory');
+    api('/api/admin/privacy').then(function(r){
+      if(!box.isConnected)return;
+      if(!r.ok){box.textContent=r.error||'Не удалось загрузить сведения';return;}
+      box.previousElementSibling.textContent='Основные проверенные механизмы хранения по исходному коду. Это не журнал посетителей.';
+      var h='<p><b>Версия уведомления:</b> '+esc(r.policy_version)+'</p><p><b>Аналитические cookie:</b> '+(r.analytics_enabled_by_cookie_module?'включены модулем':'модуль не включает')+' · <b>Рекламные cookie:</b> '+(r.advertising_enabled_by_cookie_module?'включены модулем':'модуль не включает')+'</p><p><b>Серверный журнал подтверждений:</b> '+(r.server_acknowledgement_log?'включён':'не ведётся')+'</p><p class="dim">Значения cookie, пароли и токены клиентов не собираются в этом разделе. Подтверждение необходимого уведомления не является согласием на аналитику или рекламу.</p>';
+      h+='<div class="tbl"><table class="admin-table"><thead><tr><th>Хранилище</th><th>Назначение</th><th>Срок</th><th>Где обрабатывается</th></tr></thead><tbody>';
+      h+=(r.items||[]).map(function(x){return '<tr><td><b>'+esc(x.kind)+'</b><br>'+esc(x.name)+'</td><td>'+esc(x.purpose)+'</td><td>'+esc(x.retention)+'</td><td>'+esc(x.location)+'</td></tr>';}).join('');
+      box.innerHTML=h+'</tbody></table></div><p class="dim">Настройки рекламы и аналитики не активируются автоматически. Пользователь может повторно открыть уведомление на сайте.</p><button class="ghost" id="privacyRefresh">Обновить сведения</button>';
+      document.getElementById('privacyRefresh').onclick=privacyPage;
+    }).catch(function(){if(box.isConnected)box.textContent='Не удалось получить сведения. Попробуйте открыть раздел ещё раз.';});
+  }
+
   function view(h) { var v=document.getElementById('view');v.innerHTML=h;if(v.querySelector('#dialogShell'))v.scrollTop=0; }
   function lockStaffControls(){
     if(adminRole==='owner')return;
