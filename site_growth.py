@@ -83,7 +83,7 @@ class Growth:
         return len(self.key_getter())>=32
     def trusted(self,r):
         key=self.key_getter()
-        return len(key)>=32 and hmac.compare_digest(key,r.headers.get("x-site-growth-key",""))
+        return len(key)>=32 and hmac.compare_digest(key.encode(),r.headers.get("x-site-growth-key","").encode())
     def allow(self):
         now=time.monotonic()
         self.bucket=min(600.0,self.bucket+(now-self.last)*10)
