@@ -134,8 +134,14 @@ def install(app,check_admin,pool_getter):
         try:
             pool=await svc.pool()
             async with pool.acquire(timeout=3) as c:
-                row=await c.fetchrow("UPDATE site_news_v1 SET cover=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING "+SELECT_FIELDS,id,version,data,timeout=5)
+                async with c.transaction():
+                    await c.execute("SELECT pg_advisory_xact_lock(617394202)")
+                    row=await c.fetchrow("UPDATE site_news_v1 SET cover=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING "+SELECT_FIELDS,id,version,data,timeout=5)
+                    if row and row["visible"]:
+                        rows=await c.fetch("SELECT "+SELECT_FIELDS+" FROM site_news_v1 WHERE visible ORDER BY published_at DESC,id")
+                        xml_feed(rows,"https://neiroyaga-website-production.up.railway.app")
             return reply({"ok":True,"item":record(row)}) if row else reply({"ok":False,"error":"Обновите публикацию"},409)
+        except ValueError:return reply({"ok":False,"error":"Лента превышает допустимый размер"},409)
         except Exception:return unavailable()
     @app.get("/api/admin/site-news/cover")
     async def admin_preview(request:Request,id:uuid.UUID):
