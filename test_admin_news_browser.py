@@ -1,6 +1,7 @@
 """News editor UI tests with mock API, no production access."""
 import os
 import io
+import base64
 import json
 import zipfile
 from urllib.parse import urlsplit
@@ -44,7 +45,10 @@ def run(browser,width,height,role):
         page.locator("#newsTitle").fill("Новость НЕЙРОЯГА")
         page.locator("#newsCategory").fill("Платформа")
         page.locator("#newsBody").fill("Текст <script>safe</script>")
+        page.locator("#newsFile").set_input_files({"name":"cover.png","mimeType":"image/png","buffer":base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/7u0AAAAASUVORK5CYII=")})
         page.locator("#newsPreview").click()
+        page.wait_for_function("document.querySelector('#newsPreviewBox img')?.naturalWidth===1")
+
         expect(page.locator("#newsPreviewBox")).to_contain_text("<script>safe</script>")
         assert page.locator("#newsPreviewBox script").count()==0
         page.locator("#newsSave").click()
