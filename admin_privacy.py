@@ -1,0 +1,37 @@
+"""Owner-only inventory of browser storage used by the website.
+
+No visitor tracking, cookie values, account identifiers or additional DB.
+This is a source-code inventory, not live browser telemetry.
+"""
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+# Source: migrated frontend fdd671f; existing authentication in main.py.
+POLICY_VERSION = "v1-essential"
+INVENTORY = (
+    {"name":"ny_cookie_choice","kind":"Cookie","purpose":"Запоминает подтверждение уведомления о cookie","retention":"180 дней","location":"Браузер, текущий домен","source":"portal/public/site-consent.js"},
+    {"name":"ny-cookie-choice","kind":"localStorage","purpose":"Запасное хранение выбора, если cookie недоступны","retention":"До очистки или замены cookie (текущая реализация)","location":"Браузер, текущий домен","source":"portal/public/site-consent.js"},
+    {"name":"nyt_email / neiro_user_email / nyt_token","kind":"localStorage","purpose":"Вход в существующий аккаунт; токен используется для авторизации API","retention":"До выхода или удаления; сервер проверяет действительность токена","location":"Браузер; действующий backend проверяет токен","source":"portal/public/kabinet/index.html; portal/public/aiayaga/index.html; portal/public/lenta/index.html"},
+    {"name":"ny13-motion","kind":"localStorage","purpose":"Настройка движения на главной","retention":"До изменения или очистки","location":"Браузер, текущий домен","source":"portal/index.html"},
+    {"name":"nyt_ref / nyk_tg","kind":"localStorage","purpose":"Реферальный код и сохранённый Telegram для кабинета","retention":"По текущей логике клиента, до удаления или очистки","location":"Браузер, текущий домен","source":"portal/public/kabinet/index.html"},
+    {"name":"ny_admin","kind":"sessionStorage","purpose":"Сессия владельца или сотрудника админки","retention":"Вкладка браузера; серверная сессия имеет собственный срок","location":"Браузер админки; хеш сессии в действующем PostgreSQL","source":"admin_panel.html; admin_security.py"},
+)
+
+def install(app, check_admin):
+    @app.get("/api/admin/privacy")
+    async def privacy_inventory(request: Request):
+        headers = {"Cache-Control": "no-store"}
+        if not check_admin(request):
+            return JSONResponse({"ok":False,"error":"Войдите в админку"},status_code=401,headers=headers)
+        if getattr(request.state,"admin_role",None) != "owner":
+            return JSONResponse({"ok":False,"error":"Недостаточно прав"},status_code=403,headers=headers)
+        return JSONResponse({
+            "ok":True,
+            "policy_version":POLICY_VERSION,
+            "inventory_type":"source_code",
+            "scope":"Проверенные основные механизмы хранения; не полный снимок браузера",
+            "analytics_enabled_by_cookie_module":False,
+            "advertising_enabled_by_cookie_module":False,
+            "server_acknowledgement_log":False,
+            "items":list(INVENTORY),
+        },headers=headers)
