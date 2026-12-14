@@ -1882,6 +1882,17 @@ def check_admin(request: Request) -> bool:
     return _admin_security is not None and bool(_admin_active_session(request))
 
 
+# Owner-only browser-storage inventory. No new database or public API.
+from admin_privacy import install as _install_admin_privacy
+_install_admin_privacy(app, check_admin)
+from site_growth import install as _install_site_growth
+_site_growth = _install_site_growth(app, check_admin, lambda: db_pool)
+from site_news import install as _install_site_news
+_site_news = _install_site_news(app, check_admin, lambda: db_pool)
+from site_contact import install as _install_site_contact
+_site_contact = _install_site_contact(app, check_admin, lambda: db_pool)
+
+
 def _admin_denied():
     return JSONResponse({"ok": False, "error": "Нужно войти в админ-панель"}, status_code=401)
 

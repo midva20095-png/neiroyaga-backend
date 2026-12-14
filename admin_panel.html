@@ -362,6 +362,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
     security: 'Активные сессии владельца, выход с других устройств и журнал операций.',
+    privacy: 'Назначение cookie и локальных данных, сроки хранения и статус учёта согласий.',
     expenses: 'Учёт оплаченных расходов и разница с зарегистрированными поступлениями.',
     costs: 'Расчёт экономики модели на основе введённых вами затрат и курса кредита.'
   };
@@ -454,7 +455,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (location.hash === '#support') S.tab = 'dialogs';
     if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><button data-t="news">Новости сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="contact">Формы сайта</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button><button data-t="growth">Аналитика и реклама</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -490,8 +491,136 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'growth') growthPage(); else if (S.tab === 'news') newsPage(); else if (S.tab === 'contact') contactPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
+
+  function privacyPage() {
+    view('<div class="card"><h3>Cookie и конфиденциальность</h3><p class="dim">Загружаю сведения…</p><div id="privacyInventory" role="status"></div></div>');
+    var box=document.getElementById('privacyInventory');
+    api('/api/admin/privacy').then(function(r){
+      if(!box.isConnected)return;
+      if(!r.ok){box.textContent=r.error||'Не удалось загрузить сведения';return;}
+      box.previousElementSibling.textContent='Основные проверенные механизмы хранения по исходному коду. Это не журнал посетителей и не проверка опубликованной версии сайта.';
+      var h='<p><b>Версия уведомления:</b> '+esc(r.policy_version)+' · срок '+esc(r.retention_days)+' дней</p><p><b>Аналитические cookie:</b> '+(r.analytics_enabled_by_cookie_module?'предусмотрены, по согласию':'модуль не включает')+' · <b>Рекламные cookie:</b> '+(r.advertising_enabled_by_cookie_module?'предусмотрены, по согласию':'модуль не включает')+'</p><p><b>Серверный журнал подтверждений:</b> '+(r.server_acknowledgement_log?'включён':'не ведётся')+'</p><p class="dim">Значения cookie, пароли и токены клиентов не собираются в этом разделе. Подтверждение необходимого уведомления не является согласием на аналитику или рекламу.</p>';
+      h+='<div class="tbl"><table class="admin-table"><thead><tr><th>Хранилище</th><th>Назначение</th><th>Срок</th><th>Где обрабатывается</th></tr></thead><tbody>';
+      h+=(r.items||[]).map(function(x){return '<tr><td><b>'+esc(x.kind)+'</b><br>'+esc(x.name)+'</td><td>'+esc(x.purpose)+'</td><td>'+esc(x.retention)+'</td><td>'+esc(x.location)+'</td></tr>';}).join('');
+      box.innerHTML=h+'</tbody></table></div><p class="dim">Счётчики и внутренние предложения работают только при разрешении категории и настроенном приёме. Пользователь может повторно открыть настройки, сохранить или сбросить выбор на сайте.</p><button class="ghost" id="privacyRefresh">Обновить сведения</button>';
+      document.getElementById('privacyRefresh').onclick=privacyPage;
+    }).catch(function(){if(box.isConnected)box.textContent='Не удалось получить сведения. Попробуйте открыть раздел ещё раз.';});
+  }
+
+
+  function growthPage(){
+    view('<div class="card"><h3>Аналитика и реклама</h3><p class="dim">Только посетители, разрешившие соответствующую категорию. Просмотры не равны уникальным посетителям. Время UTC. Счётчики не предназначены для расчётов с рекламодателями.</p><label>Период <select id="growthDays" class="in"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option></select></label><button class="ghost" id="growthRefresh">Обновить</button><div id="growthReport" role="status"></div></div><div class="card" id="growthCampaigns"></div>');
+    var box=document.getElementById('growthReport'),editor=document.getElementById('growthCampaigns'),days=document.getElementById('growthDays'),seq=0;
+    function load(){
+      var id=++seq;box.textContent='Загрузка…';editor.replaceChildren();
+      api('/api/admin/site-growth?days='+days.value).then(function(r){
+        if(!box.isConnected||id!==seq)return;
+        if(!r.ok)throw Error(r.error);
+        var items=r.items||[],campaigns=r.campaigns||[],sum=function(kind){return items.filter(function(x){return x.kind===kind}).reduce(function(t,x){return t+Number(x.count)},0)};
+        var h='<p><b>Сбор:</b> '+(r.configured?'Ключ приёма настроен на backend (публикацию сайта проверьте отдельно)':'Отключён: не настроен серверный ключ')+'</p><p><b>Просмотры страниц:</b> '+n(sum('page_view'))+' · <b>Показы предложений:</b> '+n(sum('ad_impression'))+' · <b>Клики:</b> '+n(sum('ad_click'))+'</p>';
+        h+='<h3>Страницы</h3><div class="tbl"><table class="admin-table"><tr><th>Страница</th><th>Просмотры</th></tr>'+items.filter(function(x){return x.kind==='page_view'}).map(function(x){return '<tr><td>'+esc(x.dimension)+'</td><td>'+n(x.count)+'</td></tr>'}).join('')+'</table></div>';
+        h+='<h3>По дням (UTC)</h3><div class="tbl"><table class="admin-table"><tr><th>Дата</th><th>Событие</th><th>Количество</th></tr>'+(r.daily||[]).map(function(x){return '<tr><td>'+esc(x.day)+'</td><td>'+esc({page_view:'Просмотр',ad_impression:'Показ',ad_click:'Клик'}[x.kind])+'</td><td>'+n(x.count)+'</td></tr>'}).join('')+'</table></div>';
+        box.innerHTML=h;
+        editor.innerHTML='<h3>Внутренние рекламные кампании</h3><p class="dim">Одно предложение на главной, выбирается последняя обновлённая активная кампания. Показывается только при разрешении рекламы. Внешние рекламные сети не подключены.</p><div id="growthList"></div><h3 id="growthFormTitle">Новая кампания</h3><label>Название<input id="growthTitle" class="in" maxlength="80"></label><label>Описание<textarea id="growthDescription" class="in" maxlength="240" rows="3"></textarea></label><label>Целевая страница<select class="in" id="growthTarget"></select></label><label><input type="checkbox" id="growthEnabled"> Активна</label><button class="btn" id="growthSave">Сохранить</button> <button class="ghost" id="growthNew">Новая</button><p id="growthState" role="status"></p>';
+        var el=function(id){return document.getElementById(id)},selected=null;
+        (r.targets||[]).forEach(function(target){var o=document.createElement('option');o.value=target;o.textContent=target;el('growthTarget').append(o)});
+        var list=el('growthList');
+        campaigns.forEach(function(c){
+          var line=document.createElement('div');line.className='admin-device';
+          var desc=document.createElement('div'),title=document.createElement('b'),counts=document.createElement('p'),button=document.createElement('button');
+          title.textContent=c.title+' · '+(c.enabled?'Активна':'Остановлена');
+          var count=function(k){return items.filter(function(x){return x.kind===k&&x.dimension===c.id}).reduce(function(t,x){return t+Number(x.count)},0)};
+          counts.textContent='Показы: '+n(count('ad_impression'))+' · Клики: '+n(count('ad_click'));
+          desc.append(title,counts);button.className='ghost';button.textContent='Редактировать';button.onclick=function(){selected=c;el('growthFormTitle').textContent='Редактирование';el('growthTitle').value=c.title;el('growthDescription').value=c.description;el('growthTarget').value=c.target;el('growthEnabled').checked=c.enabled;el('growthState').textContent=''};line.append(desc,button);list.append(line);
+        });
+        el('growthNew').onclick=function(){selected=null;el('growthFormTitle').textContent='Новая кампания';el('growthTitle').value='';el('growthDescription').value='';el('growthEnabled').checked=false;el('growthState').textContent=''};
+        el('growthSave').onclick=async function(){var b=this,state=el('growthState');if(!el('growthTitle').value.trim()||!el('growthDescription').value.trim()){state.textContent='Заполните название и описание';return}b.disabled=true;try{var data={id:selected?selected.id:crypto.randomUUID(),version:selected?selected.version:0,title:el('growthTitle').value,description:el('growthDescription').value,target:el('growthTarget').value,enabled:el('growthEnabled').checked};var result=await api('/api/admin/site-growth/campaign',data);if(!result.ok)throw Error(result.error);if(state.isConnected){toast('Кампания сохранена');load()}}catch(e){if(state.isConnected)state.textContent=e.message||'Ошибка сохранения'}finally{b.disabled=false}};
+      }).catch(function(e){if(box.isConnected&&id===seq)box.textContent=e.message||'Не удалось загрузить отчёт'});
+    }
+    days.onchange=load;document.getElementById('growthRefresh').onclick=load;load();
+  }
+
+
+  function newsPage(){
+    view('<div class="card"><h3>Новости сайта</h3><p class="dim">Собственная лента новостей НЕЙРОЯГА AI. Опубликованные новости автоматически появляются на сайте и в RSS. Снятые с публикации новости не видны посетителям.</p><button class="btn" id="newsNew">Новая публикация</button> <button class="ghost" id="newsRefresh">Обновить</button> <button class="ghost" id="newsExport">Скачать архив ZIP</button><p class="dim" id="newsExportState" role="status"></p><div class="row"><label>Поиск<input class="in" id="newsSearch" placeholder="Заголовок, категория, текст"></label><label>Статус<select class="in" id="newsFilter"><option value="all">Все</option><option value="published">Опубликованные</option><option value="hidden">Не опубликованные</option></select></label></div><p class="dim" id="newsCount"></p><div id="newsList" role="status"></div></div><div class="card" id="newsEditor" hidden><h3 id="newsHeading">Редактор</h3><label>Заголовок<input class="in" id="newsTitle" maxlength="120"></label><label>Категория<input class="in" id="newsCategory" maxlength="60" placeholder="Новости платформы"></label><label>Текст<textarea class="in" id="newsBody" maxlength="12000" rows="9"></textarea></label><label>Обложка (JPEG, PNG, WebP, до 3 МБ)<input id="newsFile" type="file" accept="image/jpeg,image/png,image/webp"></label><p class="dim" id="newsCoverState"></p><button class="ghost" id="newsUpload">Загрузить обложку</button> <button class="ghost" id="newsRemoveCover">Удалить обложку</button><p><button class="btn" id="newsSave">Сохранить</button> <button class="btn" id="newsPublish">Опубликовать</button> <button class="ghost" id="newsHide">Снять с публикации</button> <button class="ghost" id="newsPreview">Предпросмотр</button></p><p id="newsState" role="status"></p><div id="newsPreviewBox" hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></div></div>');
+    var el=function(id){return document.getElementById(id)},list=el('newsList'),editor=el('newsEditor'),selected=null,busy=false,seq=0,dirty=false,items=[],exporting=false;
+    function alive(){return list.isConnected}
+    function lock(on){busy=on;['newsSave','newsPublish','newsHide','newsUpload','newsRemoveCover','newsNew','newsRefresh'].forEach(function(k){el(k).disabled=on});list.querySelectorAll('button').forEach(function(b){b.disabled=on})}
+    function status(message){el('newsState').textContent=message}
+    function coverState(){el('newsCoverState').textContent=selected&&selected.cover_size?'Обложка загружена · '+Math.ceil(selected.cover_size/1024)+' КБ':'Обложка отсутствует';el('newsHide').hidden=!(selected&&selected.visible)}
+    function open(item){selected=item||null;editor.hidden=false;el('newsHeading').textContent=item?'Редактирование':'Новая публикация';el('newsTitle').value=item?item.title:'';el('newsCategory').value=item?item.category:'';el('newsBody').value=item?item.body:'';el('newsFile').value='';el('newsPreviewBox').hidden=true;dirty=false;coverState();status('');editor.scrollIntoView({block:'start'})}
+    function mayLeave(){return !dirty||window.confirm('Есть несохранённый текст. Перейти без сохранения?')}
+
+    function renderList(){if(!alive())return;var q=el('newsSearch').value.toLocaleLowerCase('ru').trim(),filter=el('newsFilter').value;
+      var found=items.filter(function(item){return (filter==='all'||(filter==='published')===!!item.visible)&&(!q||[item.title,item.category,item.body].join(' ').toLocaleLowerCase('ru').includes(q))});
+      list.replaceChildren();el('newsCount').textContent='Показано: '+found.length+' из '+items.length;
+      found.forEach(function(item){var row=document.createElement('div'),text=document.createElement('div'),title=document.createElement('b'),desc=document.createElement('p'),btn=document.createElement('button');row.className='admin-device';title.textContent=item.title;desc.textContent=item.category+' · '+(item.visible?'Опубликовано':'Не опубликовано')+(item.published_at?' · '+new Date(item.published_at).toLocaleDateString('ru-RU'):'');text.append(title,desc);btn.className='ghost';btn.textContent='Редактировать';btn.disabled=busy;btn.onclick=function(){if(!busy&&mayLeave())open(item)};row.append(text,btn);list.append(row)});
+      if(!found.length)list.textContent=items.length?'Ничего не найдено.':'Публикаций пока нет.';
+    }
+    function load(){var id=++seq;list.textContent='Загрузка…';return api('/api/admin/site-news').then(function(r){
+      if(!alive()||id!==seq)return;if(!r.ok)throw Error(r.error);items=r.items||[];renderList()
+    }).catch(function(e){if(alive()&&id===seq)list.textContent=e.message||'Не удалось загрузить новости'})}
+    async function exportNews(){if(exporting)return;exporting=true;var button=el('newsExport'),out=el('newsExportState'),token=T;button.disabled=true;out.textContent='Формируем архив публикаций…';try{
+      var response=await fetch('/api/admin/site-news/export',{headers:{'X-Admin-Token':token},cache:'no-store'});
+      if(T!==token||!alive())return;if(response.status===401){T='';sessionStorage.removeItem('ny_admin');stopAlerts();login('Войдите снова');return}
+      if(!response.ok){var error=await response.json().catch(function(){return {}});throw Error(error.error||'Не удалось сформировать архив')}
+      if(!(response.headers.get('content-type')||'').includes('application/zip'))throw Error('Сервер не вернул ZIP');
+      var blob=await response.blob();if(T!==token||!alive())return;
+      var url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='neiroyaga-news-'+new Date().toISOString().slice(0,10)+'.zip';document.body.append(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(url)},60000);
+      out.textContent='Архив подготовлен. Сохраните файл в безопасном месте.';
+    }catch(e){if(alive())out.textContent=e.message||'Ошибка выгрузки'}finally{exporting=false;if(alive())button.disabled=false}}
+    async function save(visible){if(busy)return;lock(true);try{
+      var data={id:selected?selected.id:crypto.randomUUID(),version:selected?selected.version:0,title:el('newsTitle').value,body:el('newsBody').value,category:el('newsCategory').value,visible:visible};
+      var r=await api('/api/admin/site-news',data);if(!r.ok)throw Error(r.error);if(!alive())return;selected=r.item;dirty=false;coverState();status(visible?'Публикация сохранена в собственной ленте':'Сохранено');await load()
+    }catch(e){if(alive())status(e.message||'Ошибка сохранения')}finally{if(alive())lock(false)}}
+    async function cover(remove){if(busy)return;if(!selected){status('Сначала сохраните публикацию');return}var file=el('newsFile').files[0];if(!remove&&(!file||file.size>3145728)){status('Выберите изображение до 3 МБ');return}if(remove&&!selected.cover_size)return;lock(true);var token=T;try{
+      var path='/api/admin/site-news/'+(remove?'remove-cover':'cover')+'?id='+encodeURIComponent(selected.id)+'&version='+selected.version;
+      var response=await fetch(path,{method:'POST',headers:{'X-Admin-Token':token,'Content-Type':remove?'application/octet-stream':file.type||'application/octet-stream'},body:remove?undefined:file,cache:'no-store'});
+      if(T!==token||!alive())return;if(response.status===401){T='';sessionStorage.removeItem('ny_admin');login('Войдите снова');return}var r=await response.json();if(!response.ok||!r.ok)throw Error(r.error);selected=r.item;el('newsFile').value='';coverState();status(remove?'Обложка удалена':'Обложка загружена');await load()
+    }catch(e){if(alive())status(e.message||'Не удалось обработать обложку')}finally{if(alive())lock(false)}}
+    ['newsTitle','newsCategory','newsBody'].forEach(function(k){el(k).oninput=function(){dirty=true}});
+    el('newsNew').onclick=function(){if(mayLeave())open(null)};el('newsRefresh').onclick=load;el('newsExport').onclick=exportNews;el('newsSearch').oninput=renderList;el('newsFilter').onchange=renderList;
+    el('newsSave').onclick=function(){save(!!(selected&&selected.visible))};el('newsPublish').onclick=function(){save(true)};el('newsHide').onclick=function(){save(false)};el('newsUpload').onclick=function(){cover(false)};el('newsRemoveCover').onclick=function(){cover(true)};
+    
+    el('newsPreview').onclick=async function(){
+      var box=el('newsPreviewBox');box.hidden=false;box.replaceChildren();var title=document.createElement('h3'),category=document.createElement('small'),body=document.createElement('p'),imageSlot=document.createElement('div');title.textContent=el('newsTitle').value;category.textContent=el('newsCategory').value;body.textContent=el('newsBody').value;box.append(title,category,imageSlot,body);box.scrollIntoView({block:'nearest'});
+      var file=el('newsFile').files[0],token=T,article=selected;try{
+        var blob=null;
+        if(file){if(file.size>3145728||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Выберите JPEG, PNG или WebP до 3 МБ');blob=file}
+        else if(article&&article.cover_size){var r=await fetch('/api/admin/site-news/cover?id='+encodeURIComponent(article.id),{headers:{'X-Admin-Token':token},cache:'no-store'});if(!r.ok||r.headers.get('content-type')!=='image/webp')throw Error('Обложка недоступна');blob=await r.blob()}
+        if(!blob||!imageSlot.isConnected||box.hidden||T!==token)return;
+        var image=document.createElement('img'),url=URL.createObjectURL(blob);image.alt='Обложка публикации';image.style.cssText='display:block;width:100%;max-width:640px;max-height:380px;object-fit:contain;margin:12px 0;border-radius:12px';image.onload=image.onerror=function(){URL.revokeObjectURL(url)};image.src=url;imageSlot.append(image)
+      }catch(e){if(imageSlot.isConnected)imageSlot.textContent=e.message||'Не удалось показать обложку'}
+    };load()
+  }
+
+
+  function contactPage(){
+    view('<div class="card"><h3>Обращения с сайта</h3><p class="dim">Предложения и сотрудничество, претензии по авторским правам. Данные доступны только владельцу. Ответ отправляется вручную по электронной почте. Закрытые обращения можно удалить после проверки необходимости их хранения; автоматического удаления нет.</p><div class="row"><label>Статус<select class="in" id="contactFilter"><option value="all">Все</option><option value="new">Новые</option><option value="in_progress">В работе</option><option value="closed">Закрытые</option></select></label><button class="ghost" id="contactRefresh">Обновить</button></div><p id="contactState" role="status"></p><div id="contactList"></div><div class="row"><button class="ghost" id="contactPrev">Назад</button><span id="contactPageNumber"></span><button class="ghost" id="contactNext">Далее</button></div></div><div class="card" id="contactDetail" hidden></div>');
+    var el=function(id){return document.getElementById(id)},list=el('contactList'),detail=el('contactDetail'),page=1,seq=0,busy=false,selected=null;
+    var labels={new:'Новое',in_progress:'В работе',closed:'Закрыто'};
+    function alive(){return list.isConnected}
+    function add(parent,label,value){var p=document.createElement('p'),b=document.createElement('b');b.textContent=label+': ';p.append(b,document.createTextNode(value||'—'));p.style.overflowWrap='anywhere';parent.append(p)}
+    function open(item){selected=item;detail.hidden=false;detail.replaceChildren();var h=document.createElement('h3');h.textContent=item.kind==='copyright'?'Претензия по авторским правам':'Предложение / сотрудничество';detail.append(h);add(detail,'Номер',item.id);add(detail,'Дата',new Date(item.created_at).toLocaleString('ru-RU'));add(detail,'Имя',item.name);add(detail,'Email',item.email);if(item.phone)add(detail,'Телефон',item.phone);if(item.url)add(detail,'Страница',item.url);add(detail,'Согласие',item.consent_version);var msg=document.createElement('p');msg.textContent=item.message;msg.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #765096;padding:12px;border-radius:12px';detail.append(msg);
+      var reply=document.createElement('a');reply.textContent='Ответить по почте';reply.href='mailto:'+encodeURIComponent(item.email)+'?subject='+encodeURIComponent('Обращение НЕЙРОЯГА AI '+item.id);reply.className='ghost';detail.append(reply);
+      var status=document.createElement('select');status.className='in';status.setAttribute('aria-label','Статус обращения');Object.keys(labels).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=labels[k];status.append(o)});status.value=item.status;detail.append(status);var save=document.createElement('button');save.className='btn';save.textContent='Сохранить статус';save.id='contactSave';detail.append(save);var out=document.createElement('p');out.id='contactSaveState';out.setAttribute('role','status');detail.append(out);
+      save.onclick=async function(){if(busy)return;busy=true;save.disabled=true;try{var r=await api('/api/admin/site-contact/status',{id:item.id,status:status.value,version:item.version});if(!r.ok)throw Error(r.error);if(alive()&&selected===item){open(r.item);el('contactSaveState').textContent='Статус сохранён';await load()}}catch(e){if(out.isConnected)out.textContent=e.message||'Не удалось сохранить'}finally{busy=false;save.disabled=false}};
+
+      if(item.status==='closed'){
+        var remove=document.createElement('button');remove.className='ghost';remove.textContent='Удалить закрытое обращение';remove.id='contactDelete';detail.append(remove);
+        remove.onclick=async function(){if(busy||!window.confirm('Удалить обращение и его контактные данные без возможности восстановления? Убедитесь, что материалы больше не нужно хранить.'))return;busy=true;remove.disabled=true;save.disabled=true;try{
+          var r=await api('/api/admin/site-contact/delete',{id:item.id,version:item.version,confirm:true});if(!r.ok)throw Error(r.error);
+          if(alive()&&selected===item){selected=null;detail.replaceChildren();detail.hidden=true;await load();if(alive())el('contactState').textContent+=' · Обращение удалено'}
+        }catch(e){if(out.isConnected)out.textContent=e.message||'Не удалось удалить'}finally{busy=false;remove.disabled=false;save.disabled=false}};
+      }
+      detail.scrollIntoView({block:'start'})
+    }
+    function load(){var id=++seq;el('contactState').textContent='Загрузка…';return api('/api/admin/site-contact?status='+encodeURIComponent(el('contactFilter').value)+'&page='+page).then(function(r){if(!alive()||id!==seq)return;if(!r.ok)throw Error(r.error);el('contactState').textContent='Всего: '+r.total+(r.configured?'':' · Приём форм ещё не настроен');el('contactPageNumber').textContent='Страница '+page;el('contactPrev').disabled=page<=1;el('contactNext').disabled=page*r.limit>=r.total;list.replaceChildren();(r.items||[]).forEach(function(item){var row=document.createElement('div'),text=document.createElement('div'),b=document.createElement('b'),p=document.createElement('p'),button=document.createElement('button');row.className='admin-device';b.textContent=item.name+' · '+labels[item.status];p.textContent=(item.kind==='copyright'?'Авторские права':'Сотрудничество')+' · '+new Date(item.created_at).toLocaleDateString('ru-RU');text.append(b,p);button.className='ghost';button.textContent='Открыть';button.onclick=function(){open(item)};row.append(text,button);list.append(row)});if(!list.children.length)list.textContent='Обращений нет.'}).catch(function(e){if(alive()&&id===seq)el('contactState').textContent=e.message||'Ошибка загрузки'})}
+    el('contactFilter').onchange=function(){page=1;load()};el('contactRefresh').onclick=load;el('contactPrev').onclick=function(){if(page>1){page--;load()}};el('contactNext').onclick=function(){page++;load()};load()
+  }
+
   function view(h) { var v=document.getElementById('view');v.innerHTML=h;if(v.querySelector('#dialogShell'))v.scrollTop=0; }
   function lockStaffControls(){
     if(adminRole==='owner')return;
