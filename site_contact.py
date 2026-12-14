@@ -133,4 +133,18 @@ def install(app,check_admin,pool_getter,key_getter=None):
                 row=await c.fetchrow("UPDATE site_contact_v1 SET status=$2,version=version+1,updated_at=now() WHERE id=$1 AND version=$3 RETURNING *",ident,d["status"],d["version"],timeout=5)
             return reply({"ok":True,"item":record(row)}) if row else reply({"ok":False,"error":"Обращение изменилось. Обновите список."},409)
         except Exception:return unavailable()
+    @app.post("/api/admin/site-contact/delete")
+    async def delete_closed(request:Request):
+        if not owner(request):return denied(request)
+        try:
+            d=await body(request)
+            if not isinstance(d,dict) or set(d)!={"id","version","confirm"} or d["confirm"] is not True or type(d["version"]) is not int or not 1<=d["version"]<2147483646:raise ValueError("fields")
+            ident=uuid.UUID(d["id"])
+        except (ValueError,TypeError,AttributeError,KeyError):return reply({"ok":False,"error":"Подтвердите удаление закрытого обращения"},400)
+        try:
+            p=await svc.pool()
+            async with p.acquire(timeout=3) as c:
+                removed=await c.fetchval("DELETE FROM site_contact_v1 WHERE id=$1 AND version=$2 AND status='closed' RETURNING id",ident,d["version"],timeout=5)
+            return reply({"ok":True}) if removed else reply({"ok":False,"error":"Удалить можно только закрытое обращение актуальной версии"},409)
+        except Exception:return unavailable()
     return svc
