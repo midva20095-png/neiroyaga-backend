@@ -1,6 +1,9 @@
 """News tests use isolated PostgreSQL in CI, never production."""
 import datetime as dt
 import io
+import json
+import hashlib
+import zipfile
 import os
 import unittest
 import uuid
@@ -90,3 +93,42 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/api/site-news/cover/"+ident)).status_code,404)
         again=await self.client.post(p,json={**article,"visible":True,"version":5},headers=self.owner)
         self.assertEqual(again.json()["item"]["published_at"],first_date)
+
+    async def test_archive_export(self):
+        p="/api/admin/site-news"
+        for role,expected in ((None,401),("support",403),("finance",403),("moderator",403)):
+            headers={"x-test-role":role} if role else {}
+            self.assertEqual((await self.client.get(p+"/export",headers=headers)).status_code,expected)
+        empty=await self.client.get(p+"/export",headers=self.owner)
+        self.assertEqual(empty.status_code,200,empty.text)
+        with zipfile.ZipFile(io.BytesIO(empty.content)) as z:
+            self.assertEqual(json.loads(z.read("manifest.json"))["count"],0)
+        ids=[str(uuid.uuid4()),str(uuid.uuid4())]
+        for i,ident in enumerate(ids):
+            article={"id":ident,"title":"Архив "+str(i),"body":"Текст & <b>без HTML</b>","category":"Новости","visible":bool(i),"version":0}
+            result=await self.client.post(p,json=article,headers=self.owner)
+            self.assertEqual(result.status_code,200,result.text)
+        cover=await self.client.post(p+"/cover",params={"id":ids[0],"version":1},content=picture(),headers=self.owner)
+        self.assertEqual(cover.status_code,200,cover.text)
+        response=await self.client.get(p+"/export",headers=self.owner)
+        self.assertEqual(response.status_code,200,response.text[:200])
+        self.assertEqual(response.headers["cache-control"],"no-store")
+        self.assertEqual(response.headers["content-type"],"application/zip")
+        self.assertEqual(int(response.headers["content-length"]),len(response.content))
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            self.assertIsNone(z.testzip())
+            manifest=json.loads(z.read("manifest.json"))
+            self.assertEqual(manifest["format"],"neiroyaga-site-news-v1")
+            self.assertEqual(manifest["count"],2)
+            items={r["id"]:r for r in manifest["items"]}
+            self.assertFalse(items[ids[0]]["visible"])
+            self.assertTrue(items[ids[1]]["visible"])
+            self.assertEqual(items[ids[0]]["version"],2)
+            self.assertEqual(items[ids[0]]["body"],"Текст & <b>без HTML</b>")
+            media=z.read(items[ids[0]]["cover_file"])
+            self.assertEqual(hashlib.sha256(media).hexdigest(),items[ids[0]]["cover_sha256"])
+            self.assertEqual(media,(await self.client.get(p+"/cover",params={"id":ids[0]},headers=self.owner)).content)
+            self.assertEqual(set(z.namelist()),{"manifest.json","covers/"+ids[0]+".webp"})
+        # Export is read-only, and unpublished cover remains private.
+        self.assertEqual((await self.client.get("/api/site-news/cover/"+ids[0])).status_code,404)
+        self.assertEqual(len((await self.client.get(p,headers=self.owner)).json()["items"]),2)
