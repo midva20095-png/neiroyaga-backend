@@ -12,10 +12,14 @@ def run(browser,width,height,role):
     page.on("pageerror",lambda e:errors.append(str(e)))
     item={"id":"00000000-0000-4000-8000-000000000001","kind":"copyright","name":"Тестовый клиент","email":"ci@example.test","phone":"","url":"https://example.test/page","message":"Текст <script>без HTML</script>","consent_version":"contact-v1","created_at":"2026-12-15T12:00:00Z","status":"new","version":1}
     writes=[]
+    removed=[]
     def handle(route):
         path=urlsplit(route.request.url).path
         if path=="/api/admin/site-contact":
-            return route.fulfill(json={"ok":True,"items":[item],"total":1,"limit":50,"configured":True})
+            return route.fulfill(json={"ok":True,"items":[] if removed else [item],"total":0 if removed else 1,"limit":50,"configured":True})
+        if path=="/api/admin/site-contact/delete":
+            removed.append(route.request.post_data_json)
+            return route.fulfill(json={"ok":True})
         if path=="/api/admin/site-contact/status":
             data=route.request.post_data_json
             writes.append(data)
@@ -39,6 +43,18 @@ def run(browser,width,height,role):
         page.locator("#contactSave").click()
         expect(page.locator("#contactSaveState")).to_have_text("Статус сохранён")
         assert writes==[{"id":item["id"],"status":"in_progress","version":1}]
+        assert page.locator("#contactDelete").count()==0
+        page.locator("#contactDetail select").select_option("closed")
+        page.locator("#contactSave").click()
+        expect(page.locator("#contactDelete")).to_be_visible()
+        page.once("dialog",lambda dialog:dialog.dismiss())
+        page.locator("#contactDelete").click()
+        assert not removed
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.locator("#contactDelete").click()
+        expect(page.locator("#contactList")).to_contain_text("Обращений нет.")
+        assert removed==[{"id":item["id"],"version":3,"confirm":True}]
+
         no_horizontal_overflow(page,width)
         assert not errors,errors
     finally:context.close()
