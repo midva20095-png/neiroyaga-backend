@@ -500,11 +500,11 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     api('/api/admin/privacy').then(function(r){
       if(!box.isConnected)return;
       if(!r.ok){box.textContent=r.error||'Не удалось загрузить сведения';return;}
-      box.previousElementSibling.textContent='Основные проверенные механизмы хранения по исходному коду. Это не журнал посетителей.';
-      var h='<p><b>Версия уведомления:</b> '+esc(r.policy_version)+'</p><p><b>Аналитические cookie:</b> '+(r.analytics_enabled_by_cookie_module?'включены модулем':'модуль не включает')+' · <b>Рекламные cookie:</b> '+(r.advertising_enabled_by_cookie_module?'включены модулем':'модуль не включает')+'</p><p><b>Серверный журнал подтверждений:</b> '+(r.server_acknowledgement_log?'включён':'не ведётся')+'</p><p class="dim">Значения cookie, пароли и токены клиентов не собираются в этом разделе. Подтверждение необходимого уведомления не является согласием на аналитику или рекламу.</p>';
+      box.previousElementSibling.textContent='Основные проверенные механизмы хранения по исходному коду. Это не журнал посетителей и не проверка опубликованной версии сайта.';
+      var h='<p><b>Версия уведомления:</b> '+esc(r.policy_version)+' · срок '+esc(r.retention_days)+' дней</p><p><b>Аналитические cookie:</b> '+(r.analytics_enabled_by_cookie_module?'включены модулем':'модуль не включает')+' · <b>Рекламные cookie:</b> '+(r.advertising_enabled_by_cookie_module?'включены модулем':'модуль не включает')+'</p><p><b>Серверный журнал подтверждений:</b> '+(r.server_acknowledgement_log?'включён':'не ведётся')+'</p><p class="dim">Значения cookie, пароли и токены клиентов не собираются в этом разделе. Подтверждение необходимого уведомления не является согласием на аналитику или рекламу.</p>';
       h+='<div class="tbl"><table class="admin-table"><thead><tr><th>Хранилище</th><th>Назначение</th><th>Срок</th><th>Где обрабатывается</th></tr></thead><tbody>';
       h+=(r.items||[]).map(function(x){return '<tr><td><b>'+esc(x.kind)+'</b><br>'+esc(x.name)+'</td><td>'+esc(x.purpose)+'</td><td>'+esc(x.retention)+'</td><td>'+esc(x.location)+'</td></tr>';}).join('');
-      box.innerHTML=h+'</tbody></table></div><p class="dim">Настройки рекламы и аналитики не активируются автоматически. Пользователь может повторно открыть уведомление на сайте.</p><button class="ghost" id="privacyRefresh">Обновить сведения</button>';
+      box.innerHTML=h+'</tbody></table></div><p class="dim">Настройки рекламы и аналитики не активируются автоматически. Пользователь может повторно открыть настройки, сохранить или сбросить выбор на сайте.</p><button class="ghost" id="privacyRefresh">Обновить сведения</button>';
       document.getElementById('privacyRefresh').onclick=privacyPage;
     }).catch(function(){if(box.isConnected)box.textContent='Не удалось получить сведения. Попробуйте открыть раздел ещё раз.';});
   }
