@@ -1,5 +1,6 @@
 """News editor UI tests with mock API, no production access."""
 import os
+import re
 import io
 import base64
 import json
@@ -31,7 +32,9 @@ def run(browser,width,height,role):
                 return route.fulfill(json={"ok":True,"item":item})
             return route.fulfill(json={"ok":True,"items":items})
         return fixture(route,role) if route.request.url.startswith(origin+"/") else route.abort()
-    page.route("**/*",handle)
+    # Intercept network requests only. Browser-local blob: URLs are used by
+    # the real image preview and ZIP download; they must not be aborted.
+    page.route(re.compile(r"^https?://"),handle)
     page.add_init_script("sessionStorage.setItem('ny_admin','offline-test-token')")
     try:
         page.goto(origin+"/admin/app/")
@@ -47,7 +50,10 @@ def run(browser,width,height,role):
         page.locator("#newsBody").fill("Текст <script>safe</script>")
         page.locator("#newsFile").set_input_files({"name":"cover.png","mimeType":"image/png","buffer":base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNIMToBAAJcAV9HJXTbAAAAAElFTkSuQmCC")})
         page.locator("#newsPreview").click()
-        page.wait_for_function("document.querySelector('#newsPreviewBox img')?.naturalWidth===1")
+        image=page.locator("#newsPreviewBox img")
+        expect(image).to_be_visible()
+        page.wait_for_function("document.querySelector('#newsPreviewBox img')?.complete === true")
+        assert image.evaluate("(img)=>img.naturalWidth") == 1, "Preview image did not decode"
 
         expect(page.locator("#newsPreviewBox")).to_contain_text("<script>safe</script>")
         assert page.locator("#newsPreviewBox script").count()==0
