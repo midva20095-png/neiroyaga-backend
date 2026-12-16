@@ -91,7 +91,7 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
         async def subject(token, *, socket=False):
             return site_ws_auth.site_session.subject(token, "fixture-secret")
 
-        env = {"WebSocket": FakeSocket, "asyncio": asyncio, "site_ws_auth": site_ws_auth,
+        env = {"SESSION_REVOCATION_ENABLED": False, "WebSocket": FakeSocket, "asyncio": asyncio, "site_ws_auth": site_ws_auth,
                "APP_SECRET": "fixture-secret", "WebSocketDisconnect": FakeDisconnect,
                "check_and_deduct_credits": credits, "safe_send": send,
                "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None}
@@ -165,7 +165,7 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
             return site_ws_auth.site_session.subject(t, "fixture-secret")
         async def authorized(email, token, *, socket=False):
             return await subject(token) == email
-        env = {"WebSocket": FakeSocket, "asyncio": asyncio, "hmac": hmac,
+        env = {"SESSION_REVOCATION_ENABLED": False, "WebSocket": FakeSocket, "asyncio": asyncio, "hmac": hmac,
                "SUPPORT_ID_RE": re.compile(r"^(user|acc)_[a-z0-9]{4,24}$"),
                "site_ws_auth": site_ws_auth, "APP_SECRET": "fixture-secret",
                "WebSocketDisconnect": FakeDisconnect, "token_subject": subject,
