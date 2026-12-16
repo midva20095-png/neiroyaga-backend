@@ -2,6 +2,7 @@ import unittest
 from contextlib import asynccontextmanager
 
 import site_session
+from site_socket_guard import close_connections
 from site_session_revocation import RevocationRegistry, SCHEMA, UPSERT, LOAD, CLEAN, LOOKUP
 
 
@@ -33,11 +34,16 @@ class FakePool:
         exp = self.rows.get(key)
         return exp if exp is not None and exp > now else None
 
-    async def fetch(self, sql, now):
+    async def fetch(self, sql, *args):
         self.calls.append(sql)
-        assert sql == LOAD
+        if sql == LOAD:
+            now, = args
+            keys = self.rows
+        else:
+            assert "fingerprint = ANY" in sql
+            keys, now = args
         return [{"fingerprint": k, "expires_at": v}
-                for k, v in self.rows.items() if v > now]
+                for k, v in self.rows.items() if v > now and k in keys]
 
 
 class RevocationTests(unittest.IsolatedAsyncioTestCase):
@@ -119,6 +125,18 @@ class RevocationTests(unittest.IsolatedAsyncioTestCase):
         self.now = 160
         self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
 
+    async def test_idle_batch_checks_only_revoked_and_expired_sessions(self):
+        await self.registry.initialize()
+        other = RevocationRegistry(self.pool, lambda: self.now)
+        await other.initialize()
+        await other.revoke(self.a)
+        before = len(self.pool.calls)
+        self.assertEqual(await self.registry.revoked_active([]), set())
+        self.assertEqual(len(self.pool.calls), before)
+        self.assertEqual(await self.registry.revoked_active([self.a, self.b]), {self.a.fingerprint})
+        self.now = 160
+        self.assertEqual(await self.registry.revoked_active([self.a, self.b]), {self.a.fingerprint, self.b.fingerprint})
+
 
 class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -145,6 +163,7 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "SESSION_REVOCATION_ENABLED": True, "REQUIRE_TOKEN": True,
             "_session_registry": self.registry, "HTTPException": HTTPError,
             "JSONResponse": Result, "Request": object,
+            "close_connections": close_connections, "_active_session_sockets": set(),
         }
         tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
         names = {"check_token", "is_authorized", "token_subject", "revoke_site_session"}
