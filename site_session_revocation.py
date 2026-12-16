@@ -57,6 +57,34 @@ class RevocationRegistry:
         # A concurrent revoke in this process may have completed during the lookup.
         return claims.expires <= self._now() or self.is_revoked(claims)
 
+    async def revoked_active(self, sessions):
+        """Batch-check active session claims; no query for an empty connection set."""
+        now = self._now()
+        invalid = set()
+        pending = set()
+        for claims in sessions:
+            key = claims.fingerprint
+            if claims.expires <= now or self.is_revoked(claims):
+                invalid.add(key)
+            else:
+                pending.add(key)
+        if not pending:
+            return invalid
+        keys = list(pending)
+        async with self._pool.acquire() as con:
+            for i in range(0, len(keys), 256):
+                rows = await con.fetch(
+                    "SELECT fingerprint, expires_at FROM site_revoked_sessions "
+                    "WHERE fingerprint = ANY($1::text[]) AND expires_at > $2",
+                    keys[i:i+256], now)
+                for row in rows:
+                    invalid.add(row["fingerprint"])
+                    key, exp = row["fingerprint"], int(row["expires_at"])
+                    self._revoked[key] = max(exp, self._revoked.get(key, 0))
+        invalid.update(c.fingerprint for c in sessions
+                       if c.expires <= self._now() or self.is_revoked(c))
+        return invalid
+
     async def initialize(self):
         async with self._lock:
             async with self._pool.acquire() as con:
