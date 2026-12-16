@@ -209,3 +209,35 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.pool.fail = True
         self.assertTrue(await self.env["is_authorized"](self.email, self.token))
         self.assertEqual((await self.env["revoke_site_session"](self.request(self.token))).status_code, 503)
+
+
+class ArchiveSessionAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_account_archive_uses_central_revocation_and_guest_stays_separate(self):
+        import ast
+        import sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        calls = []
+        async def subject(token, *, socket=False):
+            calls.append((token, socket))
+            return "fixture@example.invalid" if token == "live" else ""
+        main = SimpleNamespace(token_subject=subject, support_acc_id=lambda email: "account-owner")
+        archive = SimpleNamespace(
+            parse_guest_header=lambda auth: ("guest-id", "guest-secret") if auth == "Guest fixture" else ("", ""),
+            secret_matches=lambda secret, digest: secret == "guest-secret" and digest == "fixture-hash",
+            _same=lambda a,b: a == b)
+        tree = ast.parse(Path(__file__).with_name("support_http.py").read_text(encoding="utf-8"))
+        fns = [fn for fn in tree.body if isinstance(fn, ast.AsyncFunctionDef) and fn.name in {"_account_owner", "_owns"}]
+        self.assertEqual(len(fns), 2)
+        env = {"support_archive": archive}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=fns,type_ignores=[])), "archive_session", "exec"),env)
+        account = {"owner_kind":"account","owner_key":"account-owner"}
+        guest = {"owner_kind":"guest","owner_key":"guest-id","guest_secret_hash":"fixture-hash"}
+        with patch.dict(sys.modules, {"main":main}):
+            self.assertTrue(await env["_owns"](account,"Bearer live"))
+            self.assertFalse(await env["_owns"](account,"Bearer revoked"))
+            self.assertTrue(await env["_owns"](guest,"Guest fixture"))
+            self.assertFalse(await env["_owns"](account,"Guest fixture"))
+            self.assertEqual(await env["_account_owner"]("Bearer revoked",socket=True),"")
+        self.assertEqual(calls,[("live",False),("revoked",False),("revoked",True)])
