@@ -84,14 +84,17 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
         async def send(ws, data):
             ws.messages.append(data)
 
-        def legacy(email, token):
+        async def legacy(email, token, *, socket=False):
             self.legacy_calls.append((email, token))
             return token == "legacy-fixture"
+
+        async def subject(token, *, socket=False):
+            return site_ws_auth.site_session.subject(token, "fixture-secret")
 
         env = {"WebSocket": FakeSocket, "asyncio": asyncio, "site_ws_auth": site_ws_auth,
                "APP_SECRET": "fixture-secret", "WebSocketDisconnect": FakeDisconnect,
                "check_and_deduct_credits": credits, "safe_send": send,
-               "is_authorized": legacy, "print": lambda *a: None}
+               "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), "actual_handshake", "exec"), env)
         self.handshake = env["websocket_endpoint"]
 
@@ -158,14 +161,16 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
         self.cabinet = "acc_" + "a" * 20
         self.site = "acc_s" + "b" * 20
         self.token = signed(self.email, 4102444800)
-        def subject(t):
+        async def subject(t, *, socket=False):
             return site_ws_auth.site_session.subject(t, "fixture-secret")
+        async def authorized(email, token, *, socket=False):
+            return await subject(token) == email
         env = {"WebSocket": FakeSocket, "asyncio": asyncio, "hmac": hmac,
                "SUPPORT_ID_RE": re.compile(r"^(user|acc)_[a-z0-9]{4,24}$"),
                "site_ws_auth": site_ws_auth, "APP_SECRET": "fixture-secret",
                "WebSocketDisconnect": FakeDisconnect, "token_subject": subject,
                "norm_email": lambda e: str(e or "").strip().lower(),
-               "is_authorized": lambda email, token: subject(token) == email,
+               "is_authorized": authorized,
                "support_acc_id": lambda email: self.cabinet if email == self.email else "acc_" + "c"*20,
                "support_site_acc_id": lambda email: self.site if email == self.email else "acc_s" + "d"*20,
                "support_conns": self.connections, "db_ready": lambda: False}
