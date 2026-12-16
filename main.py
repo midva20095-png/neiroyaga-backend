@@ -179,6 +179,10 @@ REF_FAIL_LIMIT = 10        # попыток ввода неверного код
 REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # без похожих символов 0/O, 1/I/L
 if not PAYMENT_PACKAGES:
     print("⚠️ PAYMENT_PACKAGES не задан: обычный платёж не создаётся. VIP и сертификаты считаются по серверным суммам.")
+else:
+    differed = site_payments.package_differences(PAYMENT_PACKAGES)
+    if differed:
+        print("⚠️ PAYMENT_PACKAGES отличается от публичных цен для сумм: " + ", ".join(f"{amount:g}" for amount in differed))
 if REQUIRE_TOKEN and not APP_SECRET:
     print("⚠️ REQUIRE_TOKEN=1, но APP_SECRET пуст: проверка токенов отключена.")
     REQUIRE_TOKEN = False
@@ -2192,7 +2196,7 @@ async def admin_login(request: Request):
     if not hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), _admin_code["hash"]):
         return {"ok": False, "error": "Неверный код"}
     _admin_code["hash"] = None
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = site_auth_guard.client_ip(request)
     if _admin_security is None:
         return JSONResponse({"ok": False, "error": "Административные сессии недоступны"}, status_code=503)
     try:
@@ -4020,8 +4024,8 @@ async def yookassa_webhook(request: Request):
             paid_now = round(float(amount_obj.get("value") or 0), 2)
         except (TypeError, ValueError):
             paid_now = 0.0
-        credits_to_add = site_payments.package_credits(
-            paid_now, PAYMENT_PACKAGES, gift=str(metadata.get("gift")) == "1",
+        credits_to_add = site_payments.credits_for_captured_payment(
+            paid_now, PAYMENT_PACKAGES, metadata, gift=str(metadata.get("gift")) == "1",
             gift_nominals=GIFT_NOMINALS, vip_amount=VIP_PACK_RUB, vip_credits=VIP_PACK_CREDITS)
         if not email or credits_to_add is None:
             print(f"⚠️ Платёж {payment_id}: сумма не совпала с пакетами, баланс не изменён")
@@ -6231,17 +6235,17 @@ async def download_file(url: str, name: str = "neyroyaga"):
     except ValueError:
         return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
     held = False
+    connection = None
     response = None
     try:
         await asyncio.wait_for(_file_slots.acquire(), timeout=8)
         held = True
-        response = await asyncio.to_thread(
-            requests.get, target, stream=True, timeout=(10, 30), allow_redirects=False)
-        if 300 <= response.status_code < 400:
+        connection, response = await asyncio.to_thread(site_file_proxy.pinned_get, target)
+        if 300 <= response.status < 400:
             return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
-        if response.status_code != 200:
+        if response.status != 200:
             return JSONResponse({"ok": False, "error": "Файл не найден или срок хранения истёк"}, status_code=404)
-        declared = response.headers.get("content-length")
+        declared = response.getheader("Content-Length")
         if declared and int(declared) > site_file_proxy.MAX_BYTES:
             return JSONResponse({"ok": False, "error": "Файл слишком большой"}, status_code=413)
         safe = _re.sub(r"[^\w.\-]", "_", name)[:80] or "neyroyaga"
@@ -6250,15 +6254,16 @@ async def download_file(url: str, name: str = "neyroyaga"):
         def chunks():
             sent = 0
             try:
-                for part in response.iter_content(64 * 1024):
+                while True:
+                    part = response.read(64 * 1024)
                     if not part:
-                        continue
+                        break
                     sent += len(part)
                     if sent > site_file_proxy.MAX_BYTES:
                         break
                     yield part
             finally:
-                response.close()
+                connection.close()
                 _file_slots.release()
 
         stream = StreamingResponse(
@@ -6269,8 +6274,8 @@ async def download_file(url: str, name: str = "neyroyaga"):
         return JSONResponse({"ok": False, "error": "Файл недоступен"}, status_code=502)
     finally:
         if held:
-            if response is not None:
-                response.close()
+            if connection is not None:
+                connection.close()
             _file_slots.release()
 
 

@@ -21,13 +21,33 @@ LIMITS = {
 }
 
 
-def client_network(source) -> str:
-    """Last X-Forwarded-For hop, then a /24 or /64 bucket. Railway appends the connecting client."""
+def client_ip(source) -> str:
+    """Client address for a public Railway request.
+
+    Railway's HTTP edge overwrites X-Real-IP with the connecting client.
+    https://docs.railway.com/networking/public-networking/specs-and-limits
+    A comma-separated value uses the rightmost entry. Without X-Real-IP the
+    rightmost X-Forwarded-For entry is only a fallback for local tests.
+    """
     if hasattr(source, "headers"):
-        header = source.headers.get("x-forwarded-for", "")
+        real = str(source.headers.get("x-real-ip") or "").strip()
+        header = real or str(source.headers.get("x-forwarded-for") or "")
     else:
-        header = source
-    raw = str(header or "").split(",")[-1].strip()
+        header = str(source or "")
+    raw = header.split(",")[-1].strip()
+    if "%" in raw:
+        raw = raw.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(raw).compressed
+    except ValueError:
+        return ""
+
+
+def client_network(source) -> str:
+    """Wide bucket of the Railway client address, so one NAT is not a single user."""
+    raw = client_ip(source)
+    if not raw and not hasattr(source, "headers"):
+        raw = str(source or "").split(",")[-1].strip()
     if "%" in raw:
         raw = raw.split("%", 1)[0]
     try:

@@ -26,6 +26,19 @@ class PaymentMapTests(unittest.TestCase):
         self.assertIsNone(site_payments.package_credits(499.5, {}, gift=True, gift_nominals=gifts))
 
 
+class CapturedPaymentTests(unittest.TestCase):
+    def test_live_map_wins_and_known_public_price_survives_a_removed_package(self):
+        public = {250.0: 250, 500.0: 525, 1000.0: 1060, 2500.0: 2750}
+        self.assertEqual(site_payments.credits_for_captured_payment(
+            500, public, {"credits": 999999}), 525)
+        self.assertEqual(site_payments.credits_for_captured_payment(
+            500, {}, {"credits": 525}), 525)
+        self.assertIsNone(site_payments.credits_for_captured_payment(
+            500, {}, {"credits": 999999}))
+        self.assertEqual(site_payments.package_differences(public), [])
+        self.assertEqual(site_payments.package_differences({}), [250.0, 500.0, 1000.0, 2500.0])
+
+
 class FileProxyTests(unittest.TestCase):
     def test_rejects_open_proxy_targets(self):
         for url in (
@@ -48,11 +61,31 @@ class FileProxyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 site_file_proxy.validate_download_url("https://bratuha.ru/a.mp4")
 
+    def test_download_connects_to_the_checked_address(self):
+        public = [(2, 1, 6, "", ("1.2.3.4", 443))]
+        seen = []
+
+        def connect(address, timeout=None):
+            seen.append(address)
+            raise OSError("stop before tls")
+
+        with patch("site_file_proxy.socket.getaddrinfo", return_value=public), \
+                patch("site_file_proxy.socket.create_connection", side_effect=connect):
+            with self.assertRaises(OSError):
+                site_file_proxy.pinned_get("https://cdn.bratuha.ru/a.mp4")
+        self.assertEqual(seen, [("1.2.3.4", 443)])
+
 
 class NetworkLimitTests(unittest.TestCase):
-    def test_last_forwarded_hop_is_a_wide_bucket(self):
-        request = SimpleNamespace(headers={"x-forwarded-for": "203.0.113.9, 198.51.100.20"})
-        self.assertEqual(site_auth_guard.client_network(request), "net:198.51.100.0")
+    def test_railway_real_ip_beats_a_forged_forwarded_chain(self):
+        request = SimpleNamespace(headers={
+            "x-forwarded-for": "203.0.113.9, 198.51.100.20",
+            "x-real-ip": "203.0.113.44",
+        })
+        self.assertEqual(site_auth_guard.client_ip(request), "203.0.113.44")
+        self.assertEqual(site_auth_guard.client_network(request), "net:203.0.113.0")
+        fallback = SimpleNamespace(headers={"x-forwarded-for": "203.0.113.9, 198.51.100.20"})
+        self.assertEqual(site_auth_guard.client_network(fallback), "net:198.51.100.0")
         self.assertEqual(site_auth_guard.client_network("2001:db8:1:2::5"), "net:2001:db8:1:2::")
         self.assertEqual(site_auth_guard.client_network("not-an-ip"), "net:unparsed")
 
@@ -73,10 +106,14 @@ class MediaGrantTests(unittest.TestCase):
 
 
 class BackupCompatibilityTests(unittest.TestCase):
-    def test_archive_stays_three_fields_and_restore_bumps_generation(self):
+    def test_archive_stays_three_fields_and_restore_retires_old_sessions(self):
         self.assertIn("email, credits, password_hash", site_account_backup.QUERY)
         self.assertNotIn("session_generation", site_account_backup.QUERY)
-        self.assertIn("session_generation = session_generation + 1", site_account_backup.RESTORE_SESSION_BUMP)
+        sql = site_account_backup.restore_sql()
+        self.assertIn("session_generation) VALUES ($1, $2, $3, 1)", sql)
+        self.assertIn("session_generation = users.session_generation + 1", sql)
+        with self.assertRaises(ValueError):
+            site_account_backup.restore_sql("users;drop")
 
 
 if __name__ == "__main__":

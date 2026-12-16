@@ -208,6 +208,21 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def _generation(self, email):
         return 0
 
+    async def test_password_generation_stays_dead_when_the_flag_is_off(self):
+        self.env["SESSION_REVOCATION_ENABLED"] = False
+        async def generation(email):
+            return 1
+        self.env["_account_generation"] = generation
+        self.assertFalse(await self.env["is_authorized"](self.email, self.token))
+
+    async def test_missing_generation_fails_closed_instead_of_restoring_zero(self):
+        async def generation(email):
+            raise RuntimeError("column missing")
+        self.env["_account_generation"] = generation
+        with self.assertRaises(self.HTTPError) as error:
+            await self.env["is_authorized"](self.email, self.token)
+        self.assertEqual(error.exception.status_code, 503)
+
     async def test_disabled_flag_still_fails_closed(self):
         self.env["SESSION_REVOCATION_ENABLED"] = False
         self.pool.fail = True

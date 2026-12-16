@@ -16,9 +16,22 @@ MAGIC = b"NYAB1"
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 100000
 QUERY = "SELECT email, credits, password_hash FROM users ORDER BY email LIMIT 100001"
-# Архив не содержит поколение сессии. После восстановления строк это поколение нужно увеличить,
-# иначе токены, отозванные сменой пароля, снова совпадут с поколением 0 из старого архива.
-RESTORE_SESSION_BUMP = "UPDATE users SET session_generation = session_generation + 1"
+
+
+def restore_sql(table="users"):
+    """Restore the three archived fields and retire every previously issued session.
+
+    A new row starts at generation 1, so a generation-0 token cannot come back.
+    An existing row moves one generation forward and does not return to an older one.
+    """
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
+        raise ValueError("table")
+    return (
+        f"INSERT INTO {table} (email, credits, password_hash, session_generation) "
+        "VALUES ($1, $2, $3, 1) ON CONFLICT (email) DO UPDATE SET "
+        "credits = EXCLUDED.credits, password_hash = EXCLUDED.password_hash, "
+        f"session_generation = {table}.session_generation + 1"
+    )
 
 
 def configuration():
