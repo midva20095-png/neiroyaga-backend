@@ -1,5 +1,7 @@
 """Изолированные проверки возврата генераций. Рабочая база и поставщики не вызываются."""
+import asyncio
 import os
+import time
 import unittest
 import uuid
 from contextlib import asynccontextmanager
@@ -448,6 +450,125 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stranger["status"], "lost")
             self.assertNotIn("cdn.example", str(stranger))
         self.assertEqual(await self.balance(email), 134)
+        self.assertEqual(await self.refunds(email), 0)
+
+    async def test_startup_reconnects_and_restores_paid_generation(self):
+        from starlette.testclient import TestClient
+
+        email = "startup@example.invalid"
+        await self.user(email)
+        await self.con.execute(
+            "INSERT INTO settings(key, value) VALUES('migrated','1') "
+            "ON CONFLICT (key) DO UPDATE SET value='1'")
+        generation_id = await self.charge(email, 30, "video", "bratukha", "veo-3-1-lite", 900)
+        self.assertTrue(await main.generation_ledger.save_ref(self.pool, generation_id, "op-startup"))
+        saved = {
+            "url": main.DATABASE_URL,
+            "pool": main.db_pool,
+            "migrated": main.DB_MIGRATED,
+            "secret": main.APP_SECRET,
+            "token": main.REQUIRE_TOKEN,
+            "ready": main._SITE_READY,
+            "retry": main._DB_CONNECT_RETRY_SEC,
+            "create": main.asyncpg.create_pool,
+            "status": main._bh_status,
+        }
+        gate = {"up": False}
+        calls = {"fail": 0, "ok": 0}
+
+        async def wrapped(*args, **kwargs):
+            if not gate["up"]:
+                calls["fail"] += 1
+                raise ConnectionRefusedError("postgres unavailable")
+            calls["ok"] += 1
+            return await saved["create"](*args, **kwargs)
+
+        def run():
+            main.db_pool = None
+            main.DB_MIGRATED = False
+            main._db_services_started = False
+            main._db_retry_task = None
+            main.DATABASE_URL = DSN
+            main.APP_SECRET = "isolated-reconnect"
+            main._DB_CONNECT_RETRY_SEC = 1
+            main.asyncpg.create_pool = wrapped
+            main._bh_status = lambda op_id: {
+                "status": "completed", "result": {"url": "https://cdn.example/startup.mp4"},
+            }
+            with TestClient(main.app) as client:
+                down = client.get("/api/templates").json()
+                self.assertFalse(down["ok"])
+                self.assertIsNone(main.db_pool)
+                retrying = main._db_retry_task is not None and not main._db_retry_task.done()
+                time.sleep(1.5)
+                self.assertIsNone(main.db_pool)
+                self.assertGreaterEqual(calls["fail"], 2)
+                gate["up"] = True
+                deadline = time.time() + 8
+                up = None
+                while time.time() < deadline:
+                    body = client.get("/api/templates").json()
+                    if body.get("ok") is True and main.db_pool is not None and main.db_ready():
+                        up = body
+                        break
+                    time.sleep(0.2)
+                token = main.site_session.issue(email, main.APP_SECRET, 3600, generation=0)
+                status = client.get(
+                    f"/api/video/status/{generation_id}",
+                    params={"email": email, "token": token},
+                ).json()
+                stranger = client.get(
+                    f"/api/video/status/{generation_id}",
+                    params={"email": "stranger@example.invalid", "token": token},
+                ).json()
+                time.sleep(1.2)
+                loops = [
+                    task.get_coro().__qualname__
+                    for task in main._db_tasks
+                    if not task.done() and task.get_coro() is not None
+                    and task.get_coro().__qualname__ == "_generation_retry_loop"
+                ]
+                return {
+                    "down": down,
+                    "retrying": retrying,
+                    "up": up,
+                    "status": status,
+                    "stranger": stranger,
+                    "fails": calls["fail"],
+                    "pools": calls["ok"],
+                    "loops": len(loops),
+                    "retry_done": main._db_retry_task is not None and main._db_retry_task.done(),
+                }
+
+        try:
+            outcome = await asyncio.to_thread(run)
+        finally:
+            main.asyncpg.create_pool = saved["create"]
+            main.DATABASE_URL = saved["url"]
+            main.APP_SECRET = saved["secret"]
+            main.REQUIRE_TOKEN = saved["token"]
+            main._SITE_READY = saved["ready"]
+            main._DB_CONNECT_RETRY_SEC = saved["retry"]
+            main._bh_status = saved["status"]
+            main.DB_MIGRATED = saved["migrated"]
+            main.db_pool = saved["pool"]
+            main._db_services_started = False
+            main._db_retry_task = None
+        self.assertTrue(outcome["retrying"])
+        self.assertGreaterEqual(outcome["fails"], 2)
+        self.assertEqual(outcome["pools"], 1)
+        self.assertTrue(outcome["retry_done"])
+        self.assertEqual(outcome["loops"], 1)
+        self.assertIsNotNone(outcome["up"])
+        self.assertEqual(outcome["status"]["status"], "done")
+        self.assertEqual(outcome["status"]["url"], "https://cdn.example/startup.mp4")
+        self.assertEqual(outcome["stranger"]["status"], "lost")
+        self.assertNotIn("cdn.example", str(outcome["stranger"]))
+        row = await self.con.fetchrow(
+            "SELECT status, result_urls FROM generation_holds WHERE id=$1", generation_id)
+        self.assertEqual(row["status"], "done")
+        self.assertEqual(row["result_urls"], "https://cdn.example/startup.mp4")
+        self.assertEqual(await self.balance(email), 70)
         self.assertEqual(await self.refunds(email), 0)
 
     async def test_music_error_grammar(self):

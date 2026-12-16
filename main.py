@@ -344,6 +344,11 @@ import generation_ledger
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 db_pool = None
 DB_MIGRATED = False
+_DB_CONNECT_RETRY_SEC = 15
+_db_connect_lock = asyncio.Lock()
+_db_retry_task = None
+_db_tasks = []
+_db_services_started = False
 _generation_lock = asyncio.Lock()
 _active_generations = set()
 _delivered_generations = set()
@@ -778,41 +783,101 @@ async def _enable_tokens(con):
     REQUIRE_TOKEN = True
 
 
+def _spawn(coro):
+    task = asyncio.create_task(coro)
+    _db_tasks.append(task)
+    return task
+
+
+async def _open_database():
+    """Одно подключение. Повторный вызов не создаёт второй пул."""
+    global db_pool, DB_MIGRATED
+    async with _db_connect_lock:
+        if db_pool is not None:
+            return False
+        pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5, command_timeout=15)
+        try:
+            async with pool.acquire() as con:
+                await con.execute(SCHEMA_SQL)
+                DB_MIGRATED = (await _get_setting(con, "migrated")) == "1"
+                if DB_MIGRATED:
+                    await _enable_tokens(con)
+        except Exception:
+            await pool.close()
+            raise
+        db_pool = pool
+        _start_database_services()
+        return True
+
+
+def _start_database_services():
+    global _db_services_started, _session_registry, _session_cleanup_task, _session_socket_task
+    if _db_services_started:
+        return
+    _db_services_started = True
+    if SESSION_REVOCATION_ENABLED and DB_MIGRATED:
+        try:
+            registry = RevocationRegistry(db_pool)
+            _session_registry = registry
+            _session_cleanup_task = _spawn(_session_registry_loop(registry))
+            _session_socket_task = _spawn(_session_socket_loop(registry))
+        except Exception:
+            _session_registry = None
+            print("Session revocation registry unavailable")
+    _spawn(_works_cleanup_loop())
+    if TG_BOT_TOKEN and TG_ADMIN_CHAT:
+        _spawn(_tg_poll_loop())
+    _spawn(_after_database_connected())
+
+
+async def _session_registry_loop(registry):
+    try:
+        await registry.initialize()
+    except Exception:
+        global _session_registry
+        _session_registry = None
+        print("Session revocation registry unavailable")
+        return
+    await _session_cleanup_loop(registry)
+
+
+async def _after_database_connected():
+    print("✅ База данных подключена" + (" — пользователи в базе" if DB_MIGRATED else
+                                          " — ждёт переноса пользователей из таблицы"))
+    _spawn(_reconcile_generations_safe())
+    _spawn(_generation_retry_loop())
+    try:
+        await ensure_site_models()
+    except Exception as e:
+        print(f"Модели сайта не прочитались: {e}")
+    _spawn(import_sheet_templates_once())
+
+
+async def _database_retry_loop():
+    while db_pool is None and DATABASE_URL:
+        await asyncio.sleep(max(1, _DB_CONNECT_RETRY_SEC))
+        if db_pool is not None or not DATABASE_URL:
+            return
+        try:
+            await _open_database()
+        except Exception as e:
+            print(f"❌ Не удалось подключиться к базе: {e}. Повторю подключение.")
+        if db_pool is not None:
+            return
+
+
 @app.on_event("startup")
 async def db_startup():
-    global db_pool, DB_MIGRATED, _session_registry, _session_cleanup_task, _session_socket_task
+    global _db_retry_task
     if not DATABASE_URL:
         print("ℹ️ DATABASE_URL не задан — пользователи хранятся в Google-таблице")
         return
     try:
-        db_pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5, command_timeout=15)
-        async with db_pool.acquire() as con:
-            await con.execute(SCHEMA_SQL)
-            DB_MIGRATED = (await _get_setting(con, "migrated")) == "1"
-            if DB_MIGRATED:
-                await _enable_tokens(con)
-        if SESSION_REVOCATION_ENABLED and DB_MIGRATED:
-            try:
-                registry = RevocationRegistry(db_pool)
-                await registry.initialize()
-                _session_registry = registry
-                _session_cleanup_task = asyncio.create_task(_session_cleanup_loop(registry))
-                _session_socket_task = asyncio.create_task(_session_socket_loop(registry))
-            except Exception:
-                _session_registry = None
-                print("Session revocation registry unavailable")
-        asyncio.create_task(_works_cleanup_loop())
-        if TG_BOT_TOKEN and TG_ADMIN_CHAT:
-            asyncio.create_task(_tg_poll_loop())
-        print("✅ База данных подключена" + (" — пользователи в базе" if DB_MIGRATED else
-                                              " — ждёт переноса пользователей из таблицы"))
-        await ensure_site_models()
-        asyncio.create_task(import_sheet_templates_once())
-        asyncio.create_task(_reconcile_generations_safe())
-        asyncio.create_task(_generation_retry_loop())
+        await _open_database()
     except Exception as e:
-        db_pool = None
         print(f"❌ Не удалось подключиться к базе: {e}. Работаю с Google-таблицей")
+        if _db_retry_task is None or _db_retry_task.done():
+            _db_retry_task = asyncio.create_task(_database_retry_loop())
 
 
 async def _session_cleanup_loop(registry):
@@ -840,15 +905,22 @@ async def _session_socket_loop(registry):
 
 @app.on_event("shutdown")
 async def db_shutdown():
-    for task in (_session_cleanup_task, _session_socket_task):
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-    if db_pool:
-        await db_pool.close()
+    global db_pool, _db_retry_task, _db_services_started
+    tasks = [task for task in [_db_retry_task, *_db_tasks, _session_cleanup_task, _session_socket_task] if task is not None]
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+    _db_tasks.clear()
+    _db_retry_task = None
+    _db_services_started = False
+    pool = db_pool
+    db_pool = None
+    if pool is not None and hasattr(pool, "close"):
+        await pool.close()
 
 
 async def db_log(con, email, delta, balance, kind, note="", category=None):
