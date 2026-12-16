@@ -29,7 +29,7 @@ class KnowledgeTest(unittest.TestCase):
         info = support_kb.validate()
         self.assertEqual(info["articles"], 43)
         self.assertEqual(info["categories"], 9)
-        self.assertEqual(info["status"], "draft_review_required")
+        self.assertEqual(info["status"], "published")
         games = [a for a in support_kb.source()["articles"] if a["category"] == "games"]
         self.assertEqual(len(games), 5)
         for article in games:

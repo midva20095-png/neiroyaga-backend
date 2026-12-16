@@ -164,6 +164,7 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "_session_registry": self.registry, "HTTPException": HTTPError,
             "JSONResponse": Result, "Request": object,
             "close_connections": close_connections, "_active_session_sockets": set(),
+            "db_ready": lambda: False,
         }
         tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
         names = {"check_token", "is_authorized", "token_subject", "revoke_site_session"}

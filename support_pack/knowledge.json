@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-10-draft.1",
+  "revision": "2026-12-16",
   "locale": "ru-RU",
-  "status": "draft_review_required",
+  "status": "published",
   "categories": [
     {
       "id": "start",

@@ -137,13 +137,13 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ws.closed, 4401)
         self.assertEqual(self.charges, [])
 
-    async def test_legacy_handshake_unchanged(self):
+    async def test_legacy_query_token_is_refused(self):
         ws = FakeSocket({"token": "legacy-fixture"}, None)
         await self.handshake(ws, "fixture@example.invalid")
-        self.assertEqual(self.legacy_calls, [("fixture@example.invalid", "legacy-fixture")])
-        self.assertEqual(ws.received, 0)
-        self.assertNotIn("auth", ws.messages[0])
-        self.assertEqual(self.charges, [("fixture@example.invalid", 0)])
+        self.assertEqual(ws.closed, 1008)
+        self.assertEqual(ws.accepted, 0)
+        self.assertEqual(self.legacy_calls, [])
+        self.assertEqual(self.charges, [])
 
 
 

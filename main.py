@@ -8,6 +8,9 @@ import asyncio
 import hashlib
 import datetime as _dt
 import binascii
+import ipaddress
+import socket
+import ssl
 import re as _re
 
 import requests
@@ -154,8 +157,10 @@ REF_APPLY_DAYS = 30        # ввести код можно в течение 30
 REF_MONTHLY_CAP = 20       # не больше 20 награждённых друзей за 30 дней на одного пригласившего
 REF_FAIL_LIMIT = 10        # попыток ввода неверного кода в сутки
 REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # без похожих символов 0/O, 1/I/L
+# Публичные пакеты сайта. Пустая карта окружения не отдаёт число кредитов браузеру.
+PUBLIC_PACKS = {250.0: 250, 500.0: 525, 1000.0: 1060, 2500.0: 2750}
 if not PAYMENT_PACKAGES:
-    print("⚠️ PAYMENT_PACKAGES не задан: сумму и кредиты присылает браузер, это можно подделать.")
+    print("⚠️ PAYMENT_PACKAGES не задан: действуют четыре публичные цены сервера.")
 if REQUIRE_TOKEN and not APP_SECRET:
     print("⚠️ REQUIRE_TOKEN=1, но APP_SECRET пуст: проверка токенов отключена.")
     REQUIRE_TOKEN = False
@@ -163,13 +168,27 @@ if REQUIRE_TOKEN and not APP_SECRET:
 
 # ==================== Токены входа ====================
 
-def make_token(email: str) -> str:
-    if SESSION_REVOCATION_ENABLED:
-        return site_session.issue(email, APP_SECRET, TOKEN_TTL)
-    exp = int(time.time()) + TOKEN_TTL
-    payload = f"{email}|{exp}"
-    sig = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
-    return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
+async def issue_login_token(email: str) -> str:
+    """Новый пропуск несёт поколение сессии. Старые пропуска без поколения — поколение 0."""
+    email = norm_email(email)
+    generation = 0
+    if db_ready():
+        generation = int(await db_pool.fetchval(
+            "SELECT session_generation FROM users WHERE email=$1", email) or 0)
+    return site_session.issue(email, APP_SECRET, TOKEN_TTL, generation=generation)
+
+
+async def bump_session_generation(con, email: str):
+    await con.execute(
+        "UPDATE users SET session_generation = session_generation + 1 WHERE email=$1", email)
+
+
+async def drop_user_sockets(email: str):
+    email = norm_email(email)
+    targets = [c for c in tuple(_active_session_sockets)
+               if getattr(c, "claims", None) is not None and c.claims.email == email and not c.closed]
+    if targets:
+        await asyncio.gather(*(c.close() for c in targets), return_exceptions=True)
 
 
 async def check_token(email: str, token: str, *, socket=False) -> bool:
@@ -196,6 +215,16 @@ async def token_subject(token: str, *, socket=False) -> str:
     """Signed subject with authoritative revocation when explicitly enabled."""
     claims = site_session.claims(token, APP_SECRET)
     if claims is None:
+        return ""
+    if db_ready():
+        try:
+            current = await db_pool.fetchval(
+                "SELECT session_generation FROM users WHERE email=$1", claims.email)
+        except Exception:
+            return ""
+        if current is None or int(current) != int(claims.generation):
+            return ""
+    elif claims.generation:
         return ""
     if not SESSION_REVOCATION_ENABLED:
         return claims.email
@@ -434,6 +463,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_key TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mark TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS feed_pin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS font TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_generation INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS chat_uploads (
+    key TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 UPDATE users SET mark='НейроЯга AI Поддержка', feed_pin=TRUE
  WHERE lower(email)='midva2009@mail.ru' AND mark IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS users_nick_lower_idx ON users (lower(nick));
@@ -851,11 +886,77 @@ def _s3_url(key: str, download_name: str = None, ttl: int = 86400) -> str:
     return url
 
 
+def _media_cap(key: str, email: str, ttl: int = 6 * 3600) -> str:
+    exp = int(time.time()) + int(ttl)
+    payload = f"{key}|{norm_email(email)}|{exp}"
+    sig = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
+
+
+def _cap_email(key: str, cap: str) -> str:
+    if not cap or not APP_SECRET or len(cap) > 4096:
+        return ""
+    try:
+        raw = base64.urlsafe_b64decode(cap.encode() + b"=" * (-len(cap) % 4)).decode()
+        payload, sig = raw.rsplit("|", 1)
+        ckey, email, exp = payload.split("|", 2)
+        expected = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected) or ckey != key or int(exp) <= time.time():
+            return ""
+        return norm_email(email)
+    except (ValueError, TypeError, UnicodeError, binascii.Error):
+        return ""
+
+
+def _private_url(key: str, email: str, download_name: str = None) -> str:
+    if not key or not APP_SECRET:
+        return ""
+    url = _s3_url(key, download_name)
+    return url + ("&" if "?" in url else "?") + "cap=" + _media_cap(key, email)
+
+
+async def _private_media_open(key: str, email: str) -> bool:
+    """works/ — владелец или уже опубликованный пост. chat/ — видимый зал, участник лички или свой ещё не отправленный файл."""
+    if not db_ready():
+        return False
+    email = norm_email(email)
+    async with db_pool.acquire() as con:
+        if key.startswith("works/"):
+            row = await con.fetchrow(
+                "SELECT "
+                "EXISTS(SELECT 1 FROM works w JOIN forum_posts p ON p.work_id = w.id AND NOT p.hidden WHERE w.skey=$1) AS published, "
+                "EXISTS(SELECT 1 FROM works w WHERE w.skey=$1 AND w.email=$2 AND w.expires_at > now()) AS own",
+                key, email)
+            return bool(row and (row["published"] or (email and row["own"])))
+        if key.startswith("chat/"):
+            if not email:
+                return False
+            row = await con.fetchrow(
+                "SELECT "
+                "EXISTS(SELECT 1 FROM hall_messages WHERE file_key=$1 AND NOT hidden) AS visible, "
+                "EXISTS(SELECT 1 FROM hall_messages WHERE file_key=$1 AND hidden) AS hidden, "
+                "EXISTS(SELECT 1 FROM dm_messages WHERE file_key=$1 AND (a_email=$2 OR b_email=$2)) AS dm, "
+                "EXISTS(SELECT 1 FROM chat_uploads WHERE key=$1 AND email=$2) AS mine",
+                key, email)
+            if not row:
+                return False
+            if row["visible"] or row["dm"]:
+                return True
+            if row["hidden"]:
+                return False
+            return bool(row["mine"])
+    return False
+
+
 @app.get("/api/media/{key:path}")
-async def public_media(key: str, name: str = ""):
+async def public_media(key: str, request: Request, name: str = "", cap: str = ""):
     key = (key or "").strip().lstrip("/")
     if not key or ".." in key or "\\" in key or not key.startswith(MEDIA_OK) or not s3():
         return JSONResponse({"ok": False}, status_code=404)
+    if key.startswith(("works/", "chat/")):
+        viewer = _cap_email(key, cap) or await token_subject(token_from_request(request) or "")
+        if not await _private_media_open(key, viewer):
+            return JSONResponse({"ok": False}, status_code=404)
     try:
         obj = await asyncio.to_thread(lambda: s3().get_object(Bucket=S3_BUCKET, Key=key))
     except Exception:
@@ -876,7 +977,9 @@ async def public_media(key: str, name: str = ""):
             except Exception:
                 pass
 
-    if key.startswith("profiles/"):
+    if key.startswith(("works/", "chat/")):
+        cache = "private, no-store"
+    elif key.startswith("profiles/"):
         cache = "public, max-age=120"
     elif key.startswith("templates/"):
         cache = "public, max-age=300"
@@ -1106,7 +1209,7 @@ async def works_list(email: str, request: Request):
         if r["skey"] and s3():
             try:
                 ext = r["skey"].rsplit(".", 1)[-1]
-                item.update(own=False, url=_s3_url(r["skey"]), dl=_s3_url(r["skey"], f"neyroyaga-{r['id']}.{ext}"))
+                item.update(own=False, url=_private_url(r["skey"], email), dl=_private_url(r["skey"], email, f"neyroyaga-{r['id']}.{ext}"))
             except Exception as e:
                 print(f"⚠️ Хранилище: ссылка для работы {r['id']}: {e}")
         out.append(item)
@@ -1955,7 +2058,9 @@ async def auth_reset(request: Request):
             if not email:
                 return {"ok": False, "error": "Ссылка устарела или уже использована. Запросите новую"}
             await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, hash_password(password))
+            await bump_session_generation(con, email)
             await con.execute("DELETE FROM password_resets WHERE email=$1", email)
+    await drop_user_sockets(email)
     _login_fails.pop(email, None)
     print(f"🔑 Пароль изменён по ссылке: {email}")
     return {"ok": True, "email": email, "message": "Пароль изменён. Теперь войдите с новым паролем"}
@@ -3292,10 +3397,13 @@ async def change_password(request: Request):
     if len(new) < 6:
         return {"ok": False, "error": "Новый пароль — не короче 6 символов"}
     async with db_pool.acquire() as con:
-        h = await con.fetchval("SELECT password_hash FROM users WHERE email=$1", email)
-        if not h or not check_password(old, h):
-            return {"ok": False, "error": "Текущий пароль неверный"}
-        await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, hash_password(new))
+        async with con.transaction():
+            h = await con.fetchval("SELECT password_hash FROM users WHERE email=$1 FOR UPDATE", email)
+            if not h or not check_password(old, h):
+                return {"ok": False, "error": "Текущий пароль неверный"}
+            await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, hash_password(new))
+            await bump_session_generation(con, email)
+    await drop_user_sockets(email)
     return {"ok": True}
 
 
@@ -3470,9 +3578,8 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
             email = ""
         authorized = bool(email)
     else:
-        await websocket.accept()
-        email = client_email.strip()
-        authorized = await is_authorized(email, session_token, socket=True)
+        await websocket.close(code=1008)
+        return
 
     if not authorized:
         await safe_send(websocket, {"type": "text", "credits": 0, "auth": False,
@@ -3682,8 +3789,14 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
 
 @app.get("/health")
 async def health():
-    if SESSION_REVOCATION_ENABLED and (not db_ready() or _session_registry is None or not _session_registry.ready):
-        return JSONResponse({"ok": False, "session_revocation": "unavailable"}, status_code=503)
+    if DATABASE_URL:
+        if db_pool is None:
+            return JSONResponse({"ok": False, "db": "down"}, status_code=503)
+        try:
+            async with db_pool.acquire() as con:
+                await con.fetchval("SELECT 1")
+        except Exception:
+            return JSONResponse({"ok": False, "db": "down"}, status_code=503)
     return {"ok": True}
 
 
@@ -3723,7 +3836,7 @@ async def authenticate_user(request: Request):
             return {"success": False, "error": "Ошибка сервера авторизации"}
 
     if result.get("success") and APP_SECRET:
-        result["token"] = make_token(email)
+        result["token"] = await issue_login_token(email)
         result["email"] = email
     return result
 
@@ -3786,13 +3899,30 @@ def _yookassa_request(method: str, url: str, **kwargs):
                             timeout=15, **kwargs)
 
 
+def credits_for_paid(amount, metadata, packages=None):
+    """Кредиты только по оплаченной сумме. Число из браузера и из metadata не используется."""
+    try:
+        paid = round(float(amount or 0), 2)
+    except (TypeError, ValueError):
+        return None
+    meta = metadata if isinstance(metadata, dict) else {}
+    if str(meta.get("gift")) == "1":
+        rub = int(paid) if paid == int(paid) else None
+        return GIFT_NOMINALS.get(rub)
+    if str(meta.get("vip")) == "1" and paid == float(VIP_PACK_RUB):
+        return VIP_PACK_CREDITS
+    table = packages if packages is not None else (PAYMENT_PACKAGES or PUBLIC_PACKS)
+    if not table:
+        table = PUBLIC_PACKS
+    return table.get(paid)
+
+
 @app.post("/api/create-payment")
 async def create_payment(request: Request):
     try:
         data = await request.json()
         email = str(data.get("email") or "").strip()
         amount = round(float(data.get("amount") or 0), 2)
-        credits = int(data.get("credits") or 0)
     except (ValueError, TypeError):
         return {"success": False, "error": "Неверные параметры"}
     except Exception:
@@ -3803,18 +3933,9 @@ async def create_payment(request: Request):
 
     is_gift = bool(data.get("gift"))
     is_vip_pack = amount == VIP_PACK_RUB and not is_gift
-    if is_gift:
-        if int(amount) != amount or int(amount) not in GIFT_NOMINALS:
-            return {"success": False, "error": "Такого сертификата нет, обновите страницу"}
-        credits = GIFT_NOMINALS[int(amount)]
-    elif is_vip_pack:
-        credits = VIP_PACK_CREDITS  # VIP-пакет: кредиты и статус определяет сервер
-    elif PAYMENT_PACKAGES:
-        if amount not in PAYMENT_PACKAGES:
-            return {"success": False, "error": "Такого пакета нет, обновите страницу"}
-        credits = PAYMENT_PACKAGES[amount]  # кредиты определяет сервер, а не браузер
+    credits = credits_for_paid(amount, {"gift": "1" if is_gift else "0", "vip": "1" if is_vip_pack else "0"}) or 0
     if credits <= 0:
-        return {"success": False, "error": "Неверные параметры"}
+        return {"success": False, "error": "Такого пакета нет, обновите страницу"}
 
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return {"success": True, "confirmation_url": "https://yookassa.ru"}
@@ -3899,16 +4020,15 @@ async def yookassa_webhook(request: Request):
 
         metadata = payment.get("metadata") or {}
         email = metadata.get("email")
-        try:
-            credits_to_add = int(metadata.get("credits", 0))
-        except (ValueError, TypeError):
-            credits_to_add = 0
+        amount = (payment.get("amount") or {}).get("value")
+        credits_to_add = credits_for_paid(amount, metadata) or 0
 
         if not email or credits_to_add <= 0:
+            print(f"⚠️ Платёж {payment_id}: сумма {amount} не совпала с серверной ценой, кредиты не начислены")
+            tg_notify(f"⚠️ Оплата {amount} ₽ без начисления: сумма не из прайса. Платёж {payment_id}")
             return {"status": "ok"}
 
         if db_ready():
-            amount = (payment.get("amount") or {}).get("value")
             gift_info = None
             try:
                 async with db_pool.acquire() as con:
@@ -6112,32 +6232,154 @@ from fastapi.responses import StreamingResponse
 FILE_HOSTS = ("bratuha.ru", "selstorage.ru", "aiquickdraw.com", "kie.ai", "redpandaai.co")
 
 
+class _FileDenied(Exception):
+    pass
+
+
+def _file_host_ok(host: str) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return bool(host) and any(host == item or host.endswith("." + item) for item in FILE_HOSTS)
+
+
+def _public_ip(host: str, port: int) -> str:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise _FileDenied()
+    chosen = ""
+    for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        addr = ipaddress.ip_address(item[4][0])
+        if addr.is_global:
+            chosen = item[4][0]
+            break
+    if not chosen:
+        raise _FileDenied()
+    return chosen
+
+
+def _read_http_head(ssock):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        part = ssock.recv(4096)
+        if not part:
+            break
+        data += part
+        if len(data) > 65536:
+            raise _FileDenied()
+    if b"\r\n\r\n" not in data:
+        raise OSError("no response headers")
+    head, rest = data.split(b"\r\n\r\n", 1)
+    lines = head.decode("iso-8859-1", "replace").split("\r\n")
+    status = int(lines[0].split(" ", 2)[1])
+    headers = {}
+    for line in lines[1:]:
+        if ":" in line:
+            key, value = line.split(":", 1)
+            headers[key.lower()] = value.strip()
+    return status, headers, rest
+
+
+def _open_pinned_file(url: str):
+    parts = _urlparse(url)
+    if parts.scheme != "https" or parts.username or parts.password:
+        raise _FileDenied()
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not _file_host_ok(host):
+        raise _FileDenied()
+    port = parts.port or 443
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    if not path.startswith("/") or any(ch in path for ch in "\r\n "):
+        raise _FileDenied()
+    ip = _public_ip(host, port)
+    raw = socket.create_connection((ip, port), timeout=20)
+    try:
+        ssock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        ssock.sendall(
+            f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NeyroYaga\r\nAccept: */*\r\nConnection: close\r\n\r\n".encode("ascii", "ignore"))
+        status, headers, rest = _read_http_head(ssock)
+        return status, headers, rest, ssock
+    except Exception:
+        raw.close()
+        raise
+
+
+def _file_chunks(ssock, rest: bytes, headers: dict):
+    try:
+        if "chunked" in headers.get("transfer-encoding", "").lower():
+            buf = rest
+            while True:
+                while b"\r\n" not in buf:
+                    part = ssock.recv(65536)
+                    if not part:
+                        return
+                    buf += part
+                line, buf = buf.split(b"\r\n", 1)
+                size = int(line.split(b";", 1)[0] or b"0", 16)
+                if size <= 0:
+                    return
+                while len(buf) < size + 2:
+                    part = ssock.recv(65536)
+                    if not part:
+                        return
+                    buf += part
+                yield buf[:size]
+                buf = buf[size + 2:]
+            return
+        length = int(headers["content-length"]) if str(headers.get("content-length", "")).isdigit() else None
+        pending = rest
+        sent = 0
+        while True:
+            if pending:
+                piece = pending
+                pending = b""
+            else:
+                piece = ssock.recv(65536)
+                if not piece:
+                    break
+            if length is not None and sent + len(piece) > length:
+                piece = piece[:length - sent]
+            if piece:
+                sent += len(piece)
+                yield piece
+            if length is not None and sent >= length:
+                break
+    finally:
+        try:
+            ssock.close()
+        except Exception:
+            pass
+
+
 @app.get("/api/file")
 async def download_file(url: str, name: str = "neyroyaga"):
-    u = _urlparse(url)
-    host = (u.hostname or "").lower()
-    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in FILE_HOSTS):
-        return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
     try:
-        r = await asyncio.to_thread(requests.get, url, stream=True, timeout=60)
+        status, headers, rest, ssock = await asyncio.to_thread(_open_pinned_file, url)
+    except _FileDenied:
+        return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
     except Exception:
         return JSONResponse({"ok": False, "error": "Файл недоступен"}, status_code=502)
-    if r.status_code != 200:
+    if status in (301, 302, 303, 307, 308):
+        try:
+            ssock.close()
+        except Exception:
+            pass
+        return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
+    if status != 200:
+        try:
+            ssock.close()
+        except Exception:
+            pass
         return JSONResponse({"ok": False, "error": "Файл не найден или срок хранения истёк"}, status_code=404)
     safe = _re.sub(r"[^\w.\-]", "_", name)[:80] or "neyroyaga"
-    headers = {"Content-Disposition": f'attachment; filename="{safe}"'}
-    if r.headers.get("content-length"):
-        headers["Content-Length"] = r.headers["content-length"]
-
-    def chunks():
-        try:
-            for part in r.iter_content(64 * 1024):
-                if part:
-                    yield part
-        finally:
-            r.close()
-
-    return StreamingResponse(chunks(), media_type=r.headers.get("content-type", "application/octet-stream"), headers=headers)
+    out = {"Content-Disposition": f'attachment; filename="{safe}"', "Cache-Control": "private, no-store"}
+    if str(headers.get("content-length", "")).isdigit():
+        out["Content-Length"] = headers["content-length"]
+    return StreamingResponse(_file_chunks(ssock, rest, headers),
+                             media_type=headers.get("content-type", "application/octet-stream"), headers=out)
 
 
 # ==================== Форум ====================
@@ -6996,7 +7238,7 @@ def _hall_card(r, email: str, replies: int = 0) -> dict:
     return {"id": r["id"], "text": r["text"], "kind": kind, "nick": r["nick"] or "",
             "mark": r["mark"] or "", "avatar": _look_url(r["avatar_key"]), "vip": bool(r["vip"]),
             "mine": r["email"] == email, "at": at, "ts": ts, "replies": int(replies or 0),
-            "file": _look_url(key) if key else "", "name": r["file_name"] or "",
+            "file": _private_url(key, email) if key else "", "name": r["file_name"] or "",
             "pinned": bool(r["pinned"])}
 
 
@@ -7005,7 +7247,7 @@ def _dm_card(r, email: str) -> dict:
     kind = r["kind"] or "text"
     key = r["file_key"] or ""
     return {"id": r["id"], "mine": r["from_email"] == email, "text": r["text"] or "",
-            "kind": kind, "at": at, "ts": ts, "file": _look_url(key) if key else "",
+            "kind": kind, "at": at, "ts": ts, "file": _private_url(key, email) if key else "",
             "name": r["file_name"] or "", "pinned": bool(r["pinned"])}
 
 
@@ -7174,7 +7416,16 @@ async def chat_upload(request: Request):
         return {"ok": False, "error": "Не удалось сохранить файл"}
     if not name:
         name = "Голосовое" if voice else "Файл"
-    return {"ok": True, "key": key, "url": _s3_url(key), "name": name, "kind": "voice" if voice else "file"}
+    try:
+        async with db_pool.acquire() as con:
+            await con.execute("INSERT INTO chat_uploads(key, email) VALUES($1,$2) ON CONFLICT (key) DO NOTHING", key, email)
+    except Exception:
+        try:
+            await asyncio.to_thread(_s3_delete, [key])
+        except Exception:
+            pass
+        return {"ok": False, "error": "Не удалось сохранить файл"}
+    return {"ok": True, "key": key, "url": _private_url(key, email), "name": name, "kind": "voice" if voice else "file"}
 
 
 @app.post("/api/hall/pin")

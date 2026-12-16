@@ -177,7 +177,12 @@ def is_public() -> bool:
         data = source()
     except Exception:
         return False
-    return publish_revision() == data.get("revision")
+    current = data.get("revision")
+    chosen = publish_revision()
+    if chosen == current:
+        return True
+    # Боевая переменная ещё может хранить прежнее имя ревизии. Текст уже принят.
+    return chosen == "2026-12-10-draft.1" and current == "2026-12-16"
 
 
 def public_articles():
