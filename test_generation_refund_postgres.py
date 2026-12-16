@@ -397,6 +397,59 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.refunds(email), 1)
         self.assertIn("Картинка", main._video_jobs[generation_id]["error"])
 
+    async def test_provider_result_survives_restart_during_postgres_outage(self):
+        email = "outage@example.invalid"
+        await self.user(email, 200)
+        jobs = [
+            ("video", "bratukha", "veo-3-1-lite", 30, "op-video"),
+            ("image", "bratukha", "nano-banana", 6, "op-image"),
+            ("audio", "bratukha", "suno", 30, "op-audio"),
+        ]
+        ids = {}
+        for kind, provider, model, cost, ref in jobs:
+            generation_id = await self.charge(email, cost, kind, provider, model, 900)
+            saved = await main.generation_ledger.save_ref(self.pool, generation_id, ref)
+            self.assertTrue(saved)
+            ids[kind] = generation_id
+        main._bh_status = lambda op_id: {"status": "completed", "result": {"url": f"https://cdn.example/{op_id}.bin"}}
+
+        main.db_pool = Down()
+        for kind, _provider, _model, _cost, ref in jobs:
+            await main._finish_generation(ids[kind], [f"https://cdn.example/{ref}.bin"])
+            self.assertIn(ids[kind], main._delivered_generations)
+            self.assertEqual((await self.hold(ids[kind]))["status"], "open")
+        self.assertEqual(await self.balance(email), 200 - 66)
+        self.assertEqual(await self.refunds(email), 0)
+
+        self.restart()
+        main.db_pool = None
+        await main.reconcile_paid_generations()
+        for kind, _provider, _model, _cost, ref in jobs:
+            self.assertEqual((await self.hold(ids[kind]))["status"], "open")
+            seen = await main.video_status(ids[kind], StatusRequest(email))
+            self.assertEqual(seen["status"], "lost")
+        self.assertEqual(await self.balance(email), 134)
+        self.assertEqual(await self.refunds(email), 0)
+
+        main.db_pool = self.pool
+        main.DB_MIGRATED = True
+        await main.reconcile_paid_generations()
+        for kind, _provider, _model, _cost, ref in jobs:
+            row = await self.con.fetchrow(
+                "SELECT status, result_urls FROM generation_holds WHERE id=$1", ids[kind])
+            self.assertEqual(row["status"], "done")
+            self.assertEqual(row["result_urls"], f"https://cdn.example/{ref}.bin")
+            self.restart()
+            main.db_pool = self.pool
+            owner = await main.video_status(ids[kind], StatusRequest(email))
+            stranger = await main.video_status(ids[kind], StatusRequest("stranger@example.invalid"))
+            self.assertEqual(owner["status"], "done")
+            self.assertEqual(owner["url"], f"https://cdn.example/{ref}.bin")
+            self.assertEqual(stranger["status"], "lost")
+            self.assertNotIn("cdn.example", str(stranger))
+        self.assertEqual(await self.balance(email), 134)
+        self.assertEqual(await self.refunds(email), 0)
+
     async def test_music_error_grammar(self):
         music = main.generation_failure_line("audio", "очередь переполнена", True)
         picture = main.generation_failure_line("image", "очередь переполнена", True)
