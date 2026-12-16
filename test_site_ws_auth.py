@@ -143,5 +143,76 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.charges, [("fixture@example.invalid", 0)])
 
 
+
+class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import re
+        tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
+        fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "support_ws")
+        # Execute actual handshake through SYSTEM_CONNECTED, before queue delivery.
+        stop = next(i for i, n in enumerate(fn.body) if isinstance(n, ast.If) and ast.unparse(n.test) == "site_account and db_ready()")
+        fn.decorator_list = []
+        fn.body = fn.body[:stop]
+        self.connections = {}
+        self.email = "fixture@example.invalid"
+        self.cabinet = "acc_" + "a" * 20
+        self.site = "acc_s" + "b" * 20
+        self.token = signed(self.email, 4102444800)
+        def subject(t):
+            return site_ws_auth.site_session.subject(t, "fixture-secret")
+        env = {"WebSocket": FakeSocket, "asyncio": asyncio, "hmac": hmac,
+               "SUPPORT_ID_RE": re.compile(r"^(user|acc)_[a-z0-9]{4,24}$"),
+               "site_ws_auth": site_ws_auth, "APP_SECRET": "fixture-secret",
+               "WebSocketDisconnect": FakeDisconnect, "token_subject": subject,
+               "norm_email": lambda e: str(e or "").strip().lower(),
+               "is_authorized": lambda email, token: subject(token) == email,
+               "support_acc_id": lambda email: self.cabinet if email == self.email else "acc_" + "c"*20,
+               "support_site_acc_id": lambda email: self.site if email == self.email else "acc_s" + "d"*20,
+               "support_conns": self.connections, "db_ready": lambda: False}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), "actual_support_handshake", "exec"), env)
+        self.handshake = env["support_ws"]
+
+    def socket(self, query, frame=None, origin="https://babayagaland.ru"):
+        ws = FakeSocket(query, origin, frame)
+        async def send_text(data):
+            ws.messages.append(data)
+        ws.send_text = send_text
+        return ws
+
+    async def test_cabinet_keeps_account_id_and_site_account_false(self):
+        ws = self.socket({"auth": "cabinet-frame"}, site_ws_auth.CABINET_PREFIX + self.token)
+        await self.handshake(ws, self.cabinet)
+        self.assertEqual(ws.accepted, 1)
+        self.assertEqual(ws.messages, ["SYSTEM_CONNECTED"])
+        self.assertEqual(self.connections[self.cabinet]["email"], self.email)
+        self.assertFalse(self.connections[self.cabinet]["site_account"])
+        self.assertNotIn(self.site, self.connections)
+
+    async def test_cabinet_rejects_wrong_id_origin_frame_and_query(self):
+        cases = [
+            (self.site, {"auth": "cabinet-frame"}, site_ws_auth.CABINET_PREFIX + self.token, "https://babayagaland.ru"),
+            (self.cabinet, {"auth": "cabinet-frame"}, site_ws_auth.PREFIX + self.token, "https://babayagaland.ru"),
+            (self.cabinet, {"auth": "cabinet-frame"}, site_ws_auth.CABINET_PREFIX + self.token, "https://evil.invalid"),
+            (self.cabinet, {"auth": "cabinet-frame", "token": self.token}, site_ws_auth.CABINET_PREFIX + self.token, "https://babayagaland.ru"),
+            ("user_test", {"auth": "cabinet-frame"}, site_ws_auth.CABINET_PREFIX + self.token, "https://babayagaland.ru"),
+        ]
+        for client_id, query, frame, origin in cases:
+            ws = self.socket(query, frame, origin)
+            await self.handshake(ws, client_id)
+            self.assertEqual(ws.closed, 1008)
+        self.assertEqual(self.connections, {})
+
+    async def test_legacy_cabinet_and_separate_site_preserved(self):
+        legacy = self.socket({"email": self.email, "token": self.token})
+        await self.handshake(legacy, self.cabinet)
+        self.assertEqual(legacy.accepted, 1)
+        self.assertFalse(self.connections[self.cabinet]["site_account"])
+        separate = self.socket({"auth": "frame"}, "SYSTEM_OP_AUTH:" + self.token)
+        await self.handshake(separate, self.site)
+        self.assertEqual(separate.accepted, 1)
+        self.assertTrue(self.connections[self.site]["site_account"])
+        self.assertIs(self.connections[self.cabinet]["ws"], legacy)
+
+
 if __name__ == "__main__":
     unittest.main()

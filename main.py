@@ -1522,7 +1522,24 @@ async def support_ws(websocket: WebSocket, client_id: str):
         return
     acc_email = ""
     site_account = False
-    if client_id.startswith("acc_") and websocket.query_params.get("auth") == "frame":
+    cabinet_frame = websocket.query_params.get("auth") == "cabinet-frame"
+    if cabinet_frame:
+        # Preserve the existing cabinet account ID and history, not the separate site chat.
+        if not client_id.startswith("acc_") or set(websocket.query_params.keys()) != {"auth"} or not site_ws_auth.allowed_origin(websocket.headers.get("origin")):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+            acc_email = site_ws_auth.frame_subject(frame, APP_SECRET, prefix=site_ws_auth.CABINET_PREFIX)
+        except WebSocketDisconnect:
+            return
+        except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
+            acc_email = ""
+        if not acc_email or not hmac.compare_digest(client_id, support_acc_id(acc_email)):
+            await websocket.close(code=1008)
+            return
+    elif client_id.startswith("acc_") and websocket.query_params.get("auth") == "frame":
         # New website connection: credentials in first encrypted frame, never in URL.
         await websocket.accept()
         try:
@@ -1544,11 +1561,11 @@ async def support_ws(websocket: WebSocket, client_id: str):
                 and hmac.compare_digest(client_id, support_acc_id(acc_email))):
             await websocket.close(code=1008)
             return
-    if not site_account:
+    if not site_account and not cabinet_frame:
         await websocket.accept()
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
-    if acc_email and (site_account or token_subject(websocket.query_params.get('token', '')) == acc_email) and db_ready():
+    if acc_email and (cabinet_frame or site_account or token_subject(websocket.query_params.get('token', '')) == acc_email) and db_ready():
         try:
             await asyncio.wait_for(_admin_operator.remember_account(client_id, acc_email), timeout=1.0)
         except Exception:
