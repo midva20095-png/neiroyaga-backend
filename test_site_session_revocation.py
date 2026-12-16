@@ -118,3 +118,75 @@ class RevocationTests(unittest.IsolatedAsyncioTestCase):
             await self.registry.is_revoked_authoritative(self.a)
         self.now = 160
         self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
+
+
+class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import ast
+        from pathlib import Path
+        self.pool = FakePool()
+        self.registry = RevocationRegistry(self.pool)
+        await self.registry.initialize()
+        self.secret = "fixture-secret"
+        self.email = "fixture@example.invalid"
+        self.token = site_session.issue(self.email, self.secret, 3600)
+        self.other = site_session.issue(self.email, self.secret, 3600)
+        class HTTPError(Exception):
+            def __init__(self, status_code, detail):
+                self.status_code = status_code
+        class Result:
+            def __init__(self, content, status_code=200, headers=None):
+                self.content = content
+                self.status_code = status_code
+                self.headers = headers
+        self.HTTPError = HTTPError
+        self.env = {
+            "site_session": site_session, "APP_SECRET": self.secret,
+            "SESSION_REVOCATION_ENABLED": True, "REQUIRE_TOKEN": True,
+            "_session_registry": self.registry, "HTTPException": HTTPError,
+            "JSONResponse": Result, "Request": object,
+        }
+        tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
+        names = {"check_token", "is_authorized", "token_subject", "revoke_site_session"}
+        selected = []
+        for fn in tree.body:
+            if isinstance(fn, ast.AsyncFunctionDef) and fn.name in names:
+                fn.decorator_list = []
+                selected.append(fn)
+        self.assertEqual({fn.name for fn in selected}, names)
+        exec(compile(ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[])),
+                     "actual_session_integration", "exec"), self.env)
+
+    def request(self, token, query=None):
+        from types import SimpleNamespace
+        return SimpleNamespace(headers={"authorization": "Bearer " + token},
+                               query_params=query or {})
+
+    async def test_logout_invalidates_only_requested_session_and_is_idempotent(self):
+        authorize = self.env["is_authorized"]
+        logout = self.env["revoke_site_session"]
+        self.assertTrue(await authorize(self.email, self.token))
+        response = await logout(self.request(self.token))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertFalse(await authorize(self.email, self.token))
+        self.assertTrue(await authorize(self.email, self.other))
+        self.assertEqual((await logout(self.request(self.token))).status_code, 200)
+        self.assertFalse(await authorize("other@example.invalid", self.other))
+
+    async def test_reject_query_credentials_and_fail_closed_on_storage_error(self):
+        logout = self.env["revoke_site_session"]
+        self.assertEqual((await logout(self.request(self.token, {"token": self.token}))).status_code, 401)
+        self.assertEqual((await logout(self.request("invalid"))).status_code, 401)
+        self.pool.fail = True
+        self.assertEqual((await logout(self.request(self.token))).status_code, 503)
+        with self.assertRaises(self.HTTPError) as error:
+            await self.env["is_authorized"](self.email, self.token)
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertFalse(await self.env["is_authorized"](self.email, self.token, socket=True))
+
+    async def test_disabled_mode_preserves_signed_legacy_validation(self):
+        self.env["SESSION_REVOCATION_ENABLED"] = False
+        self.pool.fail = True
+        self.assertTrue(await self.env["is_authorized"](self.email, self.token))
+        self.assertEqual((await self.env["revoke_site_session"](self.request(self.token))).status_code, 503)
