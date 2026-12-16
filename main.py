@@ -11,7 +11,7 @@ import binascii
 import re as _re
 
 import requests
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse, FileResponse
 from requests.auth import HTTPBasicAuth
@@ -24,6 +24,7 @@ import site_giga
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
 import site_ws_auth
+from site_session_revocation import RevocationRegistry
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, price_factor as _price_factor, sanitize_prices as _sanitize_prices, scaled_amount as _scaled_amount, visible as _visible_models
 
 load_dotenv()
@@ -53,6 +54,9 @@ APP_SECRET = os.getenv("APP_SECRET", "").strip()
 # "1" = требовать токен на чате и истории. Включать ПОСЛЕ того, как фронтенд начнёт его передавать.
 REQUIRE_TOKEN = os.getenv("REQUIRE_TOKEN", "0").strip() == "1"
 TOKEN_TTL = int(os.getenv("TOKEN_TTL_DAYS", "30")) * 86400
+SESSION_REVOCATION_ENABLED = os.getenv("SITE_SESSION_REVOCATION", "0").strip() == "1"
+_session_registry = None
+_session_cleanup_task = None
 
 # Через запятую, например "https://babayagaland.ru". По умолчанию разрешены все.
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
@@ -157,29 +161,23 @@ if REQUIRE_TOKEN and not APP_SECRET:
 # ==================== Токены входа ====================
 
 def make_token(email: str) -> str:
+    if SESSION_REVOCATION_ENABLED:
+        return site_session.issue(email, APP_SECRET, TOKEN_TTL)
     exp = int(time.time()) + TOKEN_TTL
     payload = f"{email}|{exp}"
     sig = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
 
 
-def check_token(email: str, token: str) -> bool:
-    if not token or not APP_SECRET:
-        return False
-    try:
-        raw = base64.urlsafe_b64decode(token.encode()).decode()
-        t_email, exp, sig = raw.rsplit("|", 2)
-        expected = hmac.new(APP_SECRET.encode(), f"{t_email}|{exp}".encode(), hashlib.sha256).hexdigest()
-        return (hmac.compare_digest(sig, expected) and t_email.strip().lower() == str(email or "").strip().lower()
-                and int(exp) > time.time())
-    except Exception:
-        return False
+async def check_token(email: str, token: str, *, socket=False) -> bool:
+    subject = await token_subject(token, socket=socket)
+    return bool(subject) and subject == str(email or "").strip().lower()
 
 
-def is_authorized(email: str, token) -> bool:
-    if not REQUIRE_TOKEN:
+async def is_authorized(email: str, token, *, socket=False) -> bool:
+    if not REQUIRE_TOKEN and not SESSION_REVOCATION_ENABLED:
         return True
-    return check_token(email, token or "")
+    return await check_token(email, token or "", socket=socket)
 
 
 def token_from_request(request: Request, body: dict = None):
@@ -191,9 +189,24 @@ def token_from_request(request: Request, body: dict = None):
     return request.query_params.get("token")
 
 
-def token_subject(token: str) -> str:
-    """Почта из действующего пропуска. Пусто, если пропуска нет или подпись не сходится."""
-    return site_session.subject(token, APP_SECRET)
+async def token_subject(token: str, *, socket=False) -> str:
+    """Signed subject with authoritative revocation when explicitly enabled."""
+    claims = site_session.claims(token, APP_SECRET)
+    if claims is None:
+        return ""
+    if not SESSION_REVOCATION_ENABLED:
+        return claims.email
+    try:
+        if _session_registry is None or not _session_registry.ready:
+            raise RuntimeError("Revocation registry unavailable")
+        if await _session_registry.is_revoked_authoritative(claims):
+            return ""
+        return claims.email
+    except Exception:
+        if socket:
+            return ""
+        raise HTTPException(status_code=503, detail="Проверка сессии временно недоступна") from None
+
 
 
 def session_user(request: Request, data: dict = None):
@@ -633,7 +646,7 @@ async def _enable_tokens(con):
 
 @app.on_event("startup")
 async def db_startup():
-    global db_pool, DB_MIGRATED
+    global db_pool, DB_MIGRATED, _session_registry, _session_cleanup_task
     if not DATABASE_URL:
         print("ℹ️ DATABASE_URL не задан — пользователи хранятся в Google-таблице")
         return
@@ -644,6 +657,15 @@ async def db_startup():
             DB_MIGRATED = (await _get_setting(con, "migrated")) == "1"
             if DB_MIGRATED:
                 await _enable_tokens(con)
+        if SESSION_REVOCATION_ENABLED and DB_MIGRATED:
+            try:
+                registry = RevocationRegistry(db_pool)
+                await registry.initialize()
+                _session_registry = registry
+                _session_cleanup_task = asyncio.create_task(_session_cleanup_loop(registry))
+            except Exception:
+                _session_registry = None
+                print("Session revocation registry unavailable")
         asyncio.create_task(_works_cleanup_loop())
         if TG_BOT_TOKEN and TG_ADMIN_CHAT:
             asyncio.create_task(_tg_poll_loop())
@@ -656,8 +678,23 @@ async def db_startup():
         print(f"❌ Не удалось подключиться к базе: {e}. Работаю с Google-таблицей")
 
 
+async def _session_cleanup_loop(registry):
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await registry.refresh()
+        except Exception:
+            print("Session revocation cleanup unavailable")
+
+
 @app.on_event("shutdown")
 async def db_shutdown():
+    if _session_cleanup_task is not None:
+        _session_cleanup_task.cancel()
+        try:
+            await _session_cleanup_task
+        except asyncio.CancelledError:
+            pass
     if db_pool:
         await db_pool.close()
 
@@ -1010,7 +1047,7 @@ async def _works_cleanup_loop():
 @app.get("/api/works/{email}")
 async def works_list(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "works": [], "days": WORKS_DAYS}
@@ -1047,7 +1084,7 @@ async def works_list(email: str, request: Request):
 @app.get("/api/works/file/{work_id}")
 async def works_file(work_id: int, request: Request, email: str = "", dl: int = 0):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return JSONResponse({"ok": False}, status_code=404)
@@ -1070,7 +1107,7 @@ async def works_delete(request: Request):
     except Exception:
         return {"ok": False}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False}
@@ -1157,7 +1194,7 @@ async def _secure_all(email: str, until):
 @app.get("/api/storage/{email}")
 async def storage_info(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready() or not S3_BUCKET:
         return {"ok": True, "available": False}
@@ -1178,7 +1215,7 @@ async def storage_subscribe(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready() or not S3_BUCKET:
         return {"ok": False, "error": "Хранилище пока недоступно"}
@@ -1215,7 +1252,7 @@ async def works_import(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -1310,7 +1347,7 @@ async def _ref_can_apply(con, email: str):
 @app.get("/api/referral/{email}")
 async def referral_info(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Программа пока недоступна"}
@@ -1333,7 +1370,7 @@ async def referral_apply(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Программа пока недоступна"}
@@ -1388,7 +1425,7 @@ def support_site_acc_id(email: str) -> str:
 @app.get("/api/support/operator-identity")
 async def support_operator_identity(request: Request):
     auth = request.headers.get("authorization", "")
-    email = token_subject(auth[7:].strip()) if auth.lower().startswith("bearer ") else ""
+    email = await token_subject(auth[7:].strip()) if auth.lower().startswith("bearer ") else ""
     if not email:
         return JSONResponse({"ok": False, "error": "Войдите в аккаунт повторно"}, status_code=401, headers={"Cache-Control": "no-store"})
     return JSONResponse({"ok": True, "client_id": support_site_acc_id(email)}, headers={"Cache-Control": "no-store"})
@@ -1522,6 +1559,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
         return
     acc_email = ""
     site_account = False
+    session_token = websocket.query_params.get("token", "")
     cabinet_frame = websocket.query_params.get("auth") == "cabinet-frame"
     if cabinet_frame:
         # Preserve the existing cabinet account ID and history, not the separate site chat.
@@ -1531,7 +1569,8 @@ async def support_ws(websocket: WebSocket, client_id: str):
         await websocket.accept()
         try:
             frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
-            acc_email = site_ws_auth.frame_subject(frame, APP_SECRET, prefix=site_ws_auth.CABINET_PREFIX)
+            session_token = site_ws_auth.frame_token(frame, prefix=site_ws_auth.CABINET_PREFIX)
+            acc_email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
         except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
@@ -1545,7 +1584,8 @@ async def support_ws(websocket: WebSocket, client_id: str):
         try:
             frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
             if frame.startswith("SYSTEM_OP_AUTH:") and len(frame) <= 2048:
-                acc_email = token_subject(frame[len("SYSTEM_OP_AUTH:"):])
+                session_token = frame[len("SYSTEM_OP_AUTH:"):]
+                acc_email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
         except (asyncio.TimeoutError, KeyError, RuntimeError):
@@ -1557,7 +1597,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
         site_account = True
     elif client_id.startswith("acc_"):
         acc_email = norm_email(websocket.query_params.get("email", ""))
-        if not (acc_email and is_authorized(acc_email, websocket.query_params.get("token", ""))
+        if not (acc_email and await is_authorized(acc_email, session_token, socket=True)
                 and hmac.compare_digest(client_id, support_acc_id(acc_email))):
             await websocket.close(code=1008)
             return
@@ -1565,7 +1605,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
         await websocket.accept()
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
-    if acc_email and (cabinet_frame or site_account or token_subject(websocket.query_params.get('token', '')) == acc_email) and db_ready():
+    if acc_email and (cabinet_frame or site_account or await token_subject(session_token, socket=True) == acc_email) and db_ready():
         try:
             await asyncio.wait_for(_admin_operator.remember_account(client_id, acc_email), timeout=1.0)
         except Exception:
@@ -1601,6 +1641,9 @@ async def support_ws(websocket: WebSocket, client_id: str):
     try:
         while True:
             data = await websocket.receive_text()
+            if SESSION_REVOCATION_ENABLED and acc_email and not await check_token(acc_email, session_token, socket=True):
+                await websocket.close(code=4401)
+                return
             if data.startswith("SYSTEM_OP_"):
                 # Protocol traffic has its own small connection-local budget.
                 c = support_conns.get(client_id)
@@ -1676,7 +1719,7 @@ async def support_ws(websocket: WebSocket, client_id: str):
 @app.get("/api/support/history/{email}")
 async def support_history(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     cid = support_acc_id(email)
     msgs = []
@@ -2627,7 +2670,7 @@ async def cabinet_transfer_to_bot(request: Request):
         data = {}
     email = norm_email(data.get("email"))
     token = token_from_request(request, data)
-    if not email or "@" not in email or not check_token(email, token):
+    if not email or "@" not in email or not await check_token(email, token):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     try:
         credits = int(data.get("credits") or 0)
@@ -2798,7 +2841,7 @@ async def promo_apply(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Сервис временно недоступен"}
@@ -2866,7 +2909,7 @@ async def promo_apply(request: Request):
 @app.get("/api/promo/status/{email}")
 async def promo_status(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "bonus": None, "gifts": [], "nominals": GIFT_NOMINALS}
@@ -3149,7 +3192,7 @@ def _level(bought: int, vip=None):
 @app.get("/api/account/{email}")
 async def account_info(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         res = await check_and_deduct_credits(email, 0)
@@ -3202,7 +3245,7 @@ async def change_password(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Смена пароля появится после переноса базы"}
@@ -3370,6 +3413,7 @@ async def generate(model: str, contents, aspect=None, system=None):
 
 @app.websocket("/ws/{client_email}")
 async def websocket_endpoint(websocket: WebSocket, client_email: str):
+    session_token = websocket.query_params.get("token", "")
     frame_auth = websocket.query_params.get("auth") == "frame"
     if frame_auth:
         # Additive website-only transport. No token or email in the URL.
@@ -3379,7 +3423,8 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
         await websocket.accept()
         try:
             frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
-            email = site_ws_auth.frame_subject(frame, APP_SECRET)
+            session_token = site_ws_auth.frame_token(frame)
+            email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
         except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
@@ -3388,7 +3433,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
     else:
         await websocket.accept()
         email = client_email.strip()
-        authorized = is_authorized(email, websocket.query_params.get("token"))
+        authorized = await is_authorized(email, session_token, socket=True)
 
     if not authorized:
         await safe_send(websocket, {"type": "text", "credits": 0, "auth": False,
@@ -3409,6 +3454,9 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
     try:
         while True:
             raw_message = await websocket.receive_text()
+            if SESSION_REVOCATION_ENABLED and not await check_token(email, session_token, socket=True):
+                await websocket.close(code=4401)
+                return
 
             prompt, model_key, file_obj, history_list, biz_tool_id, aspect = raw_message, 'flash', None, [], None, None
             file_objs = []
@@ -3596,6 +3644,8 @@ async def health():
 
 @app.post("/api/auth")
 async def authenticate_user(request: Request):
+    if SESSION_REVOCATION_ENABLED and (not APP_SECRET or _session_registry is None or not _session_registry.ready):
+        raise HTTPException(status_code=503, detail="Авторизация временно недоступна")
     try:
         data = await request.json()
     except Exception:
@@ -3633,10 +3683,28 @@ async def authenticate_user(request: Request):
     return result
 
 
+@app.post("/api/session/logout")
+async def revoke_site_session(request: Request):
+    headers = {"Cache-Control": "no-store"}
+    if not SESSION_REVOCATION_ENABLED or _session_registry is None or not _session_registry.ready:
+        return JSONResponse({"ok": False, "error": "Отзыв сессии временно недоступен"}, status_code=503, headers=headers)
+    auth = request.headers.get("authorization", "")
+    if request.query_params or not auth.lower().startswith("bearer "):
+        return JSONResponse({"ok": False}, status_code=401, headers=headers)
+    claims = site_session.claims(auth[7:].strip(), APP_SECRET)
+    if claims is None:
+        return JSONResponse({"ok": False}, status_code=401, headers=headers)
+    try:
+        await _session_registry.revoke(claims)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Не удалось завершить сессию"}, status_code=503, headers=headers)
+    return JSONResponse({"ok": True}, headers=headers)
+
+
 @app.get("/api/history/{email}")
 async def get_user_history(email: str, request: Request):
     email = email.strip()
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"success": False, "error": "Нужно войти заново"}, status_code=401)
     if not GOOGLE_SCRIPT_URL:
         return {"success": True, "messages": []}
@@ -3651,7 +3719,7 @@ async def save_user_history(request: Request):
     except Exception:
         return {"success": False, "error": "Неверный запрос"}
     email = str(data.get("email") or "").strip()
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"success": False, "error": "Нужно войти заново"}, status_code=401)
     if not GOOGLE_SCRIPT_URL:
         return {"success": True}
@@ -4312,7 +4380,7 @@ async def get_templates():
 @app.get("/api/balance/{email}")
 async def get_balance(email: str, request: Request):
     email = email.strip()
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     res = await check_and_deduct_credits(email, 0)
     if res.get("error"):
@@ -4331,7 +4399,7 @@ async def run_template(request: Request):
     email = str(data.get("email") or "").strip()
     if not email:
         return JSONResponse({"ok": False, "error": "Войдите в аккаунт"}, status_code=401)
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
 
     templates = await load_templates()
@@ -4548,7 +4616,7 @@ async def _chats_ready(email: str) -> bool:
 @app.get("/api/chats/{email}")
 async def chats_list(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         d = await tscript({"action": "chats_list", "email": email})
@@ -4577,7 +4645,7 @@ def connect_note(text: str) -> bool:
 @app.get("/api/chats/{email}/{chat_id}")
 async def chat_get(email: str, chat_id: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not CHAT_ID_RE.match(chat_id):
         return {"ok": False, "error": "Чат не найден"}
@@ -4608,7 +4676,7 @@ async def chat_message(request: Request):
         return {"ok": False, "error": "Неверные параметры"}
     if connect_note(text):
         return {"ok": True}
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if db_ready():
         async with db_pool.acquire() as con:
@@ -4664,7 +4732,7 @@ async def chat_delete(request: Request):
     chat_id = str(data.get("chat_id") or "")
     if not email or not CHAT_ID_RE.match(chat_id):
         return {"ok": False, "error": "Неверные параметры"}
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     done = True
     if db_ready():
@@ -5856,7 +5924,7 @@ async def video_start(request: Request):
     if not isinstance(data, dict):
         data = {}
     email, token = session_user(request, data)
-    if not email or not is_authorized(email, token):
+    if not email or not await is_authorized(email, token):
         print("Видео не запущено: в запросе нет почты" if not email else "Видео не запущено: пропуск не подошёл")
         return JSONResponse({"ok": False, "error": "Войдите в аккаунт" if not email else "Нужно войти заново"}, status_code=401)
 
@@ -5977,7 +6045,7 @@ async def video_status(job_id: str, request: Request):
     email = str(request.query_params.get("email") or "").strip()
     if not job or job["email"] != email:
         return {"ok": False, "status": "lost", "error": "Задача не найдена. Возможно, сервер перезапускался — если кредиты списались, напишите в поддержку"}
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     out = {"ok": True, "status": job["status"], "progress": int(job.get("progress") or 1),
            "chat_saved": bool(job.get("chat_saved"))}
@@ -6292,7 +6360,7 @@ async def account_look(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     kind = str(data.get("kind") or "")
     if kind not in ("avatar", "cover"):
@@ -6365,7 +6433,7 @@ async def account_nick(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -6397,7 +6465,7 @@ async def account_font(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     font = str(data.get("font") or "").strip()[:12]
     if font not in FONT_OK:
@@ -6448,7 +6516,7 @@ async def forum_feed(request: Request, before: int = 0, sort: str = "new", offse
     if not db_ready():
         return {"ok": True, "posts": []}
     viewer = norm_email(request.query_params.get("email"))
-    if viewer and not is_authorized(viewer, token_from_request(request)):
+    if viewer and not await is_authorized(viewer, token_from_request(request)):
         viewer = ""
     try:
         offset = max(0, min(int(offset or 0), 4000))
@@ -6547,7 +6615,7 @@ def _story_item(r, fresh: int) -> dict:
 async def forum_stories(request: Request):
     if not db_ready():
         return {"ok": True, "mine": None, "rows": []}
-    viewer = _viewer(request)
+    viewer = await _viewer(request)
     async with db_pool.acquire() as con:
         await con.execute("DELETE FROM forum_stories WHERE created_at < now() - interval '24 hours'")
         rows = await con.fetch(
@@ -6601,7 +6669,7 @@ async def forum_story_add(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -6651,7 +6719,7 @@ async def forum_story_seen(request: Request):
     except Exception:
         return {"ok": False}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return {"ok": False}
     try:
         sid = int(data.get("id") or 0)
@@ -6669,7 +6737,7 @@ async def forum_album(nick: str, request: Request):
     if not db_ready():
         return {"ok": True, "photos": []}
     nick = str(nick or "").strip()[:20]
-    viewer = _viewer(request)
+    viewer = await _viewer(request)
     async with db_pool.acquire() as con:
         user = await con.fetchrow(
             "SELECT email, EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip "
@@ -6690,7 +6758,7 @@ async def forum_album_add(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -6728,7 +6796,7 @@ async def forum_album_delete(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     try:
         pid = int(data.get("id") or 0)
@@ -6906,7 +6974,7 @@ _HALL_MSG = (
 @app.get("/api/hall")
 async def hall_list(request: Request):
     email = norm_email(request.query_params.get("email"))
-    if not is_authorized(email, token_from_request(request, {})):
+    if not await is_authorized(email, token_from_request(request, {})):
         return JSONResponse({"ok": False, "error": "Войдите, чтобы открыть общий чат"}, status_code=401)
     if not db_ready():
         return {"ok": True, "messages": []}
@@ -6972,7 +7040,7 @@ async def hall_post(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Войдите, чтобы писать в общий чат"}, status_code=401)
     text = str(data.get("text") or "").replace("\x00", "").strip()[:400]
     kind_in = str(data.get("kind") or "")
@@ -7034,7 +7102,7 @@ async def chat_upload(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Войдите заново"}, status_code=401)
     if not db_ready() or not s3():
         return {"ok": False, "error": "Хранилище недоступно"}
@@ -7071,7 +7139,7 @@ async def hall_pin(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Войдите, чтобы закрепить сообщение"}, status_code=401)
     if not db_ready() or not mid:
         return {"ok": False, "error": "Сообщение не найдено"}
@@ -7100,7 +7168,7 @@ async def hall_edit(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not mid or not text or len(text) > 1000 or not db_ready():
         return {"ok": False, "error": "Сообщение от 1 до 1000 символов"}
@@ -7122,7 +7190,7 @@ async def hall_delete(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready() or not mid:
         return {"ok": False, "error": "Сообщение не найдено"}
@@ -7233,7 +7301,7 @@ async def admin_hall_ban(request: Request):
 @app.get("/api/forum/mine/{email}")
 async def forum_mine(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "posts": []}
@@ -7278,7 +7346,7 @@ async def forum_publish(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7343,7 +7411,7 @@ async def forum_text(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7376,7 +7444,7 @@ async def forum_search(request: Request):
     q = raw.lower().replace("%", "").replace("_", "").strip()
     if len(q) < 2:
         return {"ok": True, "users": [], "posts": []}
-    viewer = _viewer(request)
+    viewer = await _viewer(request)
     like = "%" + q + "%"
     async with db_pool.acquire() as con:
         users = await con.fetch(
@@ -7397,7 +7465,7 @@ async def forum_hide(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7420,7 +7488,7 @@ async def forum_like(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7459,7 +7527,7 @@ async def forum_report(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7491,7 +7559,7 @@ async def forum_comment(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7549,7 +7617,7 @@ async def forum_donate(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
@@ -7832,9 +7900,9 @@ async def admin_block(request: Request):
     return {"ok": True, "blocked": blocked, "email": email}
 
 
-def _viewer(request: Request):
+async def _viewer(request: Request):
     email = norm_email(request.query_params.get("email"))
-    if email and is_authorized(email, token_from_request(request)):
+    if email and await is_authorized(email, token_from_request(request)):
         return email
     return ""
 
@@ -7844,7 +7912,7 @@ async def forum_profile(nick: str, request: Request):
     if not db_ready():
         return {"ok": False, "error": "База недоступна"}
     nick = str(nick or "").strip()[:20]
-    viewer = _viewer(request)
+    viewer = await _viewer(request)
     async with db_pool.acquire() as con:
         user = await con.fetchrow(
             "SELECT email, nick, avatar_key, cover_key, mark, font, feed_pin, "
@@ -7878,7 +7946,7 @@ async def forum_profile(nick: str, request: Request):
 @app.get("/api/forum/friends/{email}")
 async def forum_friends(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "friends": [], "incoming": [], "outgoing": []}
@@ -7913,7 +7981,7 @@ async def forum_friend(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     action = str(data.get("action") or "ask")
@@ -7966,7 +8034,7 @@ async def forum_follow(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     async with db_pool.acquire() as con:
@@ -7997,7 +8065,7 @@ async def forum_view(request: Request):
     if not db_ready():
         return {"ok": True}
     email = norm_email(data.get("email"))
-    if email and not is_authorized(email, token_from_request(request, data)):
+    if email and not await is_authorized(email, token_from_request(request, data)):
         email = ""
     key = email or ("g:" + str(data.get("vid") or "")[:48])
     if len(key) < 4:
@@ -8020,7 +8088,7 @@ async def forum_view(request: Request):
 @app.get("/api/notify/{email}")
 async def notify_list(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "items": [], "unread": 0}
@@ -8064,7 +8132,7 @@ async def notify_delete(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not nid or not db_ready():
         return {"ok": False, "error": "Не найдено"}
@@ -8082,7 +8150,7 @@ async def notify_read(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     async with db_pool.acquire() as con:
         await con.execute("UPDATE forum_notes SET seen=TRUE WHERE email=$1 AND NOT seen", email)
@@ -8096,7 +8164,7 @@ async def notify_support_seen(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True}
@@ -8113,7 +8181,7 @@ async def notify_support_seen(request: Request):
 @app.get("/api/dm/inbox/{email}")
 async def dm_list(email: str, request: Request):
     email = norm_email(email)
-    if not is_authorized(email, token_from_request(request)):
+    if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "threads": []}
@@ -8144,7 +8212,7 @@ async def dm_list(email: str, request: Request):
 
 @app.get("/api/dm/chat/{nick}")
 async def dm_with(nick: str, request: Request):
-    email = _viewer(request)
+    email = await _viewer(request)
     if not email:
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(nick or "").strip()[:20]
@@ -8178,7 +8246,7 @@ async def dm_send(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     text = str(data.get("text") or "").replace("\x00", "").strip()
@@ -8240,7 +8308,7 @@ async def dm_pin(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     if not mid or not db_ready():
@@ -8271,7 +8339,7 @@ async def dm_drop(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     if not nick or not db_ready():
@@ -8299,7 +8367,7 @@ async def dm_edit(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     if not mid or not text or len(text) > 1000 or not db_ready():
@@ -8326,7 +8394,7 @@ async def dm_delete(request: Request):
     except Exception:
         return {"ok": False, "error": "Неверный запрос"}
     email = norm_email(data.get("email"))
-    if not is_authorized(email, token_from_request(request, data)):
+    if not await is_authorized(email, token_from_request(request, data)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     nick = str(data.get("nick") or "").strip()[:20]
     if not mid or not db_ready():
