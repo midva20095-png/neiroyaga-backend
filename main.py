@@ -3679,6 +3679,8 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
 
 @app.get("/health")
 async def health():
+    if SESSION_REVOCATION_ENABLED and (not db_ready() or _session_registry is None or not _session_registry.ready):
+        return JSONResponse({"ok": False, "session_revocation": "unavailable"}, status_code=503)
     return {"ok": True}
 
 
