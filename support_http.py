@@ -132,13 +132,12 @@ def _unavailable():
     )
 
 
-def _account_owner(authorization: str):
+async def _account_owner(authorization: str, *, socket=False):
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
     if not token:
         return ""
-    import site_session
     import main
-    email = site_session.subject(token, main.APP_SECRET)
+    email = await main.token_subject(token, socket=socket)
     if not email:
         return ""
     return main.support_acc_id(email)
@@ -188,7 +187,7 @@ def _attachment_from(data: dict):
     return key
 
 
-def _owns(case, authorization: str) -> bool:
+async def _owns(case, authorization: str) -> bool:
     session_id, secret = support_archive.parse_guest_header(authorization)
     if session_id:
         return (
@@ -196,7 +195,7 @@ def _owns(case, authorization: str) -> bool:
             and case["owner_key"] == session_id
             and support_archive.secret_matches(secret, case["guest_secret_hash"] or "")
         )
-    owner = _account_owner(authorization)
+    owner = await _account_owner(authorization)
     return bool(owner) and case["owner_kind"] == "account" and support_archive._same(case["owner_key"], owner)
 
 
@@ -206,13 +205,13 @@ async def _open_pool_case(request: Request, case_id: str):
         return None, None
     auth = request.headers.get("authorization", "")
     session_id, secret = support_archive.parse_guest_header(auth)
+    owner = "" if session_id else await _account_owner(auth)
     async with pool.acquire() as con:
         if session_id:
             case = await support_archive.pg_case_for_guest(con, session_id, secret)
             if case is None or (case_id and case["id"] != case_id):
                 return pool, None
             return pool, case
-        owner = _account_owner(auth)
         if owner and case_id:
             return pool, await support_archive.pg_case_for_account(con, owner, case_id)
     return pool, None
@@ -222,7 +221,7 @@ async def _open_pool_case(request: Request, case_id: str):
 async def archive_account_case(request: Request):
     if not support_archive.enabled():
         return _archive_off()
-    owner = _account_owner(request.headers.get("authorization", ""))
+    owner = await _account_owner(request.headers.get("authorization", ""))
     if not owner:
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     if support_archive.memory_mode():
@@ -246,7 +245,7 @@ async def archive_history(request: Request, case_id: str = "", cursor: int = 0, 
         return _archive_off()
     if support_archive.memory_mode():
         store = support_archive.memory_store()
-        case = _owned_case(request, store, case_id)
+        case = await _owned_case(request, store, case_id)
         if case is None:
             return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
         rows, nxt = store.page(case, cursor, limit)
@@ -300,7 +299,7 @@ async def archive_message(request: Request):
                 await _drain(con)
         return _ack_body(message, created, case_id)
     store = support_archive.memory_store()
-    case = _owned_case(request, store, case_id)
+    case = await _owned_case(request, store, case_id)
     if case is None:
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     try:
@@ -332,7 +331,7 @@ async def archive_close(request: Request):
             await support_archive.pg_close(con, case_id)
         return {"ok": True, "status": "closed", "case_id": case_id}
     store = support_archive.memory_store()
-    case = _owned_case(request, store, case_id)
+    case = await _owned_case(request, store, case_id)
     if case is None:
         return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     store.close(case)
@@ -356,7 +355,7 @@ async def archive_attachment(request: Request, key: str):
         store = support_archive.memory_store()
         message = next((item for item in store.messages if item.get("attachment_key") == key), None)
         case = store.cases.get(message["case_id"]) if message else None
-        if not case or not _owns(case, auth):
+        if not case or not await _owns(case, auth):
             return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     else:
         pool = await _pg_pool()
@@ -364,7 +363,7 @@ async def archive_attachment(request: Request, key: str):
             return _unavailable()
         async with pool.acquire() as con:
             case = await support_archive.pg_attachment_case(con, key)
-        if not case or not _owns(case, auth):
+        if not case or not await _owns(case, auth):
             return JSONResponse({"ok": False, "error": "Нет доступа"}, status_code=403)
     mime = "application/octet-stream"
     type_path = path + ".type"
@@ -374,7 +373,7 @@ async def archive_attachment(request: Request, key: str):
     return FileResponse(path, media_type=mime)
 
 
-def _owned_case(request: Request, store, case_id: str):
+async def _owned_case(request: Request, store, case_id: str):
     auth = request.headers.get("authorization", "")
     session_id, secret = support_archive.parse_guest_header(auth)
     if session_id:
@@ -382,7 +381,7 @@ def _owned_case(request: Request, store, case_id: str):
         if case and (not case_id or case["id"] == case_id):
             return case
         return None
-    owner = _account_owner(auth)
+    owner = await _account_owner(auth)
     if owner and case_id:
         return store.case_for_account(owner, case_id)
     return None
@@ -411,11 +410,25 @@ async def archive_ws(websocket: WebSocket):
             await websocket.send_json({"type": "error", "ok": False})
             await websocket.close(code=1008)
             return
+        if case["owner_kind"] == "account":
+            import main
+            if main.SESSION_REVOCATION_ENABLED:
+                import site_session
+                from site_socket_guard import bind_socket
+                claims = site_session.claims(str(hello.get("token") or ""), main.APP_SECRET)
+                if not bind_socket(websocket, claims):
+                    await websocket.close(code=4401)
+                    return
         await websocket.send_json({"type": "ready", "ok": True, "case_id": case["id"], "status": case["status"]})
         if "cursor" in hello:
             await _send_replay(websocket, memory, pool, store, case, hello.get("cursor"))
         while True:
             data = await websocket.receive_json()
+            if case["owner_kind"] == "account":
+                import main
+                if main.SESSION_REVOCATION_ENABLED and not await _account_owner("Bearer " + str(hello.get("token") or ""), socket=True):
+                    await websocket.close(code=4401)
+                    return
             if data.get("type") == "sync":
                 await _send_replay(websocket, memory, pool, store, case, data.get("cursor"))
                 continue
@@ -514,7 +527,7 @@ async def _ws_case(hello, memory, pool, store):
             return await support_archive.pg_case_for_guest(con, session_id, secret)
     if not token:
         return None
-    owner = _account_owner("Bearer " + token)
+    owner = await _account_owner("Bearer " + token, socket=True)
     if not owner:
         return None
     if memory:
