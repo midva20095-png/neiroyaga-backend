@@ -52,13 +52,14 @@ async def insert_open(con, row):
 
 
 async def save_ref(pool, hold_id, provider_ref):
+    """Записать номер операции. Пока задача open, новый номер заменяет предыдущий."""
     ref = str(provider_ref or "").strip()
     if not ref or len(ref) > 200:
         return False
     async with pool.acquire() as con:
         result = await con.execute(
             "UPDATE generation_holds SET provider_ref=$2, updated_at=now() "
-            "WHERE id=$1 AND status='open' AND (provider_ref IS NULL OR provider_ref=$2)",
+            "WHERE id=$1 AND status='open'",
             hold_id, ref)
     return result == "UPDATE 1"
 
@@ -70,7 +71,19 @@ async def mark_done(pool, hold_id, urls=None):
             "UPDATE generation_holds SET status='done', result_urls=$2, updated_at=now() "
             "WHERE id=$1 AND status='open'",
             hold_id, text)
-    return result == "UPDATE 1"
+        if result == "UPDATE 1":
+            return True
+        status = await con.fetchval("SELECT status FROM generation_holds WHERE id=$1", hold_id)
+    return status == "done"
+
+
+async def fetch(pool, hold_id):
+    async with pool.acquire() as con:
+        row = await con.fetchrow(
+            "SELECT id, email, kind, cost, category, provider, provider_ref, model, wait_seconds, "
+            "status, error, result_urls, created_at FROM generation_holds WHERE id=$1",
+            hold_id)
+    return dict(row) if row else None
 
 
 async def request_refund(pool, hold_id, reason):

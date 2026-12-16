@@ -3585,8 +3585,12 @@ def generation_failure_line(kind: str, raw, confirmed: bool) -> str:
     if polite != text:
         body = polite
     else:
-        title = {"image": "Картинка", "audio": "Музыка", "chat": "Ответ"}.get(kind, "Видео")
-        body = f"{title} не получилось ({text[:160]}). Попробуйте изменить описание."
+        if kind == "audio":
+            title, verb = "Музыка", "получилась"
+        else:
+            title = {"image": "Картинка", "chat": "Ответ"}.get(kind, "Видео")
+            verb = "получилось"
+        body = f"{title} не {verb} ({text[:160]}). Попробуйте изменить описание."
     return f"{body} {refund_phrase(confirmed)}"
 
 
@@ -3602,31 +3606,44 @@ async def _release_generation(generation_id: str):
         _active_generations.discard(generation_id)
 
 
+_UNSAVED_OPERATION = "номер операции не сохранён"
+_delivered_urls = {}
+
+
 async def _finish_generation(generation_id: str, urls=None):
     if not generation_id:
         return
-    _delivered_generations.add(generation_id)
-    if not db_ready():
-        return
-    try:
-        await generation_ledger.mark_done(db_pool, generation_id, urls)
-    except Exception as e:
-        print(f"❌ Не удалось закрыть генерацию {generation_id}: {e}")
+    saved = False
+    if db_ready():
+        try:
+            saved = await generation_ledger.mark_done(db_pool, generation_id, urls)
+        except Exception as e:
+            print(f"❌ Не удалось закрыть генерацию {generation_id}: {e}")
+    async with _generation_lock:
+        if saved:
+            _delivered_generations.discard(generation_id)
+            _delivered_urls.pop(generation_id, None)
+            return
+        _delivered_generations.add(generation_id)
+        _delivered_urls[generation_id] = [url for url in (urls or []) if isinstance(url, str)]
 
 
-async def _remember_provider(generation_id: str, provider_ref: str):
+async def _remember_provider(generation_id: str, provider_ref: str) -> bool:
     if not generation_id or not provider_ref or not db_ready():
-        return
+        print(f"❌ Не удалось сохранить операцию {generation_id}: база или номер недоступны")
+        return False
     last = None
     for attempt in (1, 2):
         try:
-            await generation_ledger.save_ref(db_pool, generation_id, provider_ref)
-            return
+            if await generation_ledger.save_ref(db_pool, generation_id, provider_ref):
+                return True
+            last = _UNSAVED_OPERATION
         except Exception as e:
             last = e
-            if attempt == 1:
-                await asyncio.sleep(1)
+        if attempt == 1:
+            await asyncio.sleep(1)
     print(f"❌ Не удалось сохранить операцию {generation_id}: {last}")
+    return False
 
 
 async def _user_credits(email: str):
@@ -3709,6 +3726,8 @@ def _restore_media_job(row, status, error=None, credits=None, urls=None):
     if urls:
         job["url"] = urls[0]
         job["urls"] = urls
+    elif status == "done":
+        job["url"] = job.get("url") or ""
     if error:
         job["error"] = error
     _video_jobs[row["id"]] = job
@@ -3762,11 +3781,13 @@ async def reconcile_paid_generations():
         return
     async with _generation_lock:
         rows = [row for row in await generation_ledger.unsettled(db_pool)
-                if row["id"] not in _active_generations and row["id"] not in _delivered_generations]
+                if row["id"] not in _active_generations]
     for row in rows:
         async with _generation_lock:
-            if row["id"] in _active_generations or row["id"] in _delivered_generations:
+            if row["id"] in _active_generations:
                 continue
+            delivered = row["id"] in _delivered_generations
+            delivered_urls = list(_delivered_urls.get(row["id"]) or [])
         if row["status"] == "refund_pending":
             try:
                 outcome, balance = await generation_ledger.commit_refund(db_pool, row["id"])
@@ -3778,6 +3799,21 @@ async def reconcile_paid_generations():
                     row, "error",
                     generation_failure_line(row["kind"], row.get("error") or "не получилось", True),
                     balance)
+            async with _generation_lock:
+                _delivered_generations.discard(row["id"])
+                _delivered_urls.pop(row["id"], None)
+            continue
+        if delivered:
+            saved = False
+            try:
+                saved = await generation_ledger.mark_done(db_pool, row["id"], delivered_urls)
+            except Exception as e:
+                print(f"❌ Не удалось закрыть генерацию {row['id']}: {e}")
+            if saved:
+                async with _generation_lock:
+                    _delivered_generations.discard(row["id"])
+                    _delivered_urls.pop(row["id"], None)
+                _restore_media_job(row, "done", urls=delivered_urls)
             continue
         verdict, urls = await _provider_verdict(row)
         async with _generation_lock:
@@ -4934,6 +4970,8 @@ ECO_TEMPLATE_PRICE = 10
 
 def _banana_again(err) -> bool:
     text = str(err or "").lower()
+    if _UNSAVED_OPERATION in text:
+        return False
     return "модерац" not in text and "не подходит" not in text
 
 
@@ -6204,7 +6242,10 @@ async def _kie_image_once(job: dict):
         urls.append(await asyncio.to_thread(_kie_upload, pair[0], pair[1], index))
     task = kie_site.build_image_task(spec, job.get("prompt"), job.get("aspect"), job.get("quality"), urls)
     task_id = await asyncio.to_thread(_kie_create, task)
-    await _remember_provider(job.get("id"), task_id)
+    if not await _remember_provider(job.get("id"), task_id):
+        err = RuntimeError(_UNSAVED_OPERATION)
+        err.raw = _UNSAVED_OPERATION
+        raise err
     print(f"🖼 {job['model']} для {job['email']}: задача {task_id}, {task['model']}, {task['input'].get('aspect_ratio') or task['input'].get('image_size') or '—'}, {task['input'].get('resolution') or '—'}")
     file_url = await _kie_poll(task_id)
     data, mime = await asyncio.to_thread(_kie_download, file_url)
@@ -6223,7 +6264,7 @@ async def _kie_image_job(job: dict):
             return
         except Exception as e:
             raw = getattr(e, "raw", "") or str(e)
-            if attempt == 1 and kie_site.retryable_failure(raw):
+            if attempt == 1 and _UNSAVED_OPERATION not in raw and kie_site.retryable_failure(raw):
                 print(f"⚠️ {job['model']} для {job['email']}: {raw}. Повторяю один раз.")
                 await asyncio.sleep(2)
                 continue
@@ -6282,7 +6323,8 @@ async def _video_worker(job_id: str):
         m = VIDEO_MODELS[job["model"]]
         if m.get("kind") == "audio":
             op_id = await asyncio.to_thread(_bh_create_music, job["prompt"], job.get("quality") or "song")
-            await _remember_provider(job_id, op_id)
+            if not await _remember_provider(job_id, op_id):
+                raise RuntimeError(_UNSAVED_OPERATION)
             print(f"🎵 suno ({job.get('quality')}) для {job['email']}: операция {op_id}")
             urls = await _bh_wait_all(op_id, 8 * 60, 8, job)
             _bh_err_state["streak"] = 0
@@ -6302,7 +6344,8 @@ async def _video_worker(job_id: str):
             audio_url = await asyncio.to_thread(_bh_upload, job["audio"], actype, aname)
             resolution = "720p" if str(job.get("quality") or "").lower() == "720p" else "480p"
             op_id = await asyncio.to_thread(_bh_create_avatar, urls[0], audio_url, job.get("prompt"), resolution)
-            await _remember_provider(job_id, op_id)
+            if not await _remember_provider(job_id, op_id):
+                raise RuntimeError(_UNSAVED_OPERATION)
             print(f"🎙 {job['model']} ({job.get('quality')}, {job.get('duration')} сек) для {job['email']}: операция {op_id}")
             url = await _bh_wait(op_id, 25 * 60, 10, job)
             _bh_err_state["streak"] = 0
@@ -6328,7 +6371,8 @@ async def _video_worker(job_id: str):
                                                     job.get("quality"))
                 else:
                     op_id = await asyncio.to_thread(_bh_create, job["model"], job["prompt"], urls, job.get("aspect"), job.get("duration"))
-                await _remember_provider(job_id, op_id)
+                if not await _remember_provider(job_id, op_id):
+                    raise RuntimeError(_UNSAVED_OPERATION)
                 print(f"🎬 {job['model']}{' (' + mode + ')' if mode else ''} для {job['email']}: операция {op_id}")
                 url = await _bh_wait(op_id, 5 * 60 if is_image else VIDEO_TIMEOUT_SEC, 3 if is_image else 5, job)
                 _bh_err_state["streak"] = 0
@@ -6342,7 +6386,7 @@ async def _video_worker(job_id: str):
                 return
             except Exception as e:
                 last_err = e
-                if mode == "cheap" and "модерац" not in str(e).lower():
+                if mode == "cheap" and "модерац" not in str(e).lower() and _UNSAVED_OPERATION not in str(e).lower():
                     print(f"⚠️ {job['model']} в дешёвом режиме не вышло ({e}), пробую обычный")
                     continue
                 if mode is None and _banana_again(e):
@@ -6735,11 +6779,33 @@ async def video_start(request: Request):
     return {"ok": True, "job_id": job_id, "credits": credit.get("credits", 0), "cost": cost, "seconds": duration}
 
 
+async def _job_from_hold(job_id: str, email: str):
+    """Вернуть завершённую задачу из базы. Чужому id ничего не отдаёт и в память не кладёт."""
+    if not db_ready():
+        return None
+    try:
+        row = await generation_ledger.fetch(db_pool, job_id)
+    except Exception as e:
+        print(f"❌ Не удалось прочитать генерацию {job_id}: {e}")
+        return None
+    if not row or row.get("kind") == "chat" or norm_email(row.get("email")) != norm_email(email):
+        return None
+    if row["status"] == "done":
+        _restore_media_job(row, "done")
+        return _video_jobs.get(job_id)
+    if row["status"] == "refunded":
+        _restore_media_job(row, "error", generation_failure_line(row["kind"], row.get("error") or "не получилось", True))
+        return _video_jobs.get(job_id)
+    return None
+
+
 @app.get("/api/video/status/{job_id}")
 async def video_status(job_id: str, request: Request):
+    email = norm_email(request.query_params.get("email"))
     job = _video_jobs.get(job_id)
-    email = str(request.query_params.get("email") or "").strip()
-    if not job or job["email"] != email:
+    if not job or norm_email(job.get("email")) != email:
+        job = await _job_from_hold(job_id, email)
+    if not job or norm_email(job.get("email")) != email:
         return {"ok": False, "status": "lost", "error": "Задача не найдена. Возможно, сервер перезапускался — если кредиты списались, напишите в поддержку"}
     if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)

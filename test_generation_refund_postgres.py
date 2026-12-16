@@ -48,25 +48,32 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
         main.tg_notify = lambda text: None
         main._active_generations.clear()
         main._delivered_generations.clear()
+        main._delivered_urls.clear()
         main._video_jobs.clear()
         self.kie_status = main._kie_status
         self.bh_status = main._bh_status
         self.create_music = main._bh_create_music
+        self.create_image = main._bh_create_image
+        self.bh_wait = main._bh_wait
 
     async def asyncTearDown(self):
         main._kie_status = self.kie_status
         main._bh_status = self.bh_status
         main._bh_create_music = self.create_music
+        main._bh_create_image = self.create_image
+        main._bh_wait = self.bh_wait
         main.db_pool = None
         main.DB_MIGRATED = False
         main._active_generations.clear()
         main._delivered_generations.clear()
+        main._delivered_urls.clear()
         main._video_jobs.clear()
         await self.con.close()
 
     def restart(self):
         main._active_generations.clear()
         main._delivered_generations.clear()
+        main._delivered_urls.clear()
         main._video_jobs.clear()
 
     async def user(self, email, credits=100):
@@ -167,7 +174,8 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
         await main._video_worker(generation_id)
         job = main._video_jobs[generation_id]
         self.assertEqual(job["status"], "error")
-        self.assertIn("Музыка", job["error"])
+        self.assertIn("Музыка не получилась", job["error"])
+        self.assertNotIn("Музыка не получилось", job["error"])
         self.assertNotIn("Видео", job["error"])
         self.assertIn("Кредиты вернула.", job["error"])
         self.assertNotIn("Кредиты пока не вернулись", job["error"])
@@ -205,7 +213,8 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.balance(email), 70)
         self.assertEqual(await self.refunds(email), 1)
         job = main._video_jobs[expired_id]
-        self.assertIn("Музыка", job["error"])
+        self.assertIn("Музыка не получилась", job["error"])
+        self.assertNotIn("Музыка не получилось", job["error"])
         self.assertNotIn("Видео", job["error"])
 
     async def test_postgres_down_does_not_claim_refund(self):
@@ -240,6 +249,166 @@ class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
         await main._reconcile_generations_safe()
         self.assertEqual(await self.balance(email), 100)
         self.assertEqual(await self.refunds(email), 1)
+
+    async def test_unconfirmed_done_is_retried_and_then_forgotten(self):
+        email = "done@example.invalid"
+        await self.user(email)
+        original = main.generation_ledger.mark_done
+        calls = {"n": 0}
+
+        async def fail_once(pool, hold_id, urls=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("postgres unavailable")
+            return await original(pool, hold_id, urls)
+
+        main.generation_ledger.mark_done = fail_once
+        asked = {"n": 0}
+
+        def status(_op_id):
+            asked["n"] += 1
+            raise AssertionError("поставщика спрашивать не нужно")
+
+        main._bh_status = status
+        try:
+            first = await self.charge(email, 30, "video", "bratukha", "veo-3-1-lite", 900)
+            await main._finish_generation(first, ["https://cdn.example/kept.mp4"])
+            self.assertIn(first, main._delivered_generations)
+            self.assertEqual((await self.hold(first))["status"], "open")
+            self.assertEqual(await self.balance(email), 70)
+            main.generation_ledger.mark_done = original
+            await main.reconcile_paid_generations()
+            self.assertEqual(asked["n"], 0)
+            self.assertEqual((await self.hold(first))["status"], "done")
+            self.assertNotIn(first, main._delivered_generations)
+            self.assertEqual(await self.balance(email), 70)
+            self.assertEqual(await self.refunds(email), 0)
+            for _ in range(3):
+                other = await self.charge(email, 1, "chat", model="flash")
+                await main._finish_generation(other)
+            self.assertEqual(main._delivered_generations, set())
+            self.assertEqual(main._delivered_urls, {})
+            self.assertEqual(await self.balance(email), 67)
+        finally:
+            main.generation_ledger.mark_done = original
+
+    async def test_done_status_survives_second_restart_for_owner_only(self):
+        email = "owner@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 30, "video", "bratukha", "veo-3-1-lite", 900)
+        saved = await main.generation_ledger.mark_done(self.pool, generation_id, ["https://cdn.example/clip.mp4"])
+        self.assertTrue(saved)
+        self.restart()
+        self.restart()
+        stranger = await main.video_status(generation_id, StatusRequest("stranger@example.invalid"))
+        self.assertEqual(stranger["status"], "lost")
+        self.assertNotIn(generation_id, main._video_jobs)
+        self.assertNotIn("cdn.example", str(stranger))
+        missing = await main.video_status("absent-job", StatusRequest(email))
+        self.assertEqual(missing["status"], "lost")
+        owner = await main.video_status(generation_id, StatusRequest("Owner@Example.invalid"))
+        self.assertTrue(owner["ok"])
+        self.assertEqual(owner["status"], "done")
+        self.assertEqual(owner["url"], "https://cdn.example/clip.mp4")
+        self.assertEqual(main._video_jobs[generation_id]["email"], email)
+        self.restart()
+        again = await main.video_status(generation_id, StatusRequest(email))
+        self.assertEqual(again["status"], "done")
+        self.assertEqual(again["url"], "https://cdn.example/clip.mp4")
+        self.assertEqual(await self.balance(email), 70)
+
+    async def test_nano_banana_retry_keeps_the_new_operation(self):
+        email = "banana@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 6, "image", "bratukha", "nano-banana", 300)
+        await main._hold_generation(generation_id)
+        main._video_jobs[generation_id] = {
+            "email": email, "model": "nano-banana", "prompt": "тест", "cost": 6, "balance": 94,
+            "status": "running", "created": 0, "chat": "", "progress": 1, "aspect": "1:1",
+        }
+        created = []
+        waited = []
+
+        def create_image(*_args):
+            op_id = f"op-{len(created) + 1}"
+            created.append(op_id)
+            return op_id
+
+        async def wait(op_id, *_args):
+            waited.append(op_id)
+            if op_id == "op-1":
+                raise RuntimeError("временный сбой")
+            return "https://cdn.example/banana.png"
+
+        main._bh_create_image = create_image
+        main._bh_wait = wait
+        remembered = main.remember_work
+        main.remember_work = lambda *_args, **_kwargs: None
+        try:
+            await main._video_worker(generation_id)
+        finally:
+            main.remember_work = remembered
+        row = await self.hold(generation_id)
+        self.assertEqual(created, ["op-1", "op-2"])
+        self.assertEqual(waited, ["op-1", "op-2"])
+        self.assertEqual(row["provider_ref"], "op-2")
+        self.assertEqual(row["status"], "done")
+        self.assertEqual(main._video_jobs[generation_id]["status"], "done")
+        self.assertEqual(await self.balance(email), 94)
+        self.assertEqual(await self.refunds(email), 0)
+        self.assertNotIn(generation_id, main._delivered_generations)
+
+    async def test_unsaved_operation_is_not_waited(self):
+        email = "unsaved@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 6, "image", "bratukha", "nano-banana", 300)
+        await main._hold_generation(generation_id)
+        main._video_jobs[generation_id] = {
+            "email": email, "model": "nano-banana", "prompt": "тест", "cost": 6, "balance": 94,
+            "status": "running", "created": 0, "chat": "", "progress": 1,
+        }
+        created = []
+        waited = []
+
+        def create_image(*_args):
+            created.append("op-lost")
+            return "op-lost"
+
+        async def wait(*_args):
+            waited.append("waited")
+            return "https://cdn.example/should-not.mp4"
+
+        async def refuse(*_args):
+            return False
+
+        main._bh_create_image = create_image
+        main._bh_wait = wait
+        original = main.generation_ledger.save_ref
+        main.generation_ledger.save_ref = refuse
+        try:
+            await main._video_worker(generation_id)
+        finally:
+            main.generation_ledger.save_ref = original
+        self.assertEqual(created, ["op-lost"])
+        self.assertEqual(waited, [])
+        self.assertIsNone((await self.hold(generation_id))["provider_ref"])
+        self.assertEqual((await self.hold(generation_id))["status"], "refunded")
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual(await self.refunds(email), 1)
+        self.assertIn("Картинка", main._video_jobs[generation_id]["error"])
+
+    async def test_music_error_grammar(self):
+        music = main.generation_failure_line("audio", "очередь переполнена", True)
+        picture = main.generation_failure_line("image", "очередь переполнена", True)
+        self.assertIn("Музыка не получилась", music)
+        self.assertNotIn("Музыка не получилось", music)
+        self.assertIn("Картинка не получилось", picture)
+
+
+class StatusRequest:
+    def __init__(self, email):
+        self.query_params = {"email": email}
+        self.headers = {}
 
 
 if __name__ == "__main__":
