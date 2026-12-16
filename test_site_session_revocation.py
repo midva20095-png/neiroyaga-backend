@@ -158,13 +158,19 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.status_code = status_code
                 self.headers = headers
         self.HTTPError = HTTPError
+        class SessionUnavailable(HTTPError):
+            def __init__(self):
+                super().__init__(503, "down")
+        import contextvars
         self.env = {
             "site_session": site_session, "APP_SECRET": self.secret,
             "SESSION_REVOCATION_ENABLED": True, "REQUIRE_TOKEN": True,
             "_session_registry": self.registry, "HTTPException": HTTPError,
+            "SessionUnavailable": SessionUnavailable,
             "JSONResponse": Result, "Request": object,
             "close_connections": close_connections, "_active_session_sockets": set(),
-            "db_ready": lambda: False,
+            "db_ready": lambda: False, "DATABASE_URL": "",
+            "_paid_generation": contextvars.ContextVar("paid_generation", default=None),
         }
         tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
         names = {"check_token", "is_authorized", "token_subject", "revoke_site_session"}
@@ -203,7 +209,9 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(self.HTTPError) as error:
             await self.env["is_authorized"](self.email, self.token)
         self.assertEqual(error.exception.status_code, 503)
-        self.assertFalse(await self.env["is_authorized"](self.email, self.token, socket=True))
+        with self.assertRaises(self.HTTPError) as socket_error:
+            await self.env["is_authorized"](self.email, self.token, socket=True)
+        self.assertEqual(socket_error.exception.status_code, 503)
 
     async def test_disabled_mode_preserves_signed_legacy_validation(self):
         self.env["SESSION_REVOCATION_ENABLED"] = False
