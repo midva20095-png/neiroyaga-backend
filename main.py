@@ -23,6 +23,7 @@ import kling_job
 import site_giga
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
+import site_ws_auth
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, price_factor as _price_factor, sanitize_prices as _sanitize_prices, scaled_amount as _scaled_amount, visible as _visible_models
 
 load_dotenv()
@@ -3352,10 +3353,27 @@ async def generate(model: str, contents, aspect=None, system=None):
 
 @app.websocket("/ws/{client_email}")
 async def websocket_endpoint(websocket: WebSocket, client_email: str):
-    await websocket.accept()
-    email = client_email.strip()
+    frame_auth = websocket.query_params.get("auth") == "frame"
+    if frame_auth:
+        # Additive website-only transport. No token or email in the URL.
+        if client_email != "session" or set(websocket.query_params.keys()) != {"auth"} or not site_ws_auth.allowed_origin(websocket.headers.get("origin")):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+            email = site_ws_auth.frame_subject(frame, APP_SECRET)
+        except WebSocketDisconnect:
+            return
+        except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
+            email = ""
+        authorized = bool(email)
+    else:
+        await websocket.accept()
+        email = client_email.strip()
+        authorized = is_authorized(email, websocket.query_params.get("token"))
 
-    if not is_authorized(email, websocket.query_params.get("token")):
+    if not authorized:
         await safe_send(websocket, {"type": "text", "credits": 0, "auth": False,
                                     "text": "🔒 Сессия истекла. Войди в аккаунт заново."})
         await websocket.close(code=4401)
