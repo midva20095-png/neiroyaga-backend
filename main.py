@@ -370,6 +370,22 @@ CREATE TABLE IF NOT EXISTS payments (
     credits INTEGER NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS payment_quotes (
+    payment_id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    amount_rub NUMERIC NOT NULL,
+    credits INTEGER NOT NULL CHECK (credits > 0),
+    gift SMALLINT NOT NULL DEFAULT 0,
+    vip SMALLINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS payment_reconcile (
+    payment_id TEXT PRIMARY KEY,
+    email TEXT,
+    amount_rub NUMERIC,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS works (
     id BIGSERIAL PRIMARY KEY,
     email TEXT NOT NULL,
@@ -4038,6 +4054,40 @@ def credits_for_paid(amount, metadata, packages=None):
     return table.get(paid)
 
 
+def payment_grant(amount, metadata, quote):
+    """Кредиты подтверждённого платежа.
+
+    Сохранённый заказ — серверные условия на момент создания. Оплаченная сумма
+    должна с ним совпасть. Без заказа остаётся текущий прайс, а число кредитов
+    из metadata не используется.
+    """
+    try:
+        paid = round(float(amount or 0), 2)
+    except (TypeError, ValueError):
+        return None
+    meta = metadata if isinstance(metadata, dict) else {}
+    if quote:
+        try:
+            quoted = round(float(quote["amount_rub"]), 2)
+            credits = int(quote["credits"])
+            email = str(quote["email"] or "").strip().lower()
+            gift = int(quote["gift"])
+            vip = int(quote["vip"])
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+        meta_email = str(meta.get("email") or "").strip().lower()
+        if paid != quoted or credits <= 0 or not email or gift not in (0, 1) or vip not in (0, 1):
+            return None
+        if meta_email and meta_email != email:
+            return None
+        return {"email": email, "credits": credits, "gift": gift == 1, "vip": vip == 1}
+    credits = credits_for_paid(amount, metadata)
+    email = str(meta.get("email") or "").strip().lower()
+    if not email or not credits or int(credits) <= 0:
+        return None
+    return {"email": email, "credits": int(credits), "gift": str(meta.get("gift")) == "1", "vip": str(meta.get("vip")) == "1"}
+
+
 @app.post("/api/create-payment")
 async def create_payment(request: Request):
     try:
@@ -4060,6 +4110,9 @@ async def create_payment(request: Request):
 
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return {"success": True, "confirmation_url": "https://yookassa.ru"}
+
+    if (DATABASE_URL or db_pool is not None) and not db_ready():
+        return {"success": False, "error": "Сервис временно недоступен"}
 
     payload = {
         "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
@@ -4093,7 +4146,25 @@ async def create_payment(request: Request):
         return {"success": False, "error": "Платёжный сервис не отвечает, попробуйте позже"}
 
     confirmation_url = (res_json.get("confirmation") or {}).get("confirmation_url")
+    payment_id = str(res_json.get("id") or "")
     if confirmation_url:
+        if db_ready():
+            if not payment_id:
+                return {"success": False, "error": "Платёжный сервис не вернул номер заказа"}
+            try:
+                async with db_pool.acquire() as con:
+                    saved = await con.execute(
+                        "INSERT INTO payment_quotes(payment_id, email, amount_rub, credits, gift, vip) "
+                        "VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (payment_id) DO NOTHING",
+                        payment_id, norm_email(email), amount, credits, 1 if is_gift else 0, 1 if is_vip_pack else 0)
+                    if str(saved).endswith(" 0"):
+                        row = await con.fetchrow(
+                            "SELECT email, amount_rub, credits FROM payment_quotes WHERE payment_id=$1", payment_id)
+                        if not row or row["email"] != norm_email(email) or round(float(row["amount_rub"]), 2) != amount or int(row["credits"]) != credits:
+                            return {"success": False, "error": "Не удалось сохранить заказ, попробуйте позже"}
+            except Exception as e:
+                print(f"Ошибка сохранения заказа {payment_id}: {e}")
+                return {"success": False, "error": "Не удалось сохранить заказ, попробуйте позже"}
         return {"success": True, "confirmation_url": confirmation_url}
     print(f"ЮKassa отказала: {res_json}")
     return {"success": False, "error": res_json.get("description", "Ошибка создания платежа")}
@@ -4140,14 +4211,39 @@ async def yookassa_webhook(request: Request):
             return {"status": "ok"}
 
         metadata = payment.get("metadata") or {}
-        email = metadata.get("email")
         amount = (payment.get("amount") or {}).get("value")
-        credits_to_add = credits_for_paid(amount, metadata) or 0
-
-        if not email or credits_to_add <= 0:
-            print(f"⚠️ Платёж {payment_id}: сумма {amount} не совпала с серверной ценой, кредиты не начислены")
-            tg_notify(f"⚠️ Оплата {amount} ₽ без начисления: сумма не из прайса. Платёж {payment_id}")
+        quoted = None
+        if db_ready():
+            try:
+                async with db_pool.acquire() as con:
+                    row = await con.fetchrow(
+                        "SELECT email, amount_rub, credits, gift, vip FROM payment_quotes WHERE payment_id=$1",
+                        payment_id)
+                if row:
+                    quoted = {"email": row["email"], "amount_rub": row["amount_rub"], "credits": row["credits"], "gift": row["gift"], "vip": row["vip"]}
+            except Exception as e:
+                print(f"❌ Не удалось прочитать заказ {payment_id}: {e}")
+                return JSONResponse({"status": "retry"}, status_code=500)
+        grant = payment_grant(amount, metadata, quoted)
+        if grant is None:
+            if not db_ready():
+                print(f"❌ Платёж {payment_id}: базу не прочитать, подтверждение без начисления не отправляю")
+                return JSONResponse({"status": "retry"}, status_code=500)
+            try:
+                async with db_pool.acquire() as con:
+                    await con.execute(
+                        "INSERT INTO payment_reconcile(payment_id, email, amount_rub, reason) "
+                        "VALUES($1,$2,$3,$4) ON CONFLICT (payment_id) DO NOTHING",
+                        payment_id, norm_email(metadata.get("email")) or None, amount,
+                        "сумма не совпала с сохранённым заказом")
+            except Exception as e:
+                print(f"❌ Не удалось сохранить платёж {payment_id} для сверки: {e}")
+                return JSONResponse({"status": "retry"}, status_code=500)
+            print(f"⚠️ Платёж {payment_id}: сумма {amount} не совпала с сохранённым заказом, кредиты не начислены")
+            tg_notify(f"⚠️ Оплата {amount} ₽ без начисления: платёж сохранён для сверки. Платёж {payment_id}")
             return {"status": "ok"}
+        email = grant["email"]
+        credits_to_add = grant["credits"]
 
         if db_ready():
             gift_info = None
@@ -4164,7 +4260,7 @@ async def yookassa_webhook(request: Request):
                             paid = float(amount or 0)
                         except (TypeError, ValueError):
                             paid = 0.0
-                        if str(metadata.get("gift")) == "1" and GIFT_NOMINALS.get(int(paid)) == credits_to_add:
+                        if grant["gift"]:
                             gift_code = await _gift_create(con, norm_email(email), paid, credits_to_add, payment_id)
                             gift_info = (norm_email(email), gift_code, credits_to_add, paid)
                             await _referral_reward(con, norm_email(email), paid, payment_id)
@@ -4183,7 +4279,7 @@ async def yookassa_webhook(request: Request):
                                                              norm_email(email), extra)
                                     await db_log(con, norm_email(email), extra, bal, "promo", f"Бонус +{pb['percent']}% по промокоду {pb['code']}")
                             await _referral_reward(con, norm_email(email), paid, payment_id)
-                            if str(metadata.get("vip")) == "1" and paid >= VIP_PACK_RUB:
+                            if grant["vip"]:
                                 until = await con.fetchval(
                                     "INSERT INTO vip_subs(email, until) VALUES($1, now() + make_interval(days => $2)) "
                                     "ON CONFLICT (email) DO UPDATE SET until = GREATEST(vip_subs.until, now()) + make_interval(days => $2) "
@@ -4205,8 +4301,9 @@ async def yookassa_webhook(request: Request):
             tg_notify(f"💰 Оплата {amount} ₽ от {email}\nНачислено {credits_to_add} кр.")
             return {"status": "ok"}
 
-        if not GOOGLE_SCRIPT_URL:
-            return {"status": "ok"}
+        if DATABASE_URL or db_pool is not None or not GOOGLE_SCRIPT_URL:
+            print(f"❌ Платёж {payment_id}: некуда начислить {credits_to_add} кр., подтверждение не отправляю")
+            return JSONResponse({"status": "retry"}, status_code=500)
 
         res = await script_call({"action": "add", "email": email, "amount": credits_to_add,
                                  "payment_id": payment_id})

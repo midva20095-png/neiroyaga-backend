@@ -42,7 +42,9 @@ class SessionGenerationTests(unittest.TestCase):
 
 class CreditMapTests(unittest.TestCase):
     def setUp(self):
-        self.credits = _load({"credits_for_paid"})["credits_for_paid"]
+        loaded = _load({"credits_for_paid", "payment_grant"})
+        self.credits = loaded["credits_for_paid"]
+        self.grant = loaded["payment_grant"]
 
     def test_amount_not_browser_credits(self):
         self.assertEqual(self.credits(500, {"credits": 999999}), 525)
@@ -52,6 +54,21 @@ class CreditMapTests(unittest.TestCase):
         self.assertIsNone(self.credits(5000, {"gift": "1"}))
         self.assertEqual(self.credits("250.00", None, packages={}), 250)
         self.assertEqual(self.credits(1000, {}, packages={1000.0: 1060}), 1060)
+
+    def test_saved_order_keeps_credits_after_price_change(self):
+        quote = {"email": "buyer@example.invalid", "amount_rub": "500.00", "credits": 525, "gift": 0, "vip": 0}
+        grant = self.grant("500.00", {"email": "Buyer@Example.invalid", "credits": 999999}, quote)
+        self.assertEqual(grant["credits"], 525)
+        self.assertEqual(grant["email"], "buyer@example.invalid")
+        self.assertFalse(grant["gift"])
+        self.assertFalse(grant["vip"])
+        self.assertIsNone(self.grant("1000.00", {"email": "buyer@example.invalid"}, quote))
+        self.assertIsNone(self.grant("500.00", {"email": "other@example.invalid", "credits": 525}, quote))
+        gift = {"email": "buyer@example.invalid", "amount_rub": 500, "credits": 525, "gift": 1, "vip": 0}
+        self.assertTrue(self.grant(500, {"email": "buyer@example.invalid", "credits": 1}, gift)["gift"])
+        self.assertIsNone(self.grant(1, {"email": "buyer@example.invalid", "credits": 999999}, None))
+        current = self.grant(500, {"email": "buyer@example.invalid", "credits": 999999}, None)
+        self.assertEqual(current["credits"], 525)
 
 
 class FilePinTests(unittest.TestCase):
