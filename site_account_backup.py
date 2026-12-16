@@ -16,6 +16,9 @@ MAGIC = b"NYAB1"
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 100000
 QUERY = "SELECT email, credits, password_hash FROM users ORDER BY email LIMIT 100001"
+# Архив не содержит поколение сессии. После восстановления строк это поколение нужно увеличить,
+# иначе токены, отозванные сменой пароля, снова совпадут с поколением 0 из старого архива.
+RESTORE_SESSION_BUMP = "UPDATE users SET session_generation = session_generation + 1"
 
 
 def configuration():
