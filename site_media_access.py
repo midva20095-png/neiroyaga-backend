@@ -62,6 +62,7 @@ async def object_is_published(con, key: str) -> bool:
                LIMIT 1""", key)
         return bool(found)
     if key.startswith("chat/"):
-        found = await con.fetchval("SELECT 1 FROM hall_messages WHERE file_key=$1 LIMIT 1", key)
+        found = await con.fetchval(
+            "SELECT 1 FROM hall_messages WHERE file_key=$1 AND NOT hidden LIMIT 1", key)
         return bool(found)
     return False

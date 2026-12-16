@@ -6,6 +6,7 @@ import base64
 import uuid
 import asyncio
 import hashlib
+import threading
 import datetime as _dt
 import binascii
 import re as _re
@@ -178,7 +179,7 @@ REF_MONTHLY_CAP = 20       # не больше 20 награждённых др�
 REF_FAIL_LIMIT = 10        # попыток ввода неверного кода в сутки
 REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # без похожих символов 0/O, 1/I/L
 if not PAYMENT_PACKAGES:
-    print("⚠️ PAYMENT_PACKAGES не задан: обычный платёж не создаётся. VIP и сертификаты считаются по серверным суммам.")
+    print("⚠️ PAYMENT_PACKAGES не задан: обычный платёж берёт четыре публичные цены. Чужое число кредитов не принимается.")
 else:
     differed = site_payments.package_differences(PAYMENT_PACKAGES)
     if differed:
@@ -224,10 +225,12 @@ async def _account_generation(email: str) -> int:
 
 
 async def token_subject(token: str, *, socket=False) -> str:
-    """Signed subject. Revocation and password generation stay mandatory if the flag is off."""
+    """Подписанная почта. Реестр и поколение пароля проверяются, когда отзыв сессий включён."""
     claims = site_session.claims(token, APP_SECRET)
     if claims is None:
         return ""
+    if not SESSION_REVOCATION_ENABLED:
+        return claims.email
     try:
         if _session_registry is None or not _session_registry.ready:
             raise RuntimeError("Revocation registry unavailable")
@@ -254,8 +257,9 @@ async def _socket_claims_valid(claims):
         return False
 
 
-app.add_middleware(ActiveSocketGuard, active=_active_session_sockets,
-                   verify=_socket_claims_valid)
+if SESSION_REVOCATION_ENABLED:
+    app.add_middleware(ActiveSocketGuard, active=_active_session_sockets,
+                       verify=_socket_claims_valid)
 
 
 def session_user(request: Request, data: dict = None):
@@ -831,8 +835,8 @@ async def _db_auth_on(con, email: str, password: str) -> dict:
 async def _db_auth_create(con, email: str, password: str) -> dict:
     if os.getenv("SITE_REQUIRE_EMAIL_CONFIRM", "0").strip() == "1":
         return {"success": False, "error": "Неверная почта или пароль", "failure": True}
-    if len(str(password)) < 8:
-        return {"success": False, "error": "Для нового аккаунта пароль — не короче 8 символов"}
+    if len(str(password)) < 4:
+        return {"success": False, "error": "Пароль должен быть не короче 4 символов"}
     try:
         async with con.transaction():
             await con.execute(
@@ -2074,8 +2078,8 @@ async def auth_reset(request: Request):
         return {"ok": False, "error": "Неверный запрос"}
     token = str(data.get("token") or "").strip()
     password = str(data.get("password") or "")
-    if len(password) < 8:
-        return {"ok": False, "error": "Пароль — не короче 8 символов"}
+    if len(password) < 6:
+        return {"ok": False, "error": "Пароль — не короче 6 символов"}
     if not token or not db_ready():
         return {"ok": False, "error": "Ссылка недействительна"}
     async with db_pool.acquire() as con:
@@ -3423,8 +3427,8 @@ async def change_password(request: Request):
     if not db_ready():
         return {"ok": False, "error": "Смена пароля появится после переноса базы"}
     old, new = str(data.get("old") or ""), str(data.get("new") or "")
-    if len(new) < 8:
-        return {"ok": False, "error": "Новый пароль — не короче 8 символов"}
+    if len(new) < 6:
+        return {"ok": False, "error": "Новый пароль — не короче 6 символов"}
     async with db_pool.acquire() as con:
         async with con.transaction():
             h = await con.fetchval("SELECT password_hash FROM users WHERE email=$1", email)
@@ -3855,7 +3859,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
 @app.get("/health")
 async def health():
     registry_ready = _session_registry is not None and bool(getattr(_session_registry, "ready", False))
-    if not db_ready() or db_pool is None or not registry_ready:
+    if not db_ready() or db_pool is None or (SESSION_REVOCATION_ENABLED and not registry_ready):
         return JSONResponse({
             "ok": False,
             "database": bool(db_ready()),
@@ -3873,13 +3877,14 @@ async def health():
 async def auth_policy():
     return {
         "emailConfirm": os.getenv("SITE_REQUIRE_EMAIL_CONFIRM", "0").strip() == "1",
-        "minNewPassword": 8,
+        "minNewPassword": 4,
+        "minChangedPassword": 6,
     }
 
 
 @app.post("/api/auth")
 async def authenticate_user(request: Request):
-    if not APP_SECRET or not db_ready() or _session_registry is None or not _session_registry.ready:
+    if not APP_SECRET or not db_ready() or (SESSION_REVOCATION_ENABLED and (_session_registry is None or not _session_registry.ready)):
         raise HTTPException(status_code=503, detail="Авторизация временно недоступна")
     try:
         data = await request.json()
@@ -3922,8 +3927,8 @@ async def auth_register(request: Request):
     email = norm_email(data.get("email"))
     password = str(data.get("password") or "")
     generic = {"ok": True, "message": "Если почта свободна, мы отправили письмо для подтверждения."}
-    if not email or "@" not in email or len(password) < 8:
-        return {"ok": False, "error": "Укажите почту и пароль не короче 8 символов"}
+    if not email or "@" not in email or len(password) < 4:
+        return {"ok": False, "error": "Укажите почту и пароль не короче 4 символов"}
     net = site_auth_guard.client_network(request)
     async with db_pool.acquire() as con:
         if (await site_auth_guard.too_many(con, "signup-email", email)
@@ -6350,7 +6355,7 @@ from urllib.parse import urlparse as _urlparse
 from fastapi.responses import StreamingResponse
 
 FILE_HOSTS = site_file_proxy.FILE_HOSTS
-_file_slots = asyncio.Semaphore(4)
+_file_slots = threading.BoundedSemaphore(4)
 
 
 @app.get("/api/file")
@@ -6363,7 +6368,9 @@ async def download_file(url: str, name: str = "neyroyaga"):
     connection = None
     response = None
     try:
-        await asyncio.wait_for(_file_slots.acquire(), timeout=8)
+        acquired = await asyncio.wait_for(asyncio.to_thread(_file_slots.acquire, True, 8), timeout=9)
+        if not acquired:
+            return JSONResponse({"ok": False, "error": "Файл недоступен"}, status_code=503)
         held = True
         connection, response = await asyncio.to_thread(site_file_proxy.pinned_get, target)
         if 300 <= response.status < 400:

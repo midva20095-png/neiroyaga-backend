@@ -27,10 +27,12 @@ def package_credits(amount, packages, *, gift=False, gift_nominals=None, vip_amo
     if vip_amount is not None and amount == float(vip_amount):
         return int(vip_credits)
     packages = packages or {}
-    if amount not in packages:
-        return None
-    credits = int(packages[amount])
-    return credits if credits > 0 else None
+    if amount in packages:
+        credits = int(packages[amount])
+        return credits if credits > 0 else None
+    if amount in PUBLIC_PACKS:
+        return int(PUBLIC_PACKS[amount])
+    return None
 
 
 def _paid_amount(amount):
@@ -72,11 +74,13 @@ def _agreed_credits(metadata):
 
 def resolve_captured_payment(amount, packages, metadata, *, gift=False, gift_nominals=None,
                              vip_amount=None, vip_credits=None, historical=None):
-    """Credits agreed when the payment was created.
+    """Credits for a captured payment.
 
-    A later change of the live map does not replace a count that still matches
-    the live map or the public price list. Any other captured payment is a
-    dispute: the caller must store it and must not change the balance.
+    A count agreed at checkout is kept when it still matches the live map or
+    the public price list. A stored count that matches neither is ignored:
+    the paid amount is credited at the current server price, then the public
+    price. Only an amount with no server price is a dispute. The caller stores
+    that dispute and does not change the balance.
     """
     paid = _paid_amount(amount)
     agreed = _agreed_credits(metadata)
@@ -102,9 +106,9 @@ def resolve_captured_payment(amount, packages, metadata, *, gift=False, gift_nom
         legitimate.add(past)
     if agreed is not None and agreed in legitimate:
         return CaptureDecision("credit", agreed, "agreed")
-    if agreed is None and current:
+    if current:
         return CaptureDecision("credit", current, "server-map")
-    if agreed is None and past:
+    if past:
         return CaptureDecision("credit", past, "public-price")
     return CaptureDecision("dispute", agreed, "tariff-mismatch")
 

@@ -18,12 +18,12 @@ class AgreedCreditTests(unittest.TestCase):
         missing = site_payments.resolve_captured_payment(500, {500.0: 525}, {})
         self.assertEqual(missing.credits, 525)
 
-    def test_unmatched_paid_amount_is_a_dispute_not_a_dropped_payment(self):
+    def test_known_price_is_credited_when_metadata_is_forged(self):
         forged = site_payments.resolve_captured_payment(500, {500.0: 525}, {"credits": 999999})
-        self.assertEqual(forged.action, "dispute")
-        self.assertEqual(forged.credits, 999999)
+        self.assertEqual((forged.action, forged.credits), ("credit", 525))
         unknown = site_payments.resolve_captured_payment(777, {}, {"credits": 10})
         self.assertEqual(unknown.action, "dispute")
+        self.assertEqual(unknown.credits, 10)
 
 
 class AuditCorrectionTests(unittest.IsolatedAsyncioTestCase):
@@ -102,8 +102,12 @@ class AuditCorrectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query.status_code, 503)
         self.main.db_pool = _SelectPool(fail=False)
         self.main._session_registry = None
+        self.main.SESSION_REVOCATION_ENABLED = False
+        self.assertEqual(await self.main.health(), {"ok": True})
+        self.main.SESSION_REVOCATION_ENABLED = True
         registry = await self.main.health()
         self.assertEqual(registry.status_code, 503)
+        self.main.SESSION_REVOCATION_ENABLED = False
 
     async def test_refund_obligation_is_stored_only_when_the_insert_succeeds(self):
         source = inspect.getsource(self.main.refund_credits)
@@ -139,7 +143,7 @@ class AuditCorrectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_disputed_capture_is_stored_once_and_a_repeat_does_not_credit(self):
         store = _PaymentStore()
         self._payment_ready(store, {500.0: 525})
-        payment = _payment(credits=999999)
+        payment = _payment(credits=10, amount="777.00")
         with patch.object(self.main, "_yookassa_request", return_value=payment):
             first = await self.main.yookassa_webhook(_Event("pay-dispute"))
             self.main.processed_payments.clear()
@@ -206,12 +210,12 @@ class _Event:
         return {"event": "payment.succeeded", "object": {"id": self.payment_id}}
 
 
-def _payment(credits):
+def _payment(credits, amount="500.00"):
     body = {
         "status": "succeeded",
         "paid": True,
         "id": "checked",
-        "amount": {"value": "500.00", "currency": "RUB"},
+        "amount": {"value": amount, "currency": "RUB"},
         "metadata": {"email": "buyer@example.invalid", "credits": credits, "gift": "0", "vip": "0"},
     }
 
