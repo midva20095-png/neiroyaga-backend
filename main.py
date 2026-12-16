@@ -379,6 +379,13 @@ CREATE TABLE IF NOT EXISTS payment_quotes (
     vip SMALLINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS payment_reconcile (
+    payment_id TEXT PRIMARY KEY,
+    email TEXT,
+    amount_rub NUMERIC,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS works (
     id BIGSERIAL PRIMARY KEY,
     email TEXT NOT NULL,
@@ -4104,6 +4111,9 @@ async def create_payment(request: Request):
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return {"success": True, "confirmation_url": "https://yookassa.ru"}
 
+    if (DATABASE_URL or db_pool is not None) and not db_ready():
+        return {"success": False, "error": "Сервис временно недоступен"}
+
     payload = {
         "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
         "capture": True,
@@ -4216,8 +4226,21 @@ async def yookassa_webhook(request: Request):
                 return JSONResponse({"status": "retry"}, status_code=500)
         grant = payment_grant(amount, metadata, quoted)
         if grant is None:
+            if not db_ready():
+                print(f"❌ Платёж {payment_id}: базу не прочитать, подтверждение без начисления не отправляю")
+                return JSONResponse({"status": "retry"}, status_code=500)
+            try:
+                async with db_pool.acquire() as con:
+                    await con.execute(
+                        "INSERT INTO payment_reconcile(payment_id, email, amount_rub, reason) "
+                        "VALUES($1,$2,$3,$4) ON CONFLICT (payment_id) DO NOTHING",
+                        payment_id, norm_email(metadata.get("email")) or None, amount,
+                        "сумма не совпала с сохранённым заказом")
+            except Exception as e:
+                print(f"❌ Не удалось сохранить платёж {payment_id} для сверки: {e}")
+                return JSONResponse({"status": "retry"}, status_code=500)
             print(f"⚠️ Платёж {payment_id}: сумма {amount} не совпала с сохранённым заказом, кредиты не начислены")
-            tg_notify(f"⚠️ Оплата {amount} ₽ без начисления: нет сохранённого заказа на эту сумму. Платёж {payment_id}")
+            tg_notify(f"⚠️ Оплата {amount} ₽ без начисления: платёж сохранён для сверки. Платёж {payment_id}")
             return {"status": "ok"}
         email = grant["email"]
         credits_to_add = grant["credits"]
@@ -4278,8 +4301,9 @@ async def yookassa_webhook(request: Request):
             tg_notify(f"💰 Оплата {amount} ₽ от {email}\nНачислено {credits_to_add} кр.")
             return {"status": "ok"}
 
-        if not GOOGLE_SCRIPT_URL:
-            return {"status": "ok"}
+        if DATABASE_URL or db_pool is not None or not GOOGLE_SCRIPT_URL:
+            print(f"❌ Платёж {payment_id}: некуда начислить {credits_to_add} кр., подтверждение не отправляю")
+            return JSONResponse({"status": "retry"}, status_code=500)
 
         res = await script_call({"action": "add", "email": email, "amount": credits_to_add,
                                  "payment_id": payment_id})
