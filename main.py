@@ -3385,7 +3385,8 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
     await safe_send(websocket, {
         "type": "text",
         "credits": balance,
-        "text": "🧚‍♀️ Приветствую в НейроЯге!"
+        "text": "🧚‍♀️ Приветствую в НейроЯге!",
+        **({"auth": True} if frame_auth else {})
     })
 
     try:
