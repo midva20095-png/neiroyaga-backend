@@ -27,14 +27,17 @@ class PaymentMapTests(unittest.TestCase):
 
 
 class CapturedPaymentTests(unittest.TestCase):
-    def test_live_map_wins_and_known_public_price_survives_a_removed_package(self):
+    def test_agreed_credits_survive_a_later_tariff_and_a_mismatch_is_a_dispute(self):
         public = {250.0: 250, 500.0: 525, 1000.0: 1060, 2500.0: 2750}
-        self.assertEqual(site_payments.credits_for_captured_payment(
-            500, public, {"credits": 999999}), 525)
-        self.assertEqual(site_payments.credits_for_captured_payment(
-            500, {}, {"credits": 525}), 525)
-        self.assertIsNone(site_payments.credits_for_captured_payment(
-            500, {}, {"credits": 999999}))
+        changed = site_payments.resolve_captured_payment(500, {500.0: 400}, {"credits": 525})
+        self.assertEqual(changed.action, "credit")
+        self.assertEqual(changed.credits, 525)
+        forged = site_payments.resolve_captured_payment(500, public, {"credits": 999999})
+        self.assertEqual(forged.action, "dispute")
+        self.assertEqual(forged.credits, 999999)
+        self.assertIsNone(site_payments.credits_for_captured_payment(500, public, {"credits": 999999}))
+        self.assertEqual(site_payments.credits_for_captured_payment(500, {}, {"credits": 525}), 525)
+        self.assertIsNone(site_payments.credits_for_captured_payment(500, {}, {"credits": 999999}))
         self.assertEqual(site_payments.package_differences(public), [])
         self.assertEqual(site_payments.package_differences({}), [250.0, 500.0, 1000.0, 2500.0])
 

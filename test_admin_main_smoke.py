@@ -39,8 +39,9 @@ class MainSmoke(unittest.TestCase):
             for method in getattr(route,"methods",set()) & {"GET","POST","PUT","PATCH","DELETE"}:
                 self.assertEqual(self.client.request(method,path).status_code,401,(method,path))
 
-    def test_public_health_unchanged(self):
-        self.assertEqual(self.client.get("/health").status_code,200)
+    def test_health_reports_database_outage(self):
+        self.assertEqual(self.client.get("/health").status_code,503)
+        self.assertEqual(self.client.get("/health").json()["database"], False)
 
     def test_admin_page_not_cached(self):
         self.assertEqual(self.client.get("/admin").headers.get("cache-control"),"no-store")

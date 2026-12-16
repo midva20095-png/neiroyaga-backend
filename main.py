@@ -312,6 +312,21 @@ CREATE TABLE IF NOT EXISTS payments (
     credits INTEGER NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS payment_disputes (
+    payment_id TEXT PRIMARY KEY,
+    email TEXT NOT NULL DEFAULT '',
+    amount_rub NUMERIC,
+    agreed_credits INTEGER,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS credit_refunds_due (
+    id BIGSERIAL PRIMARY KEY,
+    email TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    category TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS works (
     id BIGSERIAL PRIMARY KEY,
     email TEXT NOT NULL,
@@ -729,6 +744,7 @@ async def db_startup():
                 _session_registry = None
                 print("Session revocation registry unavailable")
         asyncio.create_task(_works_cleanup_loop())
+        asyncio.create_task(_safe_replay_refunds())
         if TG_BOT_TOKEN and TG_ADMIN_CHAT:
             asyncio.create_task(_tg_poll_loop())
         print("✅ База данных подключена" + (" — пользователи в базе" if DB_MIGRATED else
@@ -748,6 +764,7 @@ async def _session_cleanup_loop(registry):
             if db_pool is not None:
                 async with db_pool.acquire() as con:
                     await site_auth_guard.purge_expired(con)
+            await replay_due_refunds()
         except Exception:
             print("Session revocation cleanup unavailable")
 
@@ -784,24 +801,48 @@ async def db_log(con, email, delta, balance, kind, note="", category=None):
                       "VALUES($1,$2,$3,$4,$5,$6)", email, delta, balance, kind, (note or "")[:200], category)
 
 
-async def db_auth(email: str, password: str) -> dict:
+async def db_auth(email: str, password: str, con=None) -> dict:
+    """Check the password on one connection and return the generation locked with it."""
     email = norm_email(email)
-    async with db_pool.acquire() as con:
-        row = await con.fetchrow("SELECT password_hash, credits FROM users WHERE email=$1", email)
-        if row is None:
-            if os.getenv("SITE_REQUIRE_EMAIL_CONFIRM", "0").strip() == "1":
+    if con is None:
+        async with db_pool.acquire() as owned:
+            return await _db_auth_on(owned, email, password)
+    return await _db_auth_on(con, email, password)
+
+
+async def _db_auth_on(con, email: str, password: str) -> dict:
+    row = await con.fetchrow(
+        "SELECT password_hash, credits, session_generation FROM users WHERE email=$1", email)
+    if row is None:
+        return await _db_auth_create(con, email, password)
+    if not check_password(password, row["password_hash"]):
+        return {"success": False, "error": "Неверная почта или пароль", "failure": True}
+    async with con.transaction():
+        locked = await con.fetchrow(
+            "SELECT password_hash, credits, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
+        if locked is None or locked["password_hash"] != row["password_hash"]:
+            if locked is None or not check_password(password, locked["password_hash"]):
                 return {"success": False, "error": "Неверная почта или пароль", "failure": True}
-            if len(str(password)) < 8:
-                return {"success": False, "error": "Для нового аккаунта пароль — не короче 8 символов"}
-            await con.execute("INSERT INTO users(email, password_hash, last_login) VALUES($1, $2, now())",
-                              email, hash_password(password))
-            print("🆕 Новый пользователь")
-            tg_notify("🆕 Новый клиент зарегистрирован")
-            return {"success": True, "credits": 0, "new": True}
-        if not check_password(password, row["password_hash"]):
-            return {"success": False, "error": "Неверная почта или пароль", "failure": True}
         await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
-        return {"success": True, "credits": row["credits"]}
+        return {"success": True, "credits": locked["credits"],
+                "generation": int(locked["session_generation"] or 0)}
+
+
+async def _db_auth_create(con, email: str, password: str) -> dict:
+    if os.getenv("SITE_REQUIRE_EMAIL_CONFIRM", "0").strip() == "1":
+        return {"success": False, "error": "Неверная почта или пароль", "failure": True}
+    if len(str(password)) < 8:
+        return {"success": False, "error": "Для нового аккаунта пароль — не короче 8 символов"}
+    try:
+        async with con.transaction():
+            await con.execute(
+                "INSERT INTO users(email, password_hash, last_login) VALUES($1, $2, now())",
+                email, hash_password(password))
+    except asyncpg.UniqueViolationError:
+        return await _db_auth_on(con, email, password)
+    print("🆕 Новый пользователь")
+    tg_notify("🆕 Новый клиент зарегистрирован")
+    return {"success": True, "credits": 0, "new": True, "generation": 0}
 
 
 async def db_deduct(email: str, cost: int, note: str = "", category: str = None) -> dict:
@@ -3418,6 +3459,54 @@ async def check_and_deduct_credits(email: str, cost: int, note: str = "", catego
     return {"success": False, "credits": 0, "error": True}
 
 
+async def _record_refund_due(email: str, amount: int, category: str = None) -> bool:
+    if not db_ready() or amount <= 0:
+        return False
+    try:
+        async with db_pool.acquire() as con:
+            await con.execute(
+                "INSERT INTO credit_refunds_due(email, amount, category) VALUES($1,$2,$3)",
+                norm_email(email), int(amount), category)
+        return True
+    except Exception as e:
+        print(f"❌ База: обязательство возврата {amount} кр. не записано: {e}")
+        return False
+
+
+async def replay_due_refunds() -> int:
+    """Apply refunds that were stored after a failed credit update. One connection, no nested acquire."""
+    if not db_ready():
+        return 0
+    done = 0
+    async with db_pool.acquire() as con:
+        rows = await con.fetch(
+            "SELECT id, email, amount, category FROM credit_refunds_due ORDER BY id LIMIT 50")
+        for row in rows:
+            async with con.transaction():
+                locked = await con.fetchrow(
+                    "SELECT id, email, amount, category FROM credit_refunds_due WHERE id=$1 FOR UPDATE",
+                    row["id"])
+                if locked is None:
+                    continue
+                bal = await con.fetchval(
+                    "UPDATE users SET credits=credits+$2 WHERE email=$1 RETURNING credits",
+                    locked["email"], int(locked["amount"]))
+                if bal is None:
+                    continue
+                await db_log(con, locked["email"], int(locked["amount"]), bal, "refund",
+                             "Возврат за неудачную генерацию", locked["category"])
+                await con.execute("DELETE FROM credit_refunds_due WHERE id=$1", locked["id"])
+                done += 1
+    return done
+
+
+async def _safe_replay_refunds():
+    try:
+        await replay_due_refunds()
+    except Exception as e:
+        print(f"❌ Повтор незавершённых возвратов не выполнен: {e}")
+
+
 async def refund_credits(email: str, amount: int, balance_before: int, category: str = None) -> int:
     """Возвращает кредиты за неудачный запрос. Отдаёт новый баланс для показа."""
     if amount <= 0:
@@ -3425,11 +3514,19 @@ async def refund_credits(email: str, amount: int, balance_before: int, category:
     if db_ready():
         try:
             bal = await db_add(email, amount, "refund", "Возврат за неудачную генерацию", category)
-            return bal if bal is not None else balance_before
+            if bal is None:
+                print(f"❌ База: возврат {amount} кр. не выполнен, пользователь не найден")
+                return balance_before
+            return bal
         except Exception as e:
-            print(f"❌ База: возврат {amount} кр. не выполнен — обязательство сохранено, верните вручную: {e}")
+            saved = await _record_refund_due(email, amount, category)
+            if saved:
+                print(f"❌ База: возврат {amount} кр. не выполнен, обязательство записано для повторной попытки: {e}")
+                asyncio.create_task(_safe_replay_refunds())
+            else:
+                print(f"❌ База: возврат {amount} кр. не выполнен, обязательство не записано: {e}")
             return balance_before
-    print(f"❌ Возврат {amount} кр. не выполнен: база недоступна. Обязательство сохранено, верните вручную")
+    print(f"❌ Возврат {amount} кр. не выполнен: база недоступна. Обязательство не записано")
     return balance_before
 
 
@@ -3757,8 +3854,18 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
 
 @app.get("/health")
 async def health():
-    if db_ready() and (_session_registry is None or not _session_registry.ready):
-        return JSONResponse({"ok": False, "session_revocation": "unavailable"}, status_code=503)
+    registry_ready = _session_registry is not None and bool(getattr(_session_registry, "ready", False))
+    if not db_ready() or db_pool is None or not registry_ready:
+        return JSONResponse({
+            "ok": False,
+            "database": bool(db_ready()),
+            "session_revocation": "ready" if registry_ready else "unavailable",
+        }, status_code=503)
+    try:
+        async with db_pool.acquire() as con:
+            await con.fetchval("SELECT 1")
+    except Exception:
+        return JSONResponse({"ok": False, "database": False, "session_revocation": "ready"}, status_code=503)
     return {"ok": True}
 
 
@@ -3788,11 +3895,10 @@ async def authenticate_user(request: Request):
             if (await site_auth_guard.too_many(con, "login-email", email)
                     or await site_auth_guard.too_many(con, "login-net", net)):
                 return {"success": False, "error": "Слишком много неверных попыток. Подождите 15 минут или восстановите пароль"}
-            result = await db_auth(email, password)
+            result = await db_auth(email, password, con)
             if result.get("success"):
                 await site_auth_guard.clear_subject(con, "login-email", email)
-                generation = await con.fetchval("SELECT session_generation FROM users WHERE email=$1", email)
-                result["token"] = make_token(email, int(generation or 0))
+                result["token"] = make_token(email, int(result["generation"]))
                 result["email"] = email
             elif result.get("failure"):
                 await site_auth_guard.record(con, "login-email", email)
@@ -4024,12 +4130,31 @@ async def yookassa_webhook(request: Request):
             paid_now = round(float(amount_obj.get("value") or 0), 2)
         except (TypeError, ValueError):
             paid_now = 0.0
-        credits_to_add = site_payments.credits_for_captured_payment(
+        decision = site_payments.resolve_captured_payment(
             paid_now, PAYMENT_PACKAGES, metadata, gift=str(metadata.get("gift")) == "1",
             gift_nominals=GIFT_NOMINALS, vip_amount=VIP_PACK_RUB, vip_credits=VIP_PACK_CREDITS)
-        if not email or credits_to_add is None:
-            print(f"⚠️ Платёж {payment_id}: сумма не совпала с пакетами, баланс не изменён")
+        if not email or decision.action != "credit":
+            if not db_ready():
+                print(f"❌ Платёж {payment_id}: спорную оплату некуда записать, база недоступна")
+                return JSONResponse({"status": "retry"}, status_code=500)
+            reason = decision.reason if email else "missing-email"
+            try:
+                async with db_pool.acquire() as con:
+                    credited = await con.fetchval("SELECT 1 FROM payments WHERE payment_id=$1", payment_id)
+                    if credited:
+                        processed_payments.add(payment_id)
+                        return {"status": "ok"}
+                    await con.execute(
+                        "INSERT INTO payment_disputes(payment_id, email, amount_rub, agreed_credits, reason) "
+                        "VALUES($1,$2,$3,$4,$5) ON CONFLICT (payment_id) DO NOTHING",
+                        payment_id, norm_email(email) if email else "", paid_now, decision.credits, reason)
+            except Exception as e:
+                print(f"❌ Платёж {payment_id}: спорная оплата не записана: {e}")
+                return JSONResponse({"status": "retry"}, status_code=500)
+            processed_payments.add(payment_id)
+            print(f"⚠️ Платёж {payment_id}: оплата записана как спорная, баланс не изменён ({reason})")
             return {"status": "ok"}
+        credits_to_add = decision.credits
 
         if db_ready():
             amount = (payment.get("amount") or {}).get("value")

@@ -1,8 +1,15 @@
 """Server-side payment amounts. Browser-supplied credit counts are not a source of truth."""
+from typing import NamedTuple
 
 # Prices shown by the studio and cabinet. A captured payment of one of these
 # amounts keeps these credits even if the live map no longer lists it.
 PUBLIC_PACKS = {250.0: 250, 500.0: 525, 1000.0: 1060, 2500.0: 2750}
+
+
+class CaptureDecision(NamedTuple):
+    action: str
+    credits: int | None
+    reason: str
 
 
 def package_credits(amount, packages, *, gift=False, gift_nominals=None, vip_amount=None, vip_credits=None):
@@ -26,25 +33,91 @@ def package_credits(amount, packages, *, gift=False, gift_nominals=None, vip_amo
     return credits if credits > 0 else None
 
 
-def credits_for_captured_payment(amount, packages, metadata, *, gift=False, gift_nominals=None,
-                                 vip_amount=None, vip_credits=None, historical=None):
-    """Current server map wins. A missing amount can still match a known public price."""
-    current = package_credits(
-        amount, packages, gift=gift, gift_nominals=gift_nominals,
-        vip_amount=vip_amount, vip_credits=vip_credits)
-    if current is not None:
-        return current
-    if gift:
-        return None
+def _paid_amount(amount):
     try:
         paid = round(float(amount), 2)
-        claimed = int((metadata or {}).get("credits"))
     except (TypeError, ValueError):
         return None
-    expected = (PUBLIC_PACKS if historical is None else historical).get(paid)
-    if expected is None or claimed != int(expected):
+    return paid if paid > 0 else None
+
+
+def _lookup_credits(mapping, paid):
+    if not mapping or paid is None:
         return None
-    return int(expected)
+    if paid in mapping:
+        value = mapping[paid]
+    else:
+        value = None
+        for key, item in mapping.items():
+            try:
+                if round(float(key), 2) == paid:
+                    value = item
+                    break
+            except (TypeError, ValueError):
+                continue
+    try:
+        credits = int(value)
+    except (TypeError, ValueError):
+        return None
+    return credits if credits > 0 else None
+
+
+def _agreed_credits(metadata):
+    try:
+        credits = int((metadata or {}).get("credits"))
+    except (TypeError, ValueError):
+        return None
+    return credits if credits > 0 else None
+
+
+def resolve_captured_payment(amount, packages, metadata, *, gift=False, gift_nominals=None,
+                             vip_amount=None, vip_credits=None, historical=None):
+    """Credits agreed when the payment was created.
+
+    A later change of the live map does not replace a count that still matches
+    the live map or the public price list. Any other captured payment is a
+    dispute: the caller must store it and must not change the balance.
+    """
+    paid = _paid_amount(amount)
+    agreed = _agreed_credits(metadata)
+    if paid is None:
+        return CaptureDecision("dispute", agreed, "amount")
+    if gift:
+        nominals = gift_nominals or {}
+        nominal = nominals.get(int(paid)) if int(paid) == paid else None
+        if nominal and (agreed is None or agreed == int(nominal)):
+            return CaptureDecision("credit", int(nominal), "gift")
+        return CaptureDecision("dispute", agreed, "gift-mismatch")
+    if vip_amount is not None and paid == float(vip_amount):
+        expected = _lookup_credits({float(vip_amount): vip_credits}, paid)
+        if expected and (agreed is None or agreed == expected):
+            return CaptureDecision("credit", expected, "vip")
+        return CaptureDecision("dispute", agreed, "vip-mismatch")
+    legitimate = set()
+    current = _lookup_credits(packages, paid)
+    past = _lookup_credits(PUBLIC_PACKS if historical is None else historical, paid)
+    if current:
+        legitimate.add(current)
+    if past:
+        legitimate.add(past)
+    if agreed is not None and agreed in legitimate:
+        return CaptureDecision("credit", agreed, "agreed")
+    if agreed is None and current:
+        return CaptureDecision("credit", current, "server-map")
+    if agreed is None and past:
+        return CaptureDecision("credit", past, "public-price")
+    return CaptureDecision("dispute", agreed, "tariff-mismatch")
+
+
+def credits_for_captured_payment(amount, packages, metadata, *, gift=False, gift_nominals=None,
+                                 vip_amount=None, vip_credits=None, historical=None):
+    """Credit count for a captured payment, or None when it must be recorded as a dispute."""
+    decision = resolve_captured_payment(
+        amount, packages, metadata, gift=gift, gift_nominals=gift_nominals,
+        vip_amount=vip_amount, vip_credits=vip_credits, historical=historical)
+    if decision.action != "credit":
+        return None
+    return decision.credits
 
 
 def package_differences(packages, public=None):
