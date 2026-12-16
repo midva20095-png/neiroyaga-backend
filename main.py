@@ -5,6 +5,7 @@ import hmac
 import base64
 import uuid
 import asyncio
+import contextvars
 import hashlib
 import datetime as _dt
 import binascii
@@ -28,7 +29,7 @@ from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as
 import site_session
 import site_ws_auth
 from site_session_revocation import RevocationRegistry
-from site_socket_guard import ActiveSocketGuard, bind_socket, close_connections
+from site_socket_guard import SCOPE_KEY, ActiveSocketGuard, bind_socket, close_connections
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, price_factor as _price_factor, sanitize_prices as _sanitize_prices, scaled_amount as _scaled_amount, visible as _visible_models
 
 load_dotenv()
@@ -118,6 +119,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+SESSION_DOWN = "Сервис временно недоступен. Повторите попытку."
+_paid_generation = contextvars.ContextVar("paid_generation", default=None)
+
+
+class SessionUnavailable(HTTPException):
+    """База или реестр сессий не ответили. Это не отзыв пропуска."""
+
+    def __init__(self):
+        super().__init__(status_code=503, detail=SESSION_DOWN)
+
+
+@app.exception_handler(SessionUnavailable)
+async def session_unavailable(_request, _exc):
+    return JSONResponse(
+        {"ok": False, "success": False, "error": SESSION_DOWN, "detail": SESSION_DOWN},
+        status_code=503,
+    )
+
 try:
     from support_http import router as support_extra_router
     app.include_router(support_extra_router)
@@ -173,8 +192,11 @@ async def issue_login_token(email: str) -> str:
     email = norm_email(email)
     generation = 0
     if db_ready():
-        generation = int(await db_pool.fetchval(
-            "SELECT session_generation FROM users WHERE email=$1", email) or 0)
+        async with db_pool.acquire() as con:
+            async with con.transaction():
+                generation = int(await con.fetchval(
+                    "SELECT session_generation FROM users WHERE email=$1 FOR UPDATE", email) or 0)
+                return site_session.issue(email, APP_SECRET, TOKEN_TTL, generation=generation)
     return site_session.issue(email, APP_SECRET, TOKEN_TTL, generation=generation)
 
 
@@ -184,11 +206,35 @@ async def bump_session_generation(con, email: str):
 
 
 async def drop_user_sockets(email: str):
+    """Закрывает сокеты этого пользователя. Уже оплаченная генерация дописывается и только потом сокет закрывается."""
     email = norm_email(email)
-    targets = [c for c in tuple(_active_session_sockets)
-               if getattr(c, "claims", None) is not None and c.claims.email == email and not c.closed]
-    if targets:
-        await asyncio.gather(*(c.close() for c in targets), return_exceptions=True)
+    close_now = []
+    for connection in tuple(_active_session_sockets):
+        claims = getattr(connection, "claims", None)
+        if claims is None or claims.email != email or connection.closed:
+            continue
+        if getattr(connection, "busy", False):
+            connection.drop_when_idle = True
+        else:
+            close_now.append(connection)
+    if close_now:
+        await asyncio.gather(*(connection.close() for connection in close_now), return_exceptions=True)
+
+
+def hold_socket(websocket: WebSocket) -> None:
+    connection = websocket.scope.get(SCOPE_KEY) if getattr(websocket, "scope", None) else None
+    if connection is not None:
+        connection.busy = True
+
+
+def release_socket(websocket: WebSocket) -> None:
+    connection = websocket.scope.get(SCOPE_KEY) if getattr(websocket, "scope", None) else None
+    if connection is None:
+        return
+    connection.busy = False
+    if getattr(connection, "drop_when_idle", False) and not connection.closed:
+        connection.drop_when_idle = False
+        asyncio.get_running_loop().create_task(connection.close())
 
 
 async def check_token(email: str, token: str, *, socket=False) -> bool:
@@ -212,36 +258,41 @@ def token_from_request(request: Request, body: dict = None):
 
 
 async def token_subject(token: str, *, socket=False) -> str:
-    """Signed subject with authoritative revocation when explicitly enabled."""
+    """Поколение сессии проверяется всегда. Недоступность базы — не отзыв пропуска."""
     claims = site_session.claims(token, APP_SECRET)
     if claims is None:
         return ""
-    if db_ready():
+    if DATABASE_URL:
+        if not db_ready():
+            raise SessionUnavailable()
         try:
             current = await db_pool.fetchval(
                 "SELECT session_generation FROM users WHERE email=$1", claims.email)
+        except SessionUnavailable:
+            raise
         except Exception:
-            return ""
+            raise SessionUnavailable() from None
         if current is None or int(current) != int(claims.generation):
             return ""
     elif claims.generation:
         return ""
-    if not SESSION_REVOCATION_ENABLED:
-        return claims.email
-    try:
-        if _session_registry is None or not _session_registry.ready:
-            raise RuntimeError("Revocation registry unavailable")
-        if await _session_registry.is_revoked_authoritative(claims):
-            return ""
-        return claims.email
-    except Exception:
-        if socket:
-            return ""
-        raise HTTPException(status_code=503, detail="Проверка сессии временно недоступна") from None
-
+    if SESSION_REVOCATION_ENABLED:
+        try:
+            if _session_registry is None or not _session_registry.ready:
+                raise SessionUnavailable()
+            if await _session_registry.is_revoked_authoritative(claims):
+                return ""
+        except SessionUnavailable:
+            raise
+        except Exception:
+            raise SessionUnavailable() from None
+    _paid_generation.set(int(claims.generation))
+    return claims.email
 
 
 async def _socket_claims_valid(claims):
+    if not SESSION_REVOCATION_ENABLED:
+        return True
     try:
         return bool(_session_registry is not None and _session_registry.ready
                     and not await _session_registry.is_revoked_authoritative(claims))
@@ -249,9 +300,8 @@ async def _socket_claims_valid(claims):
         return False
 
 
-if SESSION_REVOCATION_ENABLED:
-    app.add_middleware(ActiveSocketGuard, active=_active_session_sockets,
-                       verify=_socket_claims_valid)
+app.add_middleware(ActiveSocketGuard, active=_active_session_sockets,
+                   verify=_socket_claims_valid)
 
 
 def session_user(request: Request, data: dict = None):
@@ -791,16 +841,24 @@ async def db_auth(email: str, password: str) -> dict:
 
 async def db_deduct(email: str, cost: int, note: str = "", category: str = None) -> dict:
     email = norm_email(email)
+    expected = _paid_generation.get()
     async with db_pool.acquire() as con:
         if cost <= 0:
             bal = await con.fetchval("SELECT credits FROM users WHERE email=$1", email)
             return {"success": bal is not None, "credits": bal or 0, "error": False}
         async with con.transaction():
-            bal = await con.fetchval("UPDATE users SET credits=credits-$2 WHERE email=$1 AND credits>=$2 "
-                                     "RETURNING credits", email, int(cost))
-            if bal is None:
-                cur = await con.fetchval("SELECT credits FROM users WHERE email=$1", email)
-                return {"success": False, "credits": cur or 0, "error": False}
+            # Тот же ряд, что и смена пароля: поколение и списание читаются одной блокировкой.
+            row = await con.fetchrow(
+                "SELECT session_generation, credits FROM users WHERE email=$1 FOR UPDATE", email)
+            if row is None:
+                return {"success": False, "credits": 0, "error": False}
+            credits = int(row["credits"] or 0)
+            if expected is not None and int(row["session_generation"]) != int(expected):
+                return {"success": False, "credits": credits, "error": False, "revoked": True}
+            if credits < int(cost):
+                return {"success": False, "credits": credits, "error": False}
+            bal = await con.fetchval(
+                "UPDATE users SET credits=credits-$2 WHERE email=$1 RETURNING credits", email, int(cost))
             await db_log(con, email, -int(cost), bal, "spend", note, category)
             return {"success": True, "credits": bal, "error": False}
 
@@ -1367,6 +1425,8 @@ async def storage_subscribe(request: Request):
     if left + days > SUB_MAX_AHEAD_DAYS:
         return {"ok": False, "error": f"Хранилище уже оплачено ещё на {int(left)} дн. Оплатить можно не дальше чем на 3 месяца вперёд — продлите ближе к окончанию"}
     credit = await check_and_deduct_credits(email, price, "Хранилище: " + ("1 месяц" if days == 30 else "3 месяца"), "storage")
+    if credit.get("revoked"):
+        return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
     if not credit.get("success"):
         return {"ok": False, "error": f"Не хватает кредитов: нужно {price} кр.", "credits": credit.get("credits", 0)}
     async with db_pool.acquire() as con:
@@ -1708,6 +1768,10 @@ async def support_ws(websocket: WebSocket, client_id: str):
             acc_email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
+        except SessionUnavailable:
+            await websocket.send_text(SESSION_DOWN)
+            await websocket.close(code=1013)
+            return
         except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
             acc_email = ""
         if not acc_email or not hmac.compare_digest(client_id, support_acc_id(acc_email)):
@@ -1723,6 +1787,10 @@ async def support_ws(websocket: WebSocket, client_id: str):
                 acc_email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
+        except SessionUnavailable:
+            await websocket.send_text(SESSION_DOWN)
+            await websocket.close(code=1013)
+            return
         except (asyncio.TimeoutError, KeyError, RuntimeError):
             await websocket.close(code=1008)
             return
@@ -1732,19 +1800,30 @@ async def support_ws(websocket: WebSocket, client_id: str):
         site_account = True
     elif client_id.startswith("acc_"):
         acc_email = norm_email(websocket.query_params.get("email", ""))
-        if not (acc_email and await is_authorized(acc_email, session_token, socket=True)
-                and hmac.compare_digest(client_id, support_acc_id(acc_email))):
+        try:
+            allowed = bool(acc_email and await is_authorized(acc_email, session_token, socket=True)
+                           and hmac.compare_digest(client_id, support_acc_id(acc_email)))
+        except SessionUnavailable:
+            await websocket.close(code=1013)
+            return
+        if not allowed:
             await websocket.close(code=1008)
             return
     if not site_account and not cabinet_frame:
         await websocket.accept()
-    if SESSION_REVOCATION_ENABLED and acc_email:
-        if not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
-            await websocket.close(code=4401)
-            return
+    if acc_email and not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
+        await websocket.close(code=4401)
+        return
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
-    if acc_email and (cabinet_frame or site_account or await token_subject(session_token, socket=True) == acc_email) and db_ready():
+    try:
+        session_still_valid = bool(acc_email) and (
+            cabinet_frame or site_account or await token_subject(session_token, socket=True) == acc_email)
+    except SessionUnavailable:
+        await websocket.send_text(SESSION_DOWN)
+        await websocket.close(code=1013)
+        return
+    if session_still_valid and db_ready():
         try:
             await asyncio.wait_for(_admin_operator.remember_account(client_id, acc_email), timeout=1.0)
         except Exception:
@@ -1780,9 +1859,15 @@ async def support_ws(websocket: WebSocket, client_id: str):
     try:
         while True:
             data = await websocket.receive_text()
-            if SESSION_REVOCATION_ENABLED and acc_email and not await check_token(acc_email, session_token, socket=True):
-                await websocket.close(code=4401)
-                return
+            if acc_email:
+                try:
+                    live = await check_token(acc_email, session_token, socket=True)
+                except SessionUnavailable:
+                    await websocket.send_text(SESSION_DOWN)
+                    continue
+                if not live:
+                    await websocket.close(code=4401)
+                    return
             if data.startswith("SYSTEM_OP_"):
                 # Protocol traffic has its own small connection-local budget.
                 c = support_conns.get(client_id)
@@ -3574,6 +3659,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
             email = await token_subject(session_token, socket=True)
         except WebSocketDisconnect:
             return
+        except SessionUnavailable:
+            await safe_send(websocket, {"type": "text", "credits": 0, "unavailable": True, "text": SESSION_DOWN})
+            await websocket.close(code=1013)
+            return
         except (asyncio.TimeoutError, KeyError, RuntimeError, TypeError):
             email = ""
         authorized = bool(email)
@@ -3587,10 +3676,9 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
         await websocket.close(code=4401)
         return
 
-    if SESSION_REVOCATION_ENABLED:
-        if not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
-            await websocket.close(code=4401)
-            return
+    if not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
+        await websocket.close(code=4401)
+        return
     print(f"Клиент {email} успешно подключился!")
     init_result = await check_and_deduct_credits(email, 0)
     balance = init_result.get("credits", 0)  # последний известный баланс, чтобы фронт не показал пустоту
@@ -3604,181 +3692,202 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
     try:
         while True:
             raw_message = await websocket.receive_text()
-            if SESSION_REVOCATION_ENABLED and not await check_token(email, session_token, socket=True):
-                await websocket.close(code=4401)
-                return
-
-            prompt, model_key, file_obj, history_list, biz_tool_id, aspect = raw_message, 'flash', None, [], None, None
-            file_objs = []
+            hold_socket(websocket)
             try:
-                data = json.loads(raw_message)
-                if isinstance(data, dict):
-                    prompt = data.get('prompt', '')
-                    model_key = data.get('modelKey', 'flash')
-                    file_obj = data.get('file')
-                    history_list = data.get('history', [])
-                    biz_tool_id = data.get('biz_tool_id')
-                    aspect = clean_aspect(data.get('aspect'))
-                    raw_files = data.get('files') if isinstance(data.get('files'), list) else []
-                    file_objs = [f for f in raw_files if isinstance(f, dict) and f.get('data')][:6]
-            except json.JSONDecodeError:
-                pass
-            if not file_objs and isinstance(file_obj, dict) and file_obj.get('data'):
-                file_objs = [file_obj]
+                try:
+                    live = await check_token(email, session_token, socket=True)
+                except SessionUnavailable:
+                    await safe_send(websocket, {"type": "text", "credits": balance, "unavailable": True, "text": SESSION_DOWN})
+                    continue
+                if not live:
+                    await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
+                                                "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
+                    await websocket.close(code=4401)
+                    return
 
-            prompt = prompt.strip() if isinstance(prompt, str) else str(prompt or '').strip()
-            if model_key in site_giga_ids():
-                balance = await _giga_chat(websocket, email, model_key, prompt, history_list, file_objs, balance)
-                continue
-            if model_key == "kie-haiku":
-                await safe_send(websocket, {"type": "text", "credits": balance,
-                                            "text": "Эта модель выключена. Кредиты не списаны."})
-                continue
-            if model_key in KIE_CHAT_MODELS:
-                if not site_model_on(model_key):
+                prompt, model_key, file_obj, history_list, biz_tool_id, aspect = raw_message, 'flash', None, [], None, None
+                file_objs = []
+                try:
+                    data = json.loads(raw_message)
+                    if isinstance(data, dict):
+                        prompt = data.get('prompt', '')
+                        model_key = data.get('modelKey', 'flash')
+                        file_obj = data.get('file')
+                        history_list = data.get('history', [])
+                        biz_tool_id = data.get('biz_tool_id')
+                        aspect = clean_aspect(data.get('aspect'))
+                        raw_files = data.get('files') if isinstance(data.get('files'), list) else []
+                        file_objs = [f for f in raw_files if isinstance(f, dict) and f.get('data')][:6]
+                except json.JSONDecodeError:
+                    pass
+                if not file_objs and isinstance(file_obj, dict) and file_obj.get('data'):
+                    file_objs = [file_obj]
+
+                prompt = prompt.strip() if isinstance(prompt, str) else str(prompt or '').strip()
+                if model_key in site_giga_ids():
+                    balance = await _giga_chat(websocket, email, model_key, prompt, history_list, file_objs, balance)
+                    continue
+                if model_key == "kie-haiku":
                     await safe_send(websocket, {"type": "text", "credits": balance,
                                                 "text": "Эта модель выключена. Кредиты не списаны."})
                     continue
-                if file_objs:
+                if model_key in KIE_CHAT_MODELS:
+                    if not site_model_on(model_key):
+                        await safe_send(websocket, {"type": "text", "credits": balance,
+                                                    "text": "Эта модель выключена. Кредиты не списаны."})
+                        continue
+                    if file_objs:
+                        await safe_send(websocket, {"type": "text", "credits": balance,
+                                                    "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
+                        continue
+                    if not prompt:
+                        await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
+                        continue
+                    if not KIE_API_KEY:
+                        await safe_send(websocket, {"type": "text", "credits": balance,
+                                                    "text": "Эта модель пока не подключена. Кредиты не списаны."})
+                        continue
+                    spec = KIE_CHAT_MODELS[model_key]
+                    required_credits = _saved_price(model_key, spec["credits"])
+                    credit_result = await check_and_deduct_credits(email, required_credits, spec["name"], "chat")
+                    current_balance = credit_result.get("credits", 0)
+                    if not credit_result.get("error"):
+                        balance = current_balance
+                    if credit_result.get("revoked"):
+                        await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
+                                                    "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
+                        await websocket.close(code=4401)
+                        return
+                    if not credit_result.get("success"):
+                        if credit_result.get("error"):
+                            text = "Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуйте ещё раз через минуту."
+                        else:
+                            text = (f"Недостаточно кредитов. Нужно {required_credits}, на балансе {current_balance}.")
+                        await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
+                        continue
+                    try:
+                        answer = await asyncio.to_thread(_kie_chat_call, spec, prompt, history_list)
+                        await safe_send(websocket, {"type": "text", "credits": current_balance, "text": answer})
+                    except Exception as e:
+                        print(f"Ошибка Kie {model_key}: {getattr(e, 'raw', '') or e}")
+                        new_balance = await refund_credits(email, required_credits, current_balance, "chat")
+                        balance = new_balance
+                        await safe_send(websocket, {"type": "text", "credits": new_balance,
+                                                    "text": f"{kie_site.for_chat(getattr(e, 'raw', '') or e)} Кредиты вернула."})
+                    continue
+                if model_key not in MODEL_MAPPING:
+                    model_key = 'flash'
+                if not biz_tool_id and not site_model_on(model_key):
                     await safe_send(websocket, {"type": "text", "credits": balance,
-                                                "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
+                                                "text": "Эта модель выключена. Кредиты не списаны."})
                     continue
-                if not prompt:
-                    await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
+
+                # Файлы разбираем ДО списания, чтобы не брать кредиты за битый файл
+                file_parts = []
+                bad_file = None
+                for fo in file_objs:
+                    try:
+                        file_bytes, mime = decode_file(fo)
+                        file_parts.append({"inline_data": {"mime_type": mime, "data": file_bytes}})
+                    except ValueError as e:
+                        bad_file = str(e)
+                        break
+                if bad_file:
+                    await safe_send(websocket, {"type": "text", "credits": balance, "text": f"📎 {bad_file}"})
                     continue
-                if not KIE_API_KEY:
+
+                if not prompt and not file_parts:
                     await safe_send(websocket, {"type": "text", "credits": balance,
-                                                "text": "Эта модель пока не подключена. Кредиты не списаны."})
+                                                "text": "✍️ Напиши вопрос или прикрепи файл."})
                     continue
-                spec = KIE_CHAT_MODELS[model_key]
-                required_credits = _saved_price(model_key, spec["credits"])
-                credit_result = await check_and_deduct_credits(email, required_credits, spec["name"], "chat")
+
+                if biz_tool_id:
+                    required_credits, model_key = BIZ_TOOL_COST, 'pro'
+                else:
+                    required_credits = _saved_price(model_key, CREDIT_COSTS.get(model_key, 1))
+                resolved_model = MODEL_MAPPING[model_key]
+
+                credit_result = await check_and_deduct_credits(
+                    email, required_credits,
+                    "Бизнес-инструмент" if biz_tool_id else ({"flash": "Чат Flash", "flash_25": "Чат Flash", "pro": "Чат Pro",
+                                                               "nanobanana": "Картинка", "nanobanana_pro": "Картинка Pro"}
+                                                              .get(model_key, "Чат")),
+                    "image" if (not biz_tool_id and "nano" in model_key) else "chat")
                 current_balance = credit_result.get("credits", 0)
                 if not credit_result.get("error"):
                     balance = current_balance
+
+                if credit_result.get("revoked"):
+                    await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
+                                                "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
+                    await websocket.close(code=4401)
+                    return
                 if not credit_result.get("success"):
                     if credit_result.get("error"):
-                        text = "Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуйте ещё раз через минуту."
+                        text = "⏳ Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуй ещё раз через минуту."
                     else:
-                        text = (f"Недостаточно кредитов. Нужно {required_credits}, на балансе {current_balance}.")
+                        text = (f"💎 Недостаточно кредитов! Требуется: {required_credits} кр., "
+                                f"а на балансе: {current_balance} кр. Нажми кнопку «Пополнить» выше.")
                     await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
                     continue
+
+                if model_key in IMAGE_MODELS:
+                    await safe_send(websocket, {
+                        "type": "text", "credits": current_balance,
+                        "text": "🎨 НейроЯга ушла в чащу за волшебными красками... Картинка создается, подождите пару секунд!"
+                    })
+
                 try:
-                    answer = await asyncio.to_thread(_kie_chat_call, spec, prompt, history_list)
-                    await safe_send(websocket, {"type": "text", "credits": current_balance, "text": answer})
+                    contents = build_history(history_list)
+                    current_parts = []
+                    current_parts.extend(file_parts)
+                    is_image = model_key in IMAGE_MODELS
+                    use_aspect = aspect if is_image else None
+                    current_parts.append({"text": with_aspect_hint(prompt or "Что изображено на этом файле?", use_aspect)})
+                    contents.append({"role": "user", "parts": current_parts})
+
+                    response = await generate(
+                        resolved_model, contents, use_aspect,
+                        BIZ_SYSTEM if biz_tool_id else SYSTEM_INSTRUCTION)
+                    text_output, image_data, mime_type = parse_response(response)
+
+                    if image_data:
+                        try:
+                            remember_work(email, "image", (prompt or "Картинка")[:120], MODEL_TITLES.get(model_key, "Картинка"),
+                                          data=base64.b64decode(image_data), mime=mime_type,
+                                          origin="prompt",
+                                          prompt=None if biz_tool_id else prompt,
+                                          model_key=None if biz_tool_id else model_key)
+                        except Exception:
+                            pass
+                        payload = {
+                            "type": "image", "data": image_data, "mimeType": mime_type, "credits": current_balance,
+                            "text": text_output or f"🎨 Твой шедевр готов! (-{required_credits} кр.)"
+                        }
+                    elif text_output:
+                        payload = {"type": "text", "credits": current_balance, "text": text_output}
+                    else:
+                        # Модель ничего не вернула (например, сработал фильтр) — возвращаем кредиты
+                        new_balance = await refund_credits(email, required_credits, current_balance,
+                                                        "image" if (not biz_tool_id and "nano" in model_key) else "chat")
+                        balance = new_balance
+                        payload = {"type": "text", "credits": new_balance,
+                                   "text": "🌫 Туман скрыл ответ. Кредиты вернула, попробуй переформулировать запрос."}
+
+                    await safe_send(websocket, payload)
+
                 except Exception as e:
-                    print(f"Ошибка Kie {model_key}: {getattr(e, 'raw', '') or e}")
-                    new_balance = await refund_credits(email, required_credits, current_balance, "chat")
-                    balance = new_balance
-                    await safe_send(websocket, {"type": "text", "credits": new_balance,
-                                                "text": f"{kie_site.for_chat(getattr(e, 'raw', '') or e)} Кредиты вернула."})
-                continue
-            if model_key not in MODEL_MAPPING:
-                model_key = 'flash'
-            if not biz_tool_id and not site_model_on(model_key):
-                await safe_send(websocket, {"type": "text", "credits": balance,
-                                            "text": "Эта модель выключена. Кредиты не списаны."})
-                continue
-
-            # Файлы разбираем ДО списания, чтобы не брать кредиты за битый файл
-            file_parts = []
-            bad_file = None
-            for fo in file_objs:
-                try:
-                    file_bytes, mime = decode_file(fo)
-                    file_parts.append({"inline_data": {"mime_type": mime, "data": file_bytes}})
-                except ValueError as e:
-                    bad_file = str(e)
-                    break
-            if bad_file:
-                await safe_send(websocket, {"type": "text", "credits": balance, "text": f"📎 {bad_file}"})
-                continue
-
-            if not prompt and not file_parts:
-                await safe_send(websocket, {"type": "text", "credits": balance,
-                                            "text": "✍️ Напиши вопрос или прикрепи файл."})
-                continue
-
-            if biz_tool_id:
-                required_credits, model_key = BIZ_TOOL_COST, 'pro'
-            else:
-                required_credits = _saved_price(model_key, CREDIT_COSTS.get(model_key, 1))
-            resolved_model = MODEL_MAPPING[model_key]
-
-            credit_result = await check_and_deduct_credits(
-                email, required_credits,
-                "Бизнес-инструмент" if biz_tool_id else ({"flash": "Чат Flash", "flash_25": "Чат Flash", "pro": "Чат Pro",
-                                                           "nanobanana": "Картинка", "nanobanana_pro": "Картинка Pro"}
-                                                          .get(model_key, "Чат")),
-                "image" if (not biz_tool_id and "nano" in model_key) else "chat")
-            current_balance = credit_result.get("credits", 0)
-            if not credit_result.get("error"):
-                balance = current_balance
-
-            if not credit_result.get("success"):
-                if credit_result.get("error"):
-                    text = "⏳ Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуй ещё раз через минуту."
-                else:
-                    text = (f"💎 Недостаточно кредитов! Требуется: {required_credits} кр., "
-                            f"а на балансе: {current_balance} кр. Нажми кнопку «Пополнить» выше.")
-                await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
-                continue
-
-            if model_key in IMAGE_MODELS:
-                await safe_send(websocket, {
-                    "type": "text", "credits": current_balance,
-                    "text": "🎨 НейроЯга ушла в чащу за волшебными красками... Картинка создается, подождите пару секунд!"
-                })
-
-            try:
-                contents = build_history(history_list)
-                current_parts = []
-                current_parts.extend(file_parts)
-                is_image = model_key in IMAGE_MODELS
-                use_aspect = aspect if is_image else None
-                current_parts.append({"text": with_aspect_hint(prompt or "Что изображено на этом файле?", use_aspect)})
-                contents.append({"role": "user", "parts": current_parts})
-
-                response = await generate(
-                    resolved_model, contents, use_aspect,
-                    BIZ_SYSTEM if biz_tool_id else SYSTEM_INSTRUCTION)
-                text_output, image_data, mime_type = parse_response(response)
-
-                if image_data:
-                    try:
-                        remember_work(email, "image", (prompt or "Картинка")[:120], MODEL_TITLES.get(model_key, "Картинка"),
-                                      data=base64.b64decode(image_data), mime=mime_type,
-                                      origin="prompt",
-                                      prompt=None if biz_tool_id else prompt,
-                                      model_key=None if biz_tool_id else model_key)
-                    except Exception:
-                        pass
-                    payload = {
-                        "type": "image", "data": image_data, "mimeType": mime_type, "credits": current_balance,
-                        "text": text_output or f"🎨 Твой шедевр готов! (-{required_credits} кр.)"
-                    }
-                elif text_output:
-                    payload = {"type": "text", "credits": current_balance, "text": text_output}
-                else:
-                    # Модель ничего не вернула (например, сработал фильтр) — возвращаем кредиты
+                    print(f"Ошибка при запросе к модели {resolved_model}: {e}")
                     new_balance = await refund_credits(email, required_credits, current_balance,
-                                                    "image" if (not biz_tool_id and "nano" in model_key) else "chat")
+                                                        "image" if (not biz_tool_id and "nano" in model_key) else "chat")
                     balance = new_balance
-                    payload = {"type": "text", "credits": new_balance,
-                               "text": "🌫 Туман скрыл ответ. Кредиты вернула, попробуй переформулировать запрос."}
+                    await safe_send(websocket, {
+                        "type": "text", "credits": new_balance,
+                        "text": "🌫 Ох, туман помешал ответу. Кредиты вернула, попробуй ещё раз чуть позже."
+                    })
 
-                await safe_send(websocket, payload)
-
-            except Exception as e:
-                print(f"Ошибка при запросе к модели {resolved_model}: {e}")
-                new_balance = await refund_credits(email, required_credits, current_balance,
-                                                    "image" if (not biz_tool_id and "nano" in model_key) else "chat")
-                balance = new_balance
-                await safe_send(websocket, {
-                    "type": "text", "credits": new_balance,
-                    "text": "🌫 Ох, туман помешал ответу. Кредиты вернула, попробуй ещё раз чуть позже."
-                })
-
+            finally:
+                release_socket(websocket)
     except WebSocketDisconnect:
         print(f"Клиент {email} отключился.")
     except Exception as e:
@@ -4598,6 +4707,8 @@ async def run_template(request: Request):
             price = template["price"]
             credit = await check_and_deduct_credits(email, price, f"Шаблон «{template.get('title', template['id'])}»", "template")
             balance = credit.get("credits", 0)
+            if credit.get("revoked"):
+                return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
             if not credit.get("success"):
                 if credit.get("error"):
                     return {"ok": False, "error": "Сервер кредитов не отвечает. Кредиты не списаны, попробуйте через минуту"}
@@ -4647,6 +4758,8 @@ async def run_template(request: Request):
         credit = await check_and_deduct_credits(email, price, f"Шаблон «{template.get('title', template['id'])}»"
                                                 + (" (Эконом)" if eco else ""), "template")
         balance = credit.get("credits", 0)
+        if credit.get("revoked"):
+            return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
         if not credit.get("success"):
             if credit.get("error"):
                 return {"ok": False, "error": "Сервер кредитов не отвечает. Кредиты не списаны, попробуйте через минуту"}
@@ -5648,6 +5761,11 @@ async def _giga_chat(websocket, email, model_key, prompt, history_list, file_obj
         if not credit_result.get("success"):
             if taken:
                 await _giga_give(email, model_key)
+            if credit_result.get("revoked"):
+                await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
+                                            "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
+                await websocket.close(code=4401)
+                return balance
             if credit_result.get("error"):
                 text = "Не удалось связаться с сервером кредитов. Кредиты не списаны, попробуйте ещё раз через минуту."
                 current = balance
@@ -6190,6 +6308,8 @@ async def video_start(request: Request):
     cost = _video_cost(slug, duration, quality)
     credit = await check_and_deduct_credits(email, cost, VIDEO_MODELS[slug]["name"] + (f", {duration} сек" if duration else ""),
                                             {"image": "image", "audio": "audio"}.get(kind, "video"))
+    if credit.get("revoked"):
+        return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
     if not credit.get("success"):
         if credit.get("error"):
             return {"ok": False, "error": "Сервер кредитов не отвечает. Кредиты не списаны"}
@@ -6230,6 +6350,12 @@ from urllib.parse import urlparse as _urlparse
 from fastapi.responses import StreamingResponse
 
 FILE_HOSTS = ("bratuha.ru", "selstorage.ru", "aiquickdraw.com", "kie.ai", "redpandaai.co")
+FILE_CONNECT_TIMEOUT = 20
+FILE_READ_TIMEOUT = 20
+FILE_TOTAL_TIMEOUT = 600
+FILE_HEADER_LIMIT = 8192
+FILE_CHUNK_LINE_LIMIT = 256
+FILE_STREAM_CHUNK = 65536
 
 
 class _FileDenied(Exception):
@@ -6259,15 +6385,21 @@ def _public_ip(host: str, port: int) -> str:
     return chosen
 
 
-def _read_http_head(ssock):
+def _file_recv(ssock, size: int, deadline: float) -> bytes:
+    if time.monotonic() > deadline:
+        raise TimeoutError("download deadline")
+    return ssock.recv(size)
+
+
+def _read_http_head(ssock, deadline: float):
     data = b""
     while b"\r\n\r\n" not in data:
-        part = ssock.recv(4096)
+        part = _file_recv(ssock, 4096, deadline)
         if not part:
             break
         data += part
-        if len(data) > 65536:
-            raise _FileDenied()
+        if len(data) > FILE_HEADER_LIMIT:
+            raise OSError("response headers too large")
     if b"\r\n\r\n" not in data:
         raise OSError("no response headers")
     head, rest = data.split(b"\r\n\r\n", 1)
@@ -6295,50 +6427,84 @@ def _open_pinned_file(url: str):
     if not path.startswith("/") or any(ch in path for ch in "\r\n "):
         raise _FileDenied()
     ip = _public_ip(host, port)
-    raw = socket.create_connection((ip, port), timeout=20)
+    deadline = time.monotonic() + FILE_TOTAL_TIMEOUT
+    raw = socket.create_connection((ip, port), timeout=FILE_CONNECT_TIMEOUT)
+    ssock = None
     try:
+        raw.settimeout(FILE_READ_TIMEOUT)
         ssock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        ssock.settimeout(FILE_READ_TIMEOUT)
         ssock.sendall(
             f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NeyroYaga\r\nAccept: */*\r\nConnection: close\r\n\r\n".encode("ascii", "ignore"))
-        status, headers, rest = _read_http_head(ssock)
-        return status, headers, rest, ssock
+        status, headers, rest = _read_http_head(ssock, deadline)
+        return status, headers, rest, ssock, deadline
     except Exception:
-        raw.close()
+        if ssock is not None:
+            try:
+                ssock.close()
+            except Exception:
+                pass
+        else:
+            raw.close()
         raise
 
 
-def _file_chunks(ssock, rest: bytes, headers: dict):
+def _file_chunks(ssock, rest: bytes, headers: dict, deadline: float):
     try:
         if "chunked" in headers.get("transfer-encoding", "").lower():
             buf = rest
             while True:
                 while b"\r\n" not in buf:
-                    part = ssock.recv(65536)
+                    if len(buf) > FILE_CHUNK_LINE_LIMIT:
+                        raise OSError("chunk line too long")
+                    room = FILE_CHUNK_LINE_LIMIT + 2 - len(buf)
+                    part = _file_recv(ssock, max(1, room), deadline)
                     if not part:
-                        return
-                    buf += part
+                        raise OSError("incomplete download")
+                    buf += part[:max(1, room)]
                 line, buf = buf.split(b"\r\n", 1)
-                size = int(line.split(b";", 1)[0] or b"0", 16)
-                if size <= 0:
+                if len(line) > FILE_CHUNK_LINE_LIMIT:
+                    raise OSError("chunk line too long")
+                try:
+                    size = int((line.split(b";", 1)[0].strip() or b"0"), 16)
+                except ValueError:
+                    raise OSError("bad chunk size") from None
+                if size < 0:
+                    raise OSError("bad chunk size")
+                if size == 0:
                     return
-                while len(buf) < size + 2:
-                    part = ssock.recv(65536)
+                need = size
+                while need:
+                    if not buf:
+                        part = _file_recv(ssock, min(FILE_STREAM_CHUNK, need), deadline)
+                        if not part:
+                            raise OSError("incomplete download")
+                        buf = part
+                    take = min(len(buf), need, FILE_STREAM_CHUNK)
+                    piece, buf = buf[:take], buf[take:]
+                    need -= take
+                    yield piece
+                while len(buf) < 2:
+                    part = _file_recv(ssock, 2, deadline)
                     if not part:
-                        return
+                        raise OSError("incomplete download")
                     buf += part
-                yield buf[:size]
-                buf = buf[size + 2:]
+                if buf[:2] != b"\r\n":
+                    raise OSError("bad chunk ending")
+                buf = buf[2:]
             return
         length = int(headers["content-length"]) if str(headers.get("content-length", "")).isdigit() else None
         pending = rest
         sent = 0
         while True:
             if pending:
-                piece = pending
-                pending = b""
+                take = min(len(pending), FILE_STREAM_CHUNK)
+                piece, pending = pending[:take], pending[take:]
             else:
-                piece = ssock.recv(65536)
+                piece = _file_recv(ssock, FILE_STREAM_CHUNK, deadline)
                 if not piece:
+                    if length is not None and sent < length:
+                        raise OSError("incomplete download")
                     break
             if length is not None and sent + len(piece) > length:
                 piece = piece[:length - sent]
@@ -6357,7 +6523,7 @@ def _file_chunks(ssock, rest: bytes, headers: dict):
 @app.get("/api/file")
 async def download_file(url: str, name: str = "neyroyaga"):
     try:
-        status, headers, rest, ssock = await asyncio.to_thread(_open_pinned_file, url)
+        status, headers, rest, ssock, deadline = await asyncio.to_thread(_open_pinned_file, url)
     except _FileDenied:
         return JSONResponse({"ok": False, "error": "Этот файл нельзя скачать"}, status_code=403)
     except Exception:
@@ -6378,7 +6544,7 @@ async def download_file(url: str, name: str = "neyroyaga"):
     out = {"Content-Disposition": f'attachment; filename="{safe}"', "Cache-Control": "private, no-store"}
     if str(headers.get("content-length", "")).isdigit():
         out["Content-Length"] = headers["content-length"]
-    return StreamingResponse(_file_chunks(ssock, rest, headers),
+    return StreamingResponse(_file_chunks(ssock, rest, headers, deadline),
                              media_type=headers.get("content-type", "application/octet-stream"), headers=out)
 
 

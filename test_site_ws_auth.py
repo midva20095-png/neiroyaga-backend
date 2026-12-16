@@ -91,10 +91,14 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
         async def subject(token, *, socket=False):
             return site_ws_auth.site_session.subject(token, "fixture-secret")
 
+        class SessionUnavailable(Exception):
+            pass
         env = {"SESSION_REVOCATION_ENABLED": False, "WebSocket": FakeSocket, "asyncio": asyncio, "site_ws_auth": site_ws_auth,
                "APP_SECRET": "fixture-secret", "WebSocketDisconnect": FakeDisconnect,
                "check_and_deduct_credits": credits, "safe_send": send,
-               "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None}
+               "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None,
+               "SessionUnavailable": SessionUnavailable, "SESSION_DOWN": "down",
+               "bind_socket": lambda websocket, claims: True, "site_session": site_ws_auth.site_session}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), "actual_handshake", "exec"), env)
         self.handshake = env["websocket_endpoint"]
 
@@ -165,6 +169,8 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
             return site_ws_auth.site_session.subject(t, "fixture-secret")
         async def authorized(email, token, *, socket=False):
             return await subject(token) == email
+        class SessionUnavailable(Exception):
+            pass
         env = {"SESSION_REVOCATION_ENABLED": False, "WebSocket": FakeSocket, "asyncio": asyncio, "hmac": hmac,
                "SUPPORT_ID_RE": re.compile(r"^(user|acc)_[a-z0-9]{4,24}$"),
                "site_ws_auth": site_ws_auth, "APP_SECRET": "fixture-secret",
@@ -173,7 +179,9 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
                "is_authorized": authorized,
                "support_acc_id": lambda email: self.cabinet if email == self.email else "acc_" + "c"*20,
                "support_site_acc_id": lambda email: self.site if email == self.email else "acc_s" + "d"*20,
-               "support_conns": self.connections, "db_ready": lambda: False}
+               "support_conns": self.connections, "db_ready": lambda: False,
+               "SessionUnavailable": SessionUnavailable, "SESSION_DOWN": "down",
+               "bind_socket": lambda websocket, claims: True, "site_session": site_ws_auth.site_session}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), "actual_support_handshake", "exec"), env)
         self.handshake = env["support_ws"]
 
