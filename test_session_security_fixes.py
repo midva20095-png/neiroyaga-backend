@@ -226,6 +226,9 @@ class _Bytes:
         self.payload = payload
         self.closed = False
 
+    def settimeout(self, value):
+        self.timeout = value
+
     def recv(self, size):
         part = self.payload[:size]
         self.payload = self.payload[size:]
@@ -301,6 +304,150 @@ class FileStreamTests(unittest.TestCase):
         self.assertTrue(next(generator))
         generator.close()
         self.assertTrue(stream.closed)
+
+
+class LoginGenerationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        names = {"db_auth", "attach_login_token", "hash_password", "check_password", "norm_email"}
+        selected = _load(names)
+        env = {
+            "site_session": site_session, "APP_SECRET": "fixture-secret", "TOKEN_TTL": 3600,
+            "asyncio": asyncio, "print": lambda *args: None, "tg_notify": lambda *args: None,
+        }
+        import hashlib
+        import hmac
+        import secrets
+        env.update({"hashlib": hashlib, "hmac": hmac, "_secrets": secrets})
+        exec(compile(ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[])), "login_gen", "exec"), env)
+        self.env = env
+        self.auth = env["db_auth"]
+        self.attach = env["attach_login_token"]
+        self.hash_password = env["hash_password"]
+        self.email = "fixture@example.invalid"
+
+    def _pool(self, password_hash, generation):
+        row = {
+            "password_hash": password_hash, "credits": 10, "session_generation": generation,
+            "lock": asyncio.Lock(), "entered": asyncio.Event(), "changer_waiting": asyncio.Event(),
+            "reads": 0, "holding": False,
+        }
+
+        class Conn:
+            def __init__(self):
+                self.query = ""
+
+            def transaction(self):
+                return self
+
+            def acquire(self):
+                return self
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                if row["holding"]:
+                    row["lock"].release()
+                    row["holding"] = False
+                return False
+
+            async def fetchrow(self, query, email):
+                self.query = query
+                row["reads"] += 1
+                if "FOR UPDATE" in query:
+                    await row["lock"].acquire()
+                    row["holding"] = True
+                row["entered"].set()
+                await row["changer_waiting"].wait()
+                return {"password_hash": row["password_hash"], "credits": row["credits"],
+                        "session_generation": row["session_generation"]}
+
+            async def fetchval(self, query, email):
+                row["reads"] += 1
+                return row["session_generation"]
+
+            async def execute(self, *args):
+                return None
+
+        row["conn"] = Conn()
+        return row
+
+    async def test_old_password_keeps_the_generation_seen_with_that_password(self):
+        row = self._pool(self.hash_password("old-pass"), 4)
+        self.env["db_pool"] = row["conn"]
+
+        async def changer():
+            await row["entered"].wait()
+            if row["lock"].locked():
+                row["changer_waiting"].set()
+                async with row["lock"]:
+                    row["password_hash"] = self.hash_password("new-pass")
+                    row["session_generation"] = 5
+            else:
+                async with row["lock"]:
+                    row["password_hash"] = self.hash_password("new-pass")
+                    row["session_generation"] = 5
+                row["changer_waiting"].set()
+
+        auth_task = asyncio.create_task(self.auth(self.email, "old-pass"))
+        await asyncio.gather(auth_task, changer())
+        result = auth_task.result()
+        self.assertTrue(result["success"])
+        self.assertEqual(result["generation"], 4)
+        self.assertIn("FOR UPDATE", row["conn"].query)
+        reads = row["reads"]
+        row["session_generation"] = 5
+        issued = await self.attach(self.email, result)
+        self.assertEqual(row["reads"], reads)
+        self.assertNotIn("generation", issued)
+        claims = site_session.claims(issued["token"], "fixture-secret")
+        self.assertEqual(claims.generation, 4)
+        self.assertNotEqual(claims.generation, row["session_generation"])
+
+    async def test_old_password_fails_after_the_new_hash_is_committed(self):
+        row = self._pool(self.hash_password("new-pass"), 5)
+        self.env["db_pool"] = row["conn"]
+        row["changer_waiting"].set()
+        result = await self.auth(self.email, "old-pass")
+        self.assertFalse(result["success"])
+        self.assertNotIn("generation", result)
+        self.assertNotIn("token", result)
+
+
+class DeadlineTests(unittest.TestCase):
+    def setUp(self):
+        selected = _load({"_file_recv"})
+        module = ast.Module(body=[], type_ignores=[])
+        tree = ast.parse(Path(__file__).with_name("main.py").read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("FILE_"):
+                module.body.append(node)
+        module.body.extend(selected)
+        env = {"time": time, "TimeoutError": TimeoutError}
+        exec(compile(ast.fix_missing_locations(module), "deadline", "exec"), env)
+        self.recv = env["_file_recv"]
+        self.read_timeout = env["FILE_READ_TIMEOUT"]
+
+    def test_read_timeout_cannot_run_past_the_total_deadline(self):
+        class Sock:
+            def __init__(self):
+                self.timeout = None
+
+            def settimeout(self, value):
+                self.timeout = value
+
+            def recv(self, size):
+                if self.timeout is None or self.timeout > 1:
+                    raise AssertionError("read can outlive the deadline")
+                raise TimeoutError("bounded")
+
+        sock = Sock()
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            self.recv(sock, 100, started + 0.05)
+        self.assertGreater(sock.timeout, 0)
+        self.assertLessEqual(sock.timeout, 0.05)
+        self.assertLess(sock.timeout, self.read_timeout)
 
 
 if __name__ == "__main__":

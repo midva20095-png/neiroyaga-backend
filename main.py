@@ -200,6 +200,18 @@ async def issue_login_token(email: str) -> str:
     return site_session.issue(email, APP_SECRET, TOKEN_TTL, generation=generation)
 
 
+async def attach_login_token(email: str, result: dict) -> dict:
+    """Пропуск берёт поколение, уже прочитанное вместе с паролем. Повторное чтение открыло бы гонку."""
+    generation = result.pop("generation", None)
+    if result.get("success") and APP_SECRET:
+        if generation is None:
+            result["token"] = await issue_login_token(email)
+        else:
+            result["token"] = site_session.issue(email, APP_SECRET, TOKEN_TTL, generation=int(generation))
+        result["email"] = email
+    return result
+
+
 async def bump_session_generation(con, email: str):
     await con.execute(
         "UPDATE users SET session_generation = session_generation + 1 WHERE email=$1", email)
@@ -822,21 +834,24 @@ async def db_log(con, email, delta, balance, kind, note="", category=None):
 
 
 async def db_auth(email: str, password: str) -> dict:
+    """Пароль и поколение читаются одной блокировкой строки. Старый пароль не получает новое поколение."""
     email = norm_email(email)
     async with db_pool.acquire() as con:
-        row = await con.fetchrow("SELECT password_hash, credits FROM users WHERE email=$1", email)
-        if row is None:
-            if len(str(password)) < 4:
-                return {"success": False, "error": "Пароль должен быть не короче 4 символов"}
-            await con.execute("INSERT INTO users(email, password_hash, last_login) VALUES($1, $2, now())",
-                              email, hash_password(password))
-            print(f"🆕 Новый пользователь {email}")
-            tg_notify(f"🆕 Новый клиент: {email}")
-            return {"success": True, "credits": 0, "new": True}
-        if not check_password(password, row["password_hash"]):
-            return {"success": False, "error": "Неверный пароль"}
-        await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
-        return {"success": True, "credits": row["credits"]}
+        async with con.transaction():
+            row = await con.fetchrow(
+                "SELECT password_hash, credits, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
+            if row is None:
+                if len(str(password)) < 4:
+                    return {"success": False, "error": "Пароль должен быть не короче 4 символов"}
+                await con.execute("INSERT INTO users(email, password_hash, last_login) VALUES($1, $2, now())",
+                                  email, hash_password(password))
+                print(f"🆕 Новый пользователь {email}")
+                tg_notify(f"🆕 Новый клиент: {email}")
+                return {"success": True, "credits": 0, "new": True, "generation": 0}
+            if not check_password(password, row["password_hash"]):
+                return {"success": False, "error": "Неверный пароль"}
+            await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
+            return {"success": True, "credits": row["credits"], "generation": int(row["session_generation"] or 0)}
 
 
 async def db_deduct(email: str, cost: int, note: str = "", category: str = None) -> dict:
@@ -3944,10 +3959,7 @@ async def authenticate_user(request: Request):
         if result is None:
             return {"success": False, "error": "Ошибка сервера авторизации"}
 
-    if result.get("success") and APP_SECRET:
-        result["token"] = await issue_login_token(email)
-        result["email"] = email
-    return result
+    return await attach_login_token(email, result)
 
 
 @app.post("/api/session/logout")
@@ -6386,8 +6398,11 @@ def _public_ip(host: str, port: int) -> str:
 
 
 def _file_recv(ssock, size: int, deadline: float) -> bytes:
-    if time.monotonic() > deadline:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         raise TimeoutError("download deadline")
+    # Само чтение не длиннее остатка общего срока. Иначе recv держал бы сокет ещё до 20 с.
+    ssock.settimeout(min(FILE_READ_TIMEOUT, remaining))
     return ssock.recv(size)
 
 
