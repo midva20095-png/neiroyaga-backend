@@ -25,6 +25,7 @@ from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as
 import site_session
 import site_ws_auth
 from site_session_revocation import RevocationRegistry
+from site_socket_guard import ActiveSocketGuard, bind_socket, close_connections
 from site_models import dump_off as _dump_model_off, parse_off as _parse_model_off, price_factor as _price_factor, sanitize_prices as _sanitize_prices, scaled_amount as _scaled_amount, visible as _visible_models
 
 load_dotenv()
@@ -57,6 +58,8 @@ TOKEN_TTL = int(os.getenv("TOKEN_TTL_DAYS", "30")) * 86400
 SESSION_REVOCATION_ENABLED = os.getenv("SITE_SESSION_REVOCATION", "0").strip() == "1"
 _session_registry = None
 _session_cleanup_task = None
+_session_socket_task = None
+_active_session_sockets = set()
 
 # Через запятую, например "https://babayagaland.ru". По умолчанию разрешены все.
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
@@ -207,6 +210,19 @@ async def token_subject(token: str, *, socket=False) -> str:
             return ""
         raise HTTPException(status_code=503, detail="Проверка сессии временно недоступна") from None
 
+
+
+async def _socket_claims_valid(claims):
+    try:
+        return bool(_session_registry is not None and _session_registry.ready
+                    and not await _session_registry.is_revoked_authoritative(claims))
+    except Exception:
+        return False
+
+
+if SESSION_REVOCATION_ENABLED:
+    app.add_middleware(ActiveSocketGuard, active=_active_session_sockets,
+                       verify=_socket_claims_valid)
 
 
 def session_user(request: Request, data: dict = None):
@@ -646,7 +662,7 @@ async def _enable_tokens(con):
 
 @app.on_event("startup")
 async def db_startup():
-    global db_pool, DB_MIGRATED, _session_registry, _session_cleanup_task
+    global db_pool, DB_MIGRATED, _session_registry, _session_cleanup_task, _session_socket_task
     if not DATABASE_URL:
         print("ℹ️ DATABASE_URL не задан — пользователи хранятся в Google-таблице")
         return
@@ -663,6 +679,7 @@ async def db_startup():
                 await registry.initialize()
                 _session_registry = registry
                 _session_cleanup_task = asyncio.create_task(_session_cleanup_loop(registry))
+                _session_socket_task = asyncio.create_task(_session_socket_loop(registry))
             except Exception:
                 _session_registry = None
                 print("Session revocation registry unavailable")
@@ -687,14 +704,29 @@ async def _session_cleanup_loop(registry):
             print("Session revocation cleanup unavailable")
 
 
+async def _session_socket_loop(registry):
+    while True:
+        await asyncio.sleep(30)
+        sessions = [c.claims for c in tuple(_active_session_sockets)
+                    if c.claims is not None and not c.closed]
+        if not sessions:
+            continue
+        try:
+            invalid = await registry.revoked_active(sessions)
+        except Exception:
+            invalid = {c.fingerprint for c in sessions}
+        await close_connections(_active_session_sockets, invalid)
+
+
 @app.on_event("shutdown")
 async def db_shutdown():
-    if _session_cleanup_task is not None:
-        _session_cleanup_task.cancel()
-        try:
-            await _session_cleanup_task
-        except asyncio.CancelledError:
-            pass
+    for task in (_session_cleanup_task, _session_socket_task):
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     if db_pool:
         await db_pool.close()
 
@@ -1603,6 +1635,10 @@ async def support_ws(websocket: WebSocket, client_id: str):
             return
     if not site_account and not cabinet_frame:
         await websocket.accept()
+    if SESSION_REVOCATION_ENABLED and acc_email:
+        if not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
+            await websocket.close(code=4401)
+            return
     old = support_conns.get(client_id)
     support_conns[client_id] = {"ws": websocket, "email": acc_email or (old or {}).get("email", ""), "site_account": site_account}
     if acc_email and (cabinet_frame or site_account or await token_subject(session_token, socket=True) == acc_email) and db_ready():
@@ -3441,6 +3477,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
         await websocket.close(code=4401)
         return
 
+    if SESSION_REVOCATION_ENABLED:
+        if not bind_socket(websocket, site_session.claims(session_token, APP_SECRET)):
+            await websocket.close(code=4401)
+            return
     print(f"Клиент {email} успешно подключился!")
     init_result = await check_and_deduct_credits(email, 0)
     balance = init_result.get("credits", 0)  # последний известный баланс, чтобы фронт не показал пустоту
@@ -3698,6 +3738,7 @@ async def revoke_site_session(request: Request):
         await _session_registry.revoke(claims)
     except Exception:
         return JSONResponse({"ok": False, "error": "Не удалось завершить сессию"}, status_code=503, headers=headers)
+    await close_connections(_active_session_sockets, {claims.fingerprint})
     return JSONResponse({"ok": True}, headers=headers)
 
 
