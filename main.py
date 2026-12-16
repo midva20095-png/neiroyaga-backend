@@ -1984,6 +1984,9 @@ from admin_privacy import install as _install_admin_privacy
 _install_admin_privacy(app, check_admin)
 from site_growth import install as _install_site_growth
 _site_growth = _install_site_growth(app, check_admin, lambda: db_pool)
+from site_account_backup import install as _install_account_backup
+_install_account_backup(app, lambda: db_pool if db_ready() else None)
+
 from site_news import install as _install_site_news
 _site_news = _install_site_news(app, check_admin, lambda: db_pool)
 from site_contact import install as _install_site_contact
