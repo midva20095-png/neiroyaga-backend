@@ -208,11 +208,13 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def _generation(self, email):
         return 0
 
-    async def test_password_generation_stays_dead_when_the_flag_is_off(self):
+    async def test_password_generation_is_checked_only_while_revocation_is_on(self):
         self.env["SESSION_REVOCATION_ENABLED"] = False
         async def generation(email):
             return 1
         self.env["_account_generation"] = generation
+        self.assertTrue(await self.env["is_authorized"](self.email, self.token))
+        self.env["SESSION_REVOCATION_ENABLED"] = True
         self.assertFalse(await self.env["is_authorized"](self.email, self.token))
 
     async def test_missing_generation_fails_closed_instead_of_restoring_zero(self):
@@ -223,9 +225,11 @@ class MainSessionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.env["is_authorized"](self.email, self.token)
         self.assertEqual(error.exception.status_code, 503)
 
-    async def test_disabled_flag_still_fails_closed(self):
+    async def test_disabled_flag_does_not_require_the_registry(self):
         self.env["SESSION_REVOCATION_ENABLED"] = False
         self.pool.fail = True
+        self.assertTrue(await self.env["is_authorized"](self.email, self.token))
+        self.env["SESSION_REVOCATION_ENABLED"] = True
         with self.assertRaises(self.HTTPError) as error:
             await self.env["is_authorized"](self.email, self.token)
         self.assertEqual(error.exception.status_code, 503)

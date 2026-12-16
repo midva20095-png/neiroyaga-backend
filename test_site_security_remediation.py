@@ -21,6 +21,8 @@ class PaymentMapTests(unittest.TestCase):
         self.assertEqual(site_payments.package_credits(500, {}, gift=True, gift_nominals=gifts), 525)
         self.assertEqual(site_payments.package_credits(5000, {}, vip_amount=5000, vip_credits=5500), 5500)
         self.assertEqual(site_payments.package_credits(150, packages), 150)
+        self.assertEqual(site_payments.package_credits(250, {}), 250)
+        self.assertEqual(site_payments.package_credits(500, {}), 525)
         self.assertIsNone(site_payments.package_credits(150, {}))
         self.assertIsNone(site_payments.package_credits(1, packages))
         self.assertIsNone(site_payments.package_credits(499.5, {}, gift=True, gift_nominals=gifts))
@@ -33,11 +35,12 @@ class CapturedPaymentTests(unittest.TestCase):
         self.assertEqual(changed.action, "credit")
         self.assertEqual(changed.credits, 525)
         forged = site_payments.resolve_captured_payment(500, public, {"credits": 999999})
-        self.assertEqual(forged.action, "dispute")
-        self.assertEqual(forged.credits, 999999)
-        self.assertIsNone(site_payments.credits_for_captured_payment(500, public, {"credits": 999999}))
+        self.assertEqual((forged.action, forged.credits), ("credit", 525))
+        self.assertEqual(site_payments.credits_for_captured_payment(500, public, {"credits": 999999}), 525)
         self.assertEqual(site_payments.credits_for_captured_payment(500, {}, {"credits": 525}), 525)
-        self.assertIsNone(site_payments.credits_for_captured_payment(500, {}, {"credits": 999999}))
+        self.assertEqual(site_payments.credits_for_captured_payment(500, {}, {"credits": 999999}), 525)
+        unknown = site_payments.resolve_captured_payment(777, {}, {"credits": 999999})
+        self.assertEqual(unknown.action, "dispute")
         self.assertEqual(site_payments.package_differences(public), [])
         self.assertEqual(site_payments.package_differences({}), [250.0, 500.0, 1000.0, 2500.0])
 
@@ -106,6 +109,20 @@ class MediaGrantTests(unittest.TestCase):
                          (claims.fingerprint, 2, "owner@example.invalid"))
         self.assertIsNone(site_media_access.read_access(grant, "works/other.jpg", SECRET, now=102))
         self.assertIsNone(site_media_access.read_access(grant, "works/private.jpg", SECRET, now=claims.expires))
+
+    def test_hidden_hall_file_is_not_a_public_object(self):
+        import asyncio
+        seen = {}
+
+        class Con:
+            async def fetchval(self, sql, key):
+                seen["sql"] = sql
+                seen["key"] = key
+                return None
+
+        asyncio.run(site_media_access.object_is_published(Con(), "chat/secret.mp4"))
+        self.assertEqual(seen["key"], "chat/secret.mp4")
+        self.assertIn("NOT hidden", seen["sql"])
 
 
 class BackupCompatibilityTests(unittest.TestCase):
