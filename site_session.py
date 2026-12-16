@@ -1,23 +1,61 @@
 import base64
+import binascii
 import hashlib
 import hmac
+import re
+import secrets
 import time
+from typing import NamedTuple
+
+
+class SessionClaims(NamedTuple):
+    email: str
+    expires: int
+    fingerprint: str
+
+
+def issue(email, secret, ttl, now=None):
+    """Each login gets its own signed session identity, even within one second."""
+    email = str(email or "").strip().lower()
+    if not email or "|" in email or not secret or ttl <= 0:
+        raise ValueError("Invalid session arguments")
+    exp = int(time.time() if now is None else now) + int(ttl)
+    payload = f"{email}|{exp}|{secrets.token_hex(16)}"
+    sig = hmac.new(str(secret).encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
+
+
+def claims(token, secret, now=None):
+    """Verify legacy and unique-session tokens; fingerprint the signed payload, not its encoding."""
+    if not isinstance(token, str) or not token or len(token) > 4096 or not secret:
+        return None
+    now = time.time() if now is None else now
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", token):
+            return None
+        raw = base64.b64decode(token.encode(), altchars=b"-_", validate=True).decode()
+        parts = raw.split("|")
+        if len(parts) == 3:
+            email, exp, sig = parts
+        elif len(parts) == 4:
+            email, exp, nonce, sig = parts
+            if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+                return None
+        else:
+            return None
+        payload = raw.rsplit("|", 1)[0]
+        expected = hmac.new(str(secret).encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected) or int(exp) <= now or not email.strip():
+            return None
+        return SessionClaims(email.strip().lower(), int(exp), hashlib.sha256(raw.encode()).hexdigest())
+    except (ValueError, TypeError, UnicodeError, binascii.Error):
+        return None
 
 
 def subject(token, secret, now=None) -> str:
-    """Почта из действующего пропуска. Пусто, если пропуска нет или подпись не сходится."""
-    if not token or not secret:
-        return ""
-    now = time.time() if now is None else now
-    try:
-        raw = base64.urlsafe_b64decode(str(token).encode()).decode()
-        email, exp, sig = raw.rsplit("|", 2)
-        expected = hmac.new(str(secret).encode(), f"{email}|{exp}".encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(sig, expected) and int(exp) > now:
-            return str(email or "").strip().lower()
-    except Exception:
-        return ""
-    return ""
+    """Почта из действующего подписанного пропуска (без проверки реестра отзыва)."""
+    session = claims(token, secret, now)
+    return session.email if session else ""
 
 
 def _authorized(email, token, secret, require, now) -> bool:
