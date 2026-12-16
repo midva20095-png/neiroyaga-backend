@@ -36,5 +36,35 @@ class SessionUserTest(unittest.TestCase):
         self.assertEqual(got, "")
 
 
+class SessionIdentityTest(unittest.TestCase):
+    def test_two_logins_same_second_have_distinct_fingerprints(self):
+        a = site_session.issue("Fixture@example.invalid", SECRET, 60, now=100)
+        b = site_session.issue("Fixture@example.invalid", SECRET, 60, now=100)
+        ca = site_session.claims(a, SECRET, now=101)
+        cb = site_session.claims(b, SECRET, now=101)
+        self.assertEqual(ca.email, "fixture@example.invalid")
+        self.assertEqual(ca.expires, 160)
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(ca.fingerprint, cb.fingerprint)
+        self.assertEqual(site_session.pick_user("Bearer " + a, "", "", "", "", SECRET, True, now=101), (ca.email, a))
+
+    def test_legacy_tokens_and_signed_payload_fingerprint(self):
+        token = make_token("Fixture@example.invalid")
+        c = site_session.claims(token, SECRET)
+        self.assertEqual(c.email, "fixture@example.invalid")
+        self.assertEqual(c.fingerprint, hashlib.sha256(base64.urlsafe_b64decode(token)).hexdigest())
+        self.assertEqual(site_session.subject(token, SECRET), c.email)
+
+    def test_expiry_tampering_and_invalid_input(self):
+        token = site_session.issue("fixture@example.invalid", SECRET, 60, now=100)
+        self.assertIsNone(site_session.claims(token, SECRET, now=160))
+        self.assertIsNone(site_session.claims(token, "other-secret", now=101))
+        raw = base64.urlsafe_b64decode(token).decode().replace("fixture@", "changed@")
+        tampered = base64.urlsafe_b64encode(raw.encode()).decode()
+        self.assertIsNone(site_session.claims(tampered, SECRET, now=101))
+        for invalid in (None, "", "!" + token, "a"*4097, 123):
+            self.assertIsNone(site_session.claims(invalid, SECRET, now=101))
+
+
 if __name__ == "__main__":
     unittest.main()
