@@ -339,10 +339,14 @@ def session_user(request: Request, data: dict = None):
 # После переноса всё — вход, баланс, списания, оплаты — идёт через базу.
 import asyncpg
 import secrets as _secrets
+import generation_ledger
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 db_pool = None
 DB_MIGRATED = False
+_generation_lock = asyncio.Lock()
+_active_generations = set()
+_delivered_generations = set()
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -386,6 +390,7 @@ CREATE TABLE IF NOT EXISTS payment_reconcile (
     reason TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+""" + generation_ledger.HOLD_DDL + """
 CREATE TABLE IF NOT EXISTS works (
     id BIGSERIAL PRIMARY KEY,
     email TEXT NOT NULL,
@@ -803,6 +808,8 @@ async def db_startup():
                                               " — ждёт переноса пользователей из таблицы"))
         await ensure_site_models()
         asyncio.create_task(import_sheet_templates_once())
+        asyncio.create_task(_reconcile_generations_safe())
+        asyncio.create_task(_generation_retry_loop())
     except Exception as e:
         db_pool = None
         print(f"❌ Не удалось подключиться к базе: {e}. Работаю с Google-таблицей")
@@ -870,7 +877,7 @@ async def db_auth(email: str, password: str) -> dict:
             return {"success": True, "credits": row["credits"], "generation": int(row["session_generation"] or 0)}
 
 
-async def db_deduct(email: str, cost: int, note: str = "", category: str = None) -> dict:
+async def db_deduct(email: str, cost: int, note: str = "", category: str = None, generation: dict = None) -> dict:
     email = norm_email(email)
     expected = _paid_generation.get()
     async with db_pool.acquire() as con:
@@ -891,6 +898,13 @@ async def db_deduct(email: str, cost: int, note: str = "", category: str = None)
             bal = await con.fetchval(
                 "UPDATE users SET credits=credits-$2 WHERE email=$1 RETURNING credits", email, int(cost))
             await db_log(con, email, -int(cost), bal, "spend", note, category)
+            if generation:
+                await generation_ledger.insert_open(con, {
+                    "id": generation.get("id"), "email": email, "kind": generation.get("kind"),
+                    "cost": int(cost), "category": category or generation.get("kind"),
+                    "provider": generation.get("provider") or "sync", "model": generation.get("model") or "",
+                    "wait_seconds": generation.get("wait_seconds") or 300,
+                })
             return {"success": True, "credits": bal, "error": False}
 
 
@@ -3544,10 +3558,10 @@ async def script_call(payload: dict):
     return await asyncio.to_thread(_script_call_sync, payload)
 
 
-async def check_and_deduct_credits(email: str, cost: int, note: str = "", category: str = None) -> dict:
+async def check_and_deduct_credits(email: str, cost: int, note: str = "", category: str = None, generation: dict = None) -> dict:
     if db_ready():
         try:
-            return await db_deduct(email, cost, note, category)
+            return await db_deduct(email, cost, note, category, generation)
         except Exception as e:
             print(f"❌ База: списание {email}: {e}")
             return {"success": False, "credits": 0, "error": True}
@@ -3559,25 +3573,249 @@ async def check_and_deduct_credits(email: str, cost: int, note: str = "", catego
     return {"success": bool(res.get("success", False)), "credits": res.get("credits", 0), "error": False}
 
 
-async def refund_credits(email: str, amount: int, balance_before: int, category: str = None) -> int:
-    """Возвращает кредиты за неудачный запрос. Отдаёт новый баланс для показа."""
-    if amount <= 0:
-        return balance_before
-    if db_ready():
+def refund_phrase(confirmed: bool) -> str:
+    if confirmed:
+        return "Кредиты вернула."
+    return "Кредиты пока не вернулись. Повторим возврат, когда база будет доступна."
+
+
+def generation_failure_line(kind: str, raw, confirmed: bool) -> str:
+    text = str(raw or "").strip()
+    polite = kie_site.for_chat(text)
+    if polite != text:
+        body = polite
+    else:
+        title = {"image": "Картинка", "audio": "Музыка", "chat": "Ответ"}.get(kind, "Видео")
+        body = f"{title} не получилось ({text[:160]}). Попробуйте изменить описание."
+    return f"{body} {refund_phrase(confirmed)}"
+
+
+async def _hold_generation(generation_id: str):
+    async with _generation_lock:
+        _active_generations.add(generation_id)
+
+
+async def _release_generation(generation_id: str):
+    if not generation_id:
+        return
+    async with _generation_lock:
+        _active_generations.discard(generation_id)
+
+
+async def _finish_generation(generation_id: str, urls=None):
+    if not generation_id:
+        return
+    _delivered_generations.add(generation_id)
+    if not db_ready():
+        return
+    try:
+        await generation_ledger.mark_done(db_pool, generation_id, urls)
+    except Exception as e:
+        print(f"❌ Не удалось закрыть генерацию {generation_id}: {e}")
+
+
+async def _remember_provider(generation_id: str, provider_ref: str):
+    if not generation_id or not provider_ref or not db_ready():
+        return
+    last = None
+    for attempt in (1, 2):
         try:
-            bal = await db_add(email, amount, "refund", "Возврат за неудачную генерацию", category)
-            return bal if bal is not None else balance_before
+            await generation_ledger.save_ref(db_pool, generation_id, provider_ref)
+            return
         except Exception as e:
-            print(f"❌ База: возврат {amount} кр. {email}: {e} — верните вручную")
-            return balance_before
-    if not GOOGLE_SCRIPT_URL:
-        return balance_before
-    res = await script_call({"action": "add", "email": email, "amount": amount, "reason": "refund"})
-    if res is None:
-        print(f"❌ Не удалось вернуть {amount} кр. пользователю {email} — верните вручную")
-        return balance_before
-    new_balance = res.get("credits")
-    return new_balance if isinstance(new_balance, (int, float)) else balance_before + amount
+            last = e
+            if attempt == 1:
+                await asyncio.sleep(1)
+    print(f"❌ Не удалось сохранить операцию {generation_id}: {last}")
+
+
+async def _user_credits(email: str):
+    async with db_pool.acquire() as con:
+        return await con.fetchval("SELECT credits FROM users WHERE email=$1", norm_email(email))
+
+
+async def refund_credits(email: str, amount: int, balance_before: int, category: str = None, generation_id: str = None, reason: str = "") -> tuple:
+    """Возврат одной генерации. Второй элемент истинен только после подтверждения записи."""
+    if amount <= 0:
+        return balance_before, True
+    if not db_ready():
+        if not GOOGLE_SCRIPT_URL:
+            print(f"❌ Не удалось вернуть {amount} кр. пользователю {email}: база недоступна")
+            return balance_before, False
+        res = await script_call({"action": "add", "email": email, "amount": amount, "reason": "refund"})
+        if res is None:
+            print(f"❌ Не удалось вернуть {amount} кр. пользователю {email} — повторю, когда сервис ответит")
+            return balance_before, False
+        new_balance = res.get("credits")
+        if not isinstance(new_balance, (int, float)):
+            return balance_before, False
+        return new_balance, True
+    if not generation_id:
+        print(f"❌ Возврат {amount} кр. {email} без номера генерации не выполняю")
+        return balance_before, False
+    try:
+        state = await generation_ledger.request_refund(db_pool, generation_id, reason)
+        if not state:
+            print(f"❌ Возврат генерации {generation_id} не найден в базе")
+            return balance_before, False
+        if state["status"] == "refunded":
+            current = await _user_credits(state["email"])
+            return (current if current is not None else balance_before), True
+        if state["status"] != "refund_pending":
+            return balance_before, False
+        outcome, balance = await generation_ledger.commit_refund(db_pool, generation_id)
+        if outcome == "refunded" and balance is not None:
+            return balance, True
+        if outcome == "refunded":
+            current = await _user_credits(email)
+            return (current if current is not None else balance_before), True
+        print(f"❌ Возврат генерации {generation_id} не подтверждён базой")
+        return balance_before, False
+    except Exception as e:
+        print(f"❌ База: возврат {amount} кр. {email}: {e} — повторю, когда база будет доступна")
+        return balance_before, False
+
+
+def _hold_age(row) -> float:
+    created = row.get("created_at")
+    if not isinstance(created, _dt.datetime):
+        return 0
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=_dt.timezone.utc)
+    return time.time() - created.timestamp()
+
+
+def _restore_media_job(row, status, error=None, credits=None, urls=None):
+    if row.get("kind") == "chat":
+        return
+    urls = [url for url in (urls or []) if isinstance(url, str) and url.startswith("http")]
+    if not urls and row.get("result_urls"):
+        urls = [line for line in str(row["result_urls"]).split("\n") if line.startswith("http")]
+    created = row.get("created_at")
+    stamp = created.timestamp() if isinstance(created, _dt.datetime) else time.time()
+    job = _video_jobs.get(row["id"]) or {}
+    job.update({
+        "id": row["id"],
+        "email": row["email"],
+        "model": row.get("model") or job.get("model") or "",
+        "status": status,
+        "progress": 100 if status in ("done", "error") else int(job.get("progress") or 1),
+        "cost": row["cost"],
+        "created": stamp,
+    })
+    if credits is not None:
+        job["credits"] = credits
+        job["balance"] = credits
+    if urls:
+        job["url"] = urls[0]
+        job["urls"] = urls
+    if error:
+        job["error"] = error
+    _video_jobs[row["id"]] = job
+
+
+async def _provider_verdict(row):
+    """Спросить поставщика. unknown — ответ не получен, возврат откладывается."""
+    provider = row.get("provider") or "sync"
+    ref = str(row.get("provider_ref") or "").strip()
+    wait = int(row.get("wait_seconds") or 300)
+    age = _hold_age(row)
+    if provider in ("", "sync") or not ref:
+        return "untracked", []
+    try:
+        if provider == "bratukha":
+            payload = await asyncio.to_thread(_bh_status, ref)
+            if not isinstance(payload, dict) or payload.get("status") == "busy":
+                return "unknown", []
+            state = str(payload.get("status") or "").lower()
+            if state in ("completed", "success", "succeeded", "done"):
+                urls = _bh_all_urls(payload)
+                if not urls:
+                    one = _bh_video_url(payload)
+                    urls = [one] if isinstance(one, str) and one.startswith("http") else []
+                return ("done", urls) if urls else ("unknown", [])
+            if state in ("failed", "error", "cancelled", "canceled"):
+                return "failed", []
+            if state:
+                return ("expired", []) if age > wait else ("running", [])
+            return "unknown", []
+        if provider == "kie":
+            view = await asyncio.to_thread(_kie_status, ref)
+            if not isinstance(view, dict):
+                return "unknown", []
+            if view.get("state") == "success" and view.get("urls"):
+                return "done", list(view["urls"])
+            if view.get("state") == "fail":
+                return "failed", []
+            if view.get("state"):
+                return ("expired", []) if age > wait else ("running", [])
+            return "unknown", []
+    except Exception as e:
+        print(f"❌ Статус генерации {row['id']} не проверен: {e}")
+        return "unknown", []
+    return "unknown", []
+
+
+async def reconcile_paid_generations():
+    """После перезапуска закрыть оплаченные задачи по статусу поставщика."""
+    if not db_ready():
+        return
+    async with _generation_lock:
+        rows = [row for row in await generation_ledger.unsettled(db_pool)
+                if row["id"] not in _active_generations and row["id"] not in _delivered_generations]
+    for row in rows:
+        async with _generation_lock:
+            if row["id"] in _active_generations or row["id"] in _delivered_generations:
+                continue
+        if row["status"] == "refund_pending":
+            try:
+                outcome, balance = await generation_ledger.commit_refund(db_pool, row["id"])
+            except Exception as e:
+                print(f"❌ Повтор возврата {row['id']}: {e}")
+                continue
+            if outcome == "refunded" and balance is not None:
+                _restore_media_job(
+                    row, "error",
+                    generation_failure_line(row["kind"], row.get("error") or "не получилось", True),
+                    balance)
+            continue
+        verdict, urls = await _provider_verdict(row)
+        async with _generation_lock:
+            if row["id"] in _active_generations or row["id"] in _delivered_generations:
+                continue
+        if verdict == "done":
+            try:
+                await generation_ledger.mark_done(db_pool, row["id"], urls)
+            except Exception as e:
+                print(f"❌ Не удалось закрыть генерацию {row['id']}: {e}")
+                continue
+            _restore_media_job(row, "done", urls=urls)
+            continue
+        if verdict in ("failed", "untracked", "expired"):
+            reason = {
+                "untracked": "операцию поставщика не найти",
+                "expired": "поставщик не завершил задачу в срок",
+            }.get(verdict, row.get("error") or "поставщик не выполнил задачу")
+            balance, confirmed = await refund_credits(
+                row["email"], row["cost"], 0, row["category"], row["id"], reason)
+            _restore_media_job(
+                row, "error", generation_failure_line(row["kind"], reason, confirmed),
+                balance if confirmed else None)
+            continue
+        _restore_media_job(row, "running")
+
+
+async def _reconcile_generations_safe():
+    try:
+        await reconcile_paid_generations()
+    except Exception as e:
+        print(f"❌ Сверка генераций: {e}")
+
+
+async def _generation_retry_loop():
+    while True:
+        await asyncio.sleep(30)
+        await _reconcile_generations_safe()
 
 
 # ==================== Чат (WebSocket) ====================
@@ -3780,7 +4018,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                         continue
                     spec = KIE_CHAT_MODELS[model_key]
                     required_credits = _saved_price(model_key, spec["credits"])
-                    credit_result = await check_and_deduct_credits(email, required_credits, spec["name"], "chat")
+                    generation_id = uuid.uuid4().hex
+                    credit_result = await check_and_deduct_credits(
+                        email, required_credits, spec["name"], "chat",
+                        {"id": generation_id, "kind": "chat", "provider": "sync", "model": model_key, "wait_seconds": 180})
                     current_balance = credit_result.get("credits", 0)
                     if not credit_result.get("error"):
                         balance = current_balance
@@ -3796,15 +4037,20 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                             text = (f"Недостаточно кредитов. Нужно {required_credits}, на балансе {current_balance}.")
                         await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
                         continue
+                    await _hold_generation(generation_id)
                     try:
                         answer = await asyncio.to_thread(_kie_chat_call, spec, prompt, history_list)
+                        await _finish_generation(generation_id)
                         await safe_send(websocket, {"type": "text", "credits": current_balance, "text": answer})
                     except Exception as e:
                         print(f"Ошибка Kie {model_key}: {getattr(e, 'raw', '') or e}")
-                        new_balance = await refund_credits(email, required_credits, current_balance, "chat")
+                        new_balance, confirmed = await refund_credits(
+                            email, required_credits, current_balance, "chat", generation_id, str(getattr(e, "raw", "") or e))
                         balance = new_balance
                         await safe_send(websocket, {"type": "text", "credits": new_balance,
-                                                    "text": f"{kie_site.for_chat(getattr(e, 'raw', '') or e)} Кредиты вернула."})
+                                                    "text": f"{kie_site.for_chat(getattr(e, 'raw', '') or e)} {refund_phrase(confirmed)}"})
+                    finally:
+                        await _release_generation(generation_id)
                     continue
                 if model_key not in MODEL_MAPPING:
                     model_key = 'flash'
@@ -3838,12 +4084,15 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                     required_credits = _saved_price(model_key, CREDIT_COSTS.get(model_key, 1))
                 resolved_model = MODEL_MAPPING[model_key]
 
+                generation_kind = "image" if (not biz_tool_id and "nano" in model_key) else "chat"
+                generation_id = uuid.uuid4().hex
                 credit_result = await check_and_deduct_credits(
                     email, required_credits,
                     "Бизнес-инструмент" if biz_tool_id else ({"flash": "Чат Flash", "flash_25": "Чат Flash", "pro": "Чат Pro",
                                                                "nanobanana": "Картинка", "nanobanana_pro": "Картинка Pro"}
                                                               .get(model_key, "Чат")),
-                    "image" if (not biz_tool_id and "nano" in model_key) else "chat")
+                    generation_kind,
+                    {"id": generation_id, "kind": generation_kind, "provider": "sync", "model": model_key, "wait_seconds": 180})
                 current_balance = credit_result.get("credits", 0)
                 if not credit_result.get("error"):
                     balance = current_balance
@@ -3861,6 +4110,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                                 f"а на балансе: {current_balance} кр. Нажми кнопку «Пополнить» выше.")
                     await safe_send(websocket, {"type": "text", "credits": balance, "text": text})
                     continue
+                await _hold_generation(generation_id)
 
                 if model_key in IMAGE_MODELS:
                     await safe_send(websocket, {
@@ -3882,6 +4132,7 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                         BIZ_SYSTEM if biz_tool_id else SYSTEM_INSTRUCTION)
                     text_output, image_data, mime_type = parse_response(response)
 
+                    delivered = False
                     if image_data:
                         try:
                             remember_work(email, "image", (prompt or "Картинка")[:120], MODEL_TITLES.get(model_key, "Картинка"),
@@ -3895,27 +4146,33 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                             "type": "image", "data": image_data, "mimeType": mime_type, "credits": current_balance,
                             "text": text_output or f"🎨 Твой шедевр готов! (-{required_credits} кр.)"
                         }
+                        delivered = True
                     elif text_output:
                         payload = {"type": "text", "credits": current_balance, "text": text_output}
+                        delivered = True
                     else:
                         # Модель ничего не вернула (например, сработал фильтр) — возвращаем кредиты
-                        new_balance = await refund_credits(email, required_credits, current_balance,
-                                                        "image" if (not biz_tool_id and "nano" in model_key) else "chat")
+                        new_balance, confirmed = await refund_credits(
+                            email, required_credits, current_balance, generation_kind, generation_id, "пустой ответ")
                         balance = new_balance
                         payload = {"type": "text", "credits": new_balance,
-                                   "text": "🌫 Туман скрыл ответ. Кредиты вернула, попробуй переформулировать запрос."}
+                                   "text": "🌫 Туман скрыл ответ. " + refund_phrase(confirmed) + " Попробуй переформулировать запрос."}
+                    if delivered:
+                        await _finish_generation(generation_id)
 
                     await safe_send(websocket, payload)
 
                 except Exception as e:
                     print(f"Ошибка при запросе к модели {resolved_model}: {e}")
-                    new_balance = await refund_credits(email, required_credits, current_balance,
-                                                        "image" if (not biz_tool_id and "nano" in model_key) else "chat")
+                    new_balance, confirmed = await refund_credits(
+                        email, required_credits, current_balance, generation_kind, generation_id, str(e))
                     balance = new_balance
                     await safe_send(websocket, {
                         "type": "text", "credits": new_balance,
-                        "text": "🌫 Ох, туман помешал ответу. Кредиты вернула, попробуй ещё раз чуть позже."
+                        "text": "🌫 Ох, туман помешал ответу. " + refund_phrase(confirmed) + " Попробуй ещё раз чуть позже."
                     })
+                finally:
+                    await _release_generation(generation_id)
 
             finally:
                 release_socket(websocket)
@@ -4812,9 +5069,13 @@ async def run_template(request: Request):
         if email in _running:
             return {"ok": False, "error": "Предыдущий запрос ещё выполняется, подождите"}
         _running.add(email)
+        generation_id = None
         try:
             price = template["price"]
-            credit = await check_and_deduct_credits(email, price, f"Шаблон «{template.get('title', template['id'])}»", "template")
+            generation_id = uuid.uuid4().hex
+            credit = await check_and_deduct_credits(
+                email, price, f"Шаблон «{template.get('title', template['id'])}»", "template",
+                {"id": generation_id, "kind": "chat", "provider": "sync", "model": "text", "wait_seconds": 180})
             balance = credit.get("credits", 0)
             if credit.get("revoked"):
                 return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
@@ -4823,17 +5084,21 @@ async def run_template(request: Request):
                     return {"ok": False, "error": "Сервер кредитов не отвечает. Кредиты не списаны, попробуйте через минуту"}
                 return {"ok": False, "credits": balance, "need": price,
                         "error": f"Недостаточно кредитов: нужно {price}, на балансе {balance}"}
+            await _hold_generation(generation_id)
             try:
                 text_out = await generate_text_template(build_template_prompt(template, answers))
             except Exception as e:
                 print(f"Ошибка текстового шаблона {template['id']}: {e}")
                 text_out = ""
             if len(text_out) < 40:
-                balance = await refund_credits(email, price, balance, "template")
-                return {"ok": False, "credits": balance, "error": "Текст не получился. Кредиты вернула, попробуйте ещё раз"}
+                balance, confirmed = await refund_credits(email, price, balance, "template", generation_id, "короткий текст")
+                return {"ok": False, "credits": balance,
+                        "error": "Текст не получился. " + refund_phrase(confirmed) + " Попробуйте ещё раз"}
+            await _finish_generation(generation_id)
             asyncio.create_task(_count_hit(template["id"]))
             return {"ok": True, "credits": balance, "kind": "text", "text": text_out}
         finally:
+            await _release_generation(generation_id)
             _running.discard(email)
 
     model_key = template["_model"]
@@ -4862,10 +5127,13 @@ async def run_template(request: Request):
     if email in _running:
         return {"ok": False, "error": "Предыдущая картинка ещё создаётся, подождите"}
     _running.add(email)
+    generation_id = None
     try:
         price = ECO_TEMPLATE_PRICE if eco else template["price"]
-        credit = await check_and_deduct_credits(email, price, f"Шаблон «{template.get('title', template['id'])}»"
-                                                + (" (Эконом)" if eco else ""), "template")
+        generation_id = uuid.uuid4().hex
+        credit = await check_and_deduct_credits(
+            email, price, f"Шаблон «{template.get('title', template['id'])}»" + (" (Эконом)" if eco else ""), "template",
+            {"id": generation_id, "kind": "image", "provider": "sync", "model": model_key, "wait_seconds": 180})
         balance = credit.get("credits", 0)
         if credit.get("revoked"):
             return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
@@ -4874,6 +5142,7 @@ async def run_template(request: Request):
                 return {"ok": False, "error": "Сервер кредитов не отвечает. Кредиты не списаны, попробуйте через минуту"}
             return {"ok": False, "credits": balance, "need": price,
                     "error": f"Недостаточно кредитов: нужно {price}, на балансе {balance}"}
+        await _hold_generation(generation_id)
 
         if template.get("formats") and aspect not in template["formats"]:
             aspect = template["formats"][0]
@@ -4896,9 +5165,9 @@ async def run_template(request: Request):
             image_data, text_output, mime_type = None, "", "image/jpeg"
 
         if not image_data:
-            balance = await refund_credits(email, price, balance, "template")
+            balance, confirmed = await refund_credits(email, price, balance, "template", generation_id, "пустая картинка")
             return {"ok": False, "credits": balance,
-                    "error": "Картинка не получилась. Кредиты вернула, попробуйте другое фото или ещё раз"}
+                    "error": "Картинка не получилась. " + refund_phrase(confirmed) + " Попробуйте другое фото или ещё раз"}
 
         try:
             remember_work(email, "image", f"Шаблон «{template.get('title', template['id'])}»", "Шаблоны",
@@ -4906,9 +5175,11 @@ async def run_template(request: Request):
                           origin="template", template_id=str(template["id"]))
         except Exception:
             pass
+        await _finish_generation(generation_id)
         asyncio.create_task(_count_hit(template["id"]))
         return {"ok": True, "credits": balance, "image": image_data, "mimeType": mime_type, "text": text_output}
     finally:
+        await _release_generation(generation_id)
         _running.discard(email)
 
 
@@ -5864,8 +6135,12 @@ async def _giga_chat(websocket, email, model_key, prompt, history_list, file_obj
         taken = True
     cost = int(spec.get("credits") or 0)
     current = balance
+    generation_id = None
     if cost > 0:
-        credit_result = await check_and_deduct_credits(email, cost, spec["name"], "chat")
+        generation_id = uuid.uuid4().hex
+        credit_result = await check_and_deduct_credits(
+            email, cost, spec["name"], "chat",
+            {"id": generation_id, "kind": "chat", "provider": "sync", "model": model_key, "wait_seconds": 180})
         current = credit_result.get("credits", balance)
         if not credit_result.get("success"):
             if taken:
@@ -5882,19 +6157,26 @@ async def _giga_chat(websocket, email, model_key, prompt, history_list, file_obj
                 text = f"Недостаточно кредитов. Нужно {cost}, на балансе {current}."
             await safe_send(websocket, {"type": "text", "credits": current, "text": text})
             return current
+    if generation_id:
+        await _hold_generation(generation_id)
     try:
         answer = await asyncio.to_thread(_giga_call, spec["api"], prompt, history_list)
+        if generation_id:
+            await _finish_generation(generation_id)
         await safe_send(websocket, {"type": "text", "credits": current, "text": answer})
         return current
     except Exception as e:
         print(f"Ошибка Giga {model_key}: {e}")
-        if cost > 0:
-            current = await refund_credits(email, cost, current, "chat")
+        confirmed = False
+        if cost > 0 and generation_id:
+            current, confirmed = await refund_credits(email, cost, current, "chat", generation_id, str(e))
         if taken:
             await _giga_give(email, model_key)
-        tail = " Кредиты вернула." if cost > 0 else ""
+        tail = (" " + refund_phrase(confirmed)) if cost > 0 else ""
         await safe_send(websocket, {"type": "text", "credits": current, "text": f"{kie_site.for_chat(e)}{tail}"})
         return current
+    finally:
+        await _release_generation(generation_id)
 
 
 async def _kie_poll(task_id: str) -> str:
@@ -5922,6 +6204,7 @@ async def _kie_image_once(job: dict):
         urls.append(await asyncio.to_thread(_kie_upload, pair[0], pair[1], index))
     task = kie_site.build_image_task(spec, job.get("prompt"), job.get("aspect"), job.get("quality"), urls)
     task_id = await asyncio.to_thread(_kie_create, task)
+    await _remember_provider(job.get("id"), task_id)
     print(f"🖼 {job['model']} для {job['email']}: задача {task_id}, {task['model']}, {task['input'].get('aspect_ratio') or task['input'].get('image_size') or '—'}, {task['input'].get('resolution') or '—'}")
     file_url = await _kie_poll(task_id)
     data, mime = await asyncio.to_thread(_kie_download, file_url)
@@ -5968,21 +6251,24 @@ async def _remember_chat(job: dict):
 
 async def _video_worker(job_id: str):
     job = _video_jobs[job_id]
+    job["id"] = job_id
     if VIDEO_MODELS[job["model"]].get("provider") == "kie":
         try:
             await _kie_image_job(job)
+            await _finish_generation(job_id, [job["url"]] if job.get("url") else None)
         except Exception as e:
             raw = getattr(e, "raw", "") or str(e)
             print(f"❌ {job['model']} для {job['email']} не получилось: {raw}")
-            balance = await refund_credits(job["email"], job["cost"], job.get("balance", 0), "image")
+            balance, confirmed = await refund_credits(job["email"], job["cost"], job.get("balance", 0), "image", job_id, raw)
             told = kie_site.explain_failure(raw) or "Картинка не получилась. Попробуйте ещё раз или выберите другую модель."
-            job.update(credits=balance, error=f"{told} Кредиты вернула.")
+            job.update(credits=balance, error=f"{told} {refund_phrase(confirmed)}")
             await _remember_chat(job)
             job["status"] = "error"
         finally:
             job.pop("image", None)
             job.pop("images", None)
             job.pop("audio", None)
+            await _release_generation(job_id)
         return
     try:
         packed = job.get("images") or ([] if not job.get("image") else [(job["image"], job.get("mime"))])
@@ -5996,6 +6282,7 @@ async def _video_worker(job_id: str):
         m = VIDEO_MODELS[job["model"]]
         if m.get("kind") == "audio":
             op_id = await asyncio.to_thread(_bh_create_music, job["prompt"], job.get("quality") or "song")
+            await _remember_provider(job_id, op_id)
             print(f"🎵 suno ({job.get('quality')}) для {job['email']}: операция {op_id}")
             urls = await _bh_wait_all(op_id, 8 * 60, 8, job)
             _bh_err_state["streak"] = 0
@@ -6005,6 +6292,7 @@ async def _video_worker(job_id: str):
                               m["name"], url=u, origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
             await _remember_chat(job)
             job["status"] = "done"
+            await _finish_generation(job_id, urls)
             print(f"✅ suno готово для {job['email']}")
             return
         if m.get("audio"):
@@ -6014,6 +6302,7 @@ async def _video_worker(job_id: str):
             audio_url = await asyncio.to_thread(_bh_upload, job["audio"], actype, aname)
             resolution = "720p" if str(job.get("quality") or "").lower() == "720p" else "480p"
             op_id = await asyncio.to_thread(_bh_create_avatar, urls[0], audio_url, job.get("prompt"), resolution)
+            await _remember_provider(job_id, op_id)
             print(f"🎙 {job['model']} ({job.get('quality')}, {job.get('duration')} сек) для {job['email']}: операция {op_id}")
             url = await _bh_wait(op_id, 25 * 60, 10, job)
             _bh_err_state["streak"] = 0
@@ -6022,6 +6311,7 @@ async def _video_worker(job_id: str):
                           origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
             await _remember_chat(job)
             job["status"] = "done"
+            await _finish_generation(job_id, [url])
             print(f"✅ {job['model']} готово для {job['email']}")
             return
         is_image = m.get("kind") == "image"
@@ -6038,6 +6328,7 @@ async def _video_worker(job_id: str):
                                                     job.get("quality"))
                 else:
                     op_id = await asyncio.to_thread(_bh_create, job["model"], job["prompt"], urls, job.get("aspect"), job.get("duration"))
+                await _remember_provider(job_id, op_id)
                 print(f"🎬 {job['model']}{' (' + mode + ')' if mode else ''} для {job['email']}: операция {op_id}")
                 url = await _bh_wait(op_id, 5 * 60 if is_image else VIDEO_TIMEOUT_SEC, 3 if is_image else 5, job)
                 _bh_err_state["streak"] = 0
@@ -6046,6 +6337,7 @@ async def _video_worker(job_id: str):
                               origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
                 await _remember_chat(job)
                 job["status"] = "done"
+                await _finish_generation(job_id, [url])
                 print(f"✅ {job['model']} готово для {job['email']}")
                 return
             except Exception as e:
@@ -6062,14 +6354,10 @@ async def _video_worker(job_id: str):
     except Exception as e:
         print(f"❌ {job['model']} для {job['email']} не получилось: {e}")
         _bh_watch_error(str(e))
-        balance = await refund_credits(job["email"], job["cost"], job.get("balance", 0),
-                                       {"image": "image", "audio": "audio"}.get(VIDEO_MODELS[job["model"]].get("kind"), "video"))
-        what = "Картинка" if VIDEO_MODELS[job["model"]].get("kind") == "image" else "Видео"
-        raw = str(e)
-        if kie_site.for_chat(raw) != raw.strip():
-            shown = f"{kie_site.for_chat(raw)} Кредиты вернула."
-        else:
-            shown = f"{what} не получилось ({raw[:160]}). Кредиты вернула, попробуйте изменить описание."
+        kind = VIDEO_MODELS[job["model"]].get("kind") or "video"
+        category = {"image": "image", "audio": "audio"}.get(kind, "video")
+        balance, confirmed = await refund_credits(job["email"], job["cost"], job.get("balance", 0), category, job_id, str(e))
+        shown = generation_failure_line(kind, e, confirmed)
         job.update(credits=balance, error=shown)
         await _remember_chat(job)
         job["status"] = "error"
@@ -6077,6 +6365,7 @@ async def _video_worker(job_id: str):
         job.pop("image", None)
         job.pop("images", None)
         job.pop("audio", None)
+        await _release_generation(job_id)
 
 
 def _bh_catalog():
@@ -6415,8 +6704,20 @@ async def video_start(request: Request):
     if VIDEO_MODELS[slug].get("qualities"):
         quality = _video_quality(slug, data.get("quality"))["id"]
     cost = _video_cost(slug, duration, quality)
-    credit = await check_and_deduct_credits(email, cost, VIDEO_MODELS[slug]["name"] + (f", {duration} сек" if duration else ""),
-                                            {"image": "image", "audio": "audio"}.get(kind, "video"))
+    job_id = uuid.uuid4().hex
+    generation_kind = {"image": "image", "audio": "audio"}.get(kind, "video")
+    provider = "kie" if VIDEO_MODELS[slug].get("provider") == "kie" else "bratukha"
+    if kind == "audio":
+        wait_seconds = 8 * 60
+    elif kind == "image":
+        wait_seconds = 180 if provider == "kie" else 5 * 60
+    elif VIDEO_MODELS[slug].get("audio"):
+        wait_seconds = 25 * 60
+    else:
+        wait_seconds = VIDEO_TIMEOUT_SEC
+    credit = await check_and_deduct_credits(
+        email, cost, VIDEO_MODELS[slug]["name"] + (f", {duration} сек" if duration else ""), generation_kind,
+        {"id": job_id, "kind": generation_kind, "provider": provider, "model": slug, "wait_seconds": wait_seconds})
     if credit.get("revoked"):
         return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите заново. Кредиты не списаны."}, status_code=401)
     if not credit.get("success"):
@@ -6425,7 +6726,7 @@ async def video_start(request: Request):
         return {"ok": False, "need": cost, "credits": credit.get("credits", 0),
                 "error": f"Недостаточно кредитов: нужно {cost}, на балансе {credit.get('credits', 0)}"}
 
-    job_id = uuid.uuid4().hex
+    await _hold_generation(job_id)
     _video_jobs[job_id] = {"email": email, "model": slug, "prompt": prompt, "aspect": aspect, "duration": duration,
                            "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime, "cost": cost, "quality": quality, "balance": credit.get("credits", 0),
                            "chat": str(data.get("chat") or ""), "progress": 1,

@@ -1,0 +1,246 @@
+"""Изолированные проверки возврата генераций. Рабочая база и поставщики не вызываются."""
+import os
+import unittest
+import uuid
+from contextlib import asynccontextmanager
+
+import asyncpg
+
+os.environ["DATABASE_URL"] = ""
+os.environ["GEMINI_API_KEY"] = "isolated-not-used"
+os.environ.pop("YOOKASSA_SHOP_ID", None)
+os.environ.pop("YOOKASSA_SECRET_KEY", None)
+os.environ.pop("TG_BOT_TOKEN", None)
+os.environ.pop("TG_ADMIN_CHAT", None)
+os.environ.pop("GOOGLE_SCRIPT_URL", None)
+
+import main
+
+
+DSN = os.environ.get("GENERATION_TEST_DSN") or "postgresql:///genrefund?host=/var/run/postgresql&user=ubuntu"
+if any(mark in DSN.lower() for mark in ("railway", "rlwy.net", "amazonaws")):
+    raise SystemExit("этот тест не подключается к рабочей базе")
+
+
+class Down:
+    def acquire(self):
+        raise OSError("postgres unavailable")
+
+
+class Pool:
+    def __init__(self, con):
+        self.con = con
+
+    @asynccontextmanager
+    async def acquire(self):
+        yield self.con
+
+
+class GenerationRefundPostgres(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.con = await asyncpg.connect(DSN, timeout=10, command_timeout=10)
+        await self.con.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        await self.con.execute(main.SCHEMA_SQL)
+        self.pool = Pool(self.con)
+        main.db_pool = self.pool
+        main.DB_MIGRATED = True
+        main.GOOGLE_SCRIPT_URL = None
+        main.tg_notify = lambda text: None
+        main._active_generations.clear()
+        main._delivered_generations.clear()
+        main._video_jobs.clear()
+        self.kie_status = main._kie_status
+        self.bh_status = main._bh_status
+        self.create_music = main._bh_create_music
+
+    async def asyncTearDown(self):
+        main._kie_status = self.kie_status
+        main._bh_status = self.bh_status
+        main._bh_create_music = self.create_music
+        main.db_pool = None
+        main.DB_MIGRATED = False
+        main._active_generations.clear()
+        main._delivered_generations.clear()
+        main._video_jobs.clear()
+        await self.con.close()
+
+    def restart(self):
+        main._active_generations.clear()
+        main._delivered_generations.clear()
+        main._video_jobs.clear()
+
+    async def user(self, email, credits=100):
+        await self.con.execute(
+            "INSERT INTO users(email, password_hash, credits) VALUES($1,$2,$3)",
+            email, "isolated", credits)
+
+    async def balance(self, email):
+        return await self.con.fetchval("SELECT credits FROM users WHERE email=$1", email)
+
+    async def hold(self, generation_id):
+        return await self.con.fetchrow(
+            "SELECT status, provider, provider_ref, kind FROM generation_holds WHERE id=$1", generation_id)
+
+    async def refunds(self, email):
+        return await self.con.fetchval(
+            "SELECT COUNT(*) FROM transactions WHERE email=$1 AND kind='refund' "
+            "AND note='Возврат за неудачную генерацию'", email)
+
+    async def charge(self, email, cost, kind, provider="sync", model="", wait_seconds=180, category=None):
+        generation_id = uuid.uuid4().hex
+        result = await main.db_deduct(email, cost, "тест генерации", category or kind, {
+            "id": generation_id, "kind": kind, "provider": provider, "model": model, "wait_seconds": wait_seconds,
+        })
+        if not result.get("success"):
+            raise AssertionError(result)
+        return generation_id
+
+    async def test_text_survives_restart_and_refunds_once(self):
+        email = "text@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 10, "chat", model="flash")
+        await main._hold_generation(generation_id)
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 90)
+        self.assertEqual((await self.hold(generation_id))["status"], "open")
+        self.restart()
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual((await self.hold(generation_id))["status"], "refunded")
+        self.assertEqual(await self.refunds(email), 1)
+        again, confirmed = await main.refund_credits(email, 10, 100, "chat", generation_id, "повтор")
+        await main.reconcile_paid_generations()
+        self.assertEqual(again, 100)
+        self.assertTrue(confirmed)
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual(await self.refunds(email), 1)
+
+    async def test_image_fail_status_refunds_once_after_restart(self):
+        email = "image@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 6, "image", "kie", "kie-flux", 180)
+        await main.generation_ledger.save_ref(self.pool, generation_id, "kie-task-1")
+        main._kie_status = lambda task_id: {"state": "fail", "urls": [], "fail": "модель отклонила"}
+        self.restart()
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual((await self.hold(generation_id))["status"], "refunded")
+        self.assertEqual(await self.refunds(email), 1)
+        job = main._video_jobs[generation_id]
+        self.assertEqual(job["status"], "error")
+        self.assertIn("Картинка", job["error"])
+        self.assertIn("Кредиты вернула.", job["error"])
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual(await self.refunds(email), 1)
+
+    async def test_video_success_is_kept_across_restart(self):
+        email = "video@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 30, "video", "bratukha", "veo-3-1-lite", 900)
+        await main.generation_ledger.save_ref(self.pool, generation_id, "bh-op-1")
+        main._bh_status = lambda op_id: {"status": "completed", "result": {"url": "https://cdn.example/clip.mp4"}}
+        self.restart()
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 70)
+        row = await self.hold(generation_id)
+        self.assertEqual(row["status"], "done")
+        self.assertEqual(await self.refunds(email), 0)
+        job = main._video_jobs[generation_id]
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["url"], "https://cdn.example/clip.mp4")
+        balance, confirmed = await main.refund_credits(email, 30, 70, "video", generation_id, "уже готово")
+        self.assertEqual(balance, 70)
+        self.assertFalse(confirmed)
+        self.assertEqual(await self.balance(email), 70)
+
+    async def test_audio_failure_says_music_and_refunds_once(self):
+        email = "audio@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 30, "audio", "bratukha", "suno", 480)
+        await main._hold_generation(generation_id)
+        main._video_jobs[generation_id] = {
+            "email": email, "model": "suno", "prompt": "тест", "cost": 30, "balance": 70,
+            "status": "running", "created": 0, "chat": "", "progress": 1,
+        }
+        main._bh_create_music = lambda prompt, quality: (_ for _ in ()).throw(RuntimeError("очередь переполнена"))
+        await main._video_worker(generation_id)
+        job = main._video_jobs[generation_id]
+        self.assertEqual(job["status"], "error")
+        self.assertIn("Музыка", job["error"])
+        self.assertNotIn("Видео", job["error"])
+        self.assertIn("Кредиты вернула.", job["error"])
+        self.assertNotIn("Кредиты пока не вернулись", job["error"])
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual((await self.hold(generation_id))["status"], "refunded")
+        self.assertEqual(await self.refunds(email), 1)
+        self.restart()
+        main._bh_status = lambda op_id: {"status": "failed"}
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual(await self.refunds(email), 1)
+
+    async def test_provider_busy_and_expired_wait(self):
+        email = "busy@example.invalid"
+        await self.user(email)
+        busy_id = await self.charge(email, 30, "video", "bratukha", "veo-3-1-lite", 900)
+        await main.generation_ledger.save_ref(self.pool, busy_id, "bh-busy")
+        main._bh_status = lambda op_id: {"status": "busy"} if op_id == "bh-busy" else {"status": "processing"}
+        self.restart()
+        await main.reconcile_paid_generations()
+        self.assertEqual(await self.balance(email), 70)
+        self.assertEqual((await self.hold(busy_id))["status"], "open")
+        self.assertEqual(main._video_jobs[busy_id]["status"], "running")
+        expired_id = await self.charge(email, 30, "audio", "bratukha", "suno", 60)
+        await main.generation_ledger.save_ref(self.pool, expired_id, "bh-late")
+        await self.con.execute(
+            "UPDATE generation_holds SET created_at=now() - interval '2 hours' WHERE id=$1", expired_id)
+        await main._hold_generation(expired_id)
+        await main.reconcile_paid_generations()
+        self.assertEqual((await self.hold(expired_id))["status"], "open")
+        self.assertEqual(await self.balance(email), 40)
+        await main._release_generation(expired_id)
+        await main.reconcile_paid_generations()
+        self.assertEqual((await self.hold(expired_id))["status"], "refunded")
+        self.assertEqual(await self.balance(email), 70)
+        self.assertEqual(await self.refunds(email), 1)
+        job = main._video_jobs[expired_id]
+        self.assertIn("Музыка", job["error"])
+        self.assertNotIn("Видео", job["error"])
+
+    async def test_postgres_down_does_not_claim_refund(self):
+        email = "down@example.invalid"
+        await self.user(email)
+        generation_id = await self.charge(email, 10, "chat", model="flash")
+        self.restart()
+        main.db_pool = Down()
+        balance, confirmed = await main.refund_credits(email, 10, 90, "chat", generation_id, "база легла")
+        self.assertFalse(confirmed)
+        self.assertEqual(balance, 90)
+        self.assertNotIn("Кредиты вернула.", main.refund_phrase(confirmed))
+        self.assertIn("не вернулись", main.refund_phrase(confirmed))
+        self.assertEqual(await self.balance(email), 90)
+        self.assertEqual((await self.hold(generation_id))["status"], "open")
+        await main._reconcile_generations_safe()
+        self.assertEqual(await self.balance(email), 90)
+        main.db_pool = self.pool
+        state = await main.generation_ledger.request_refund(self.pool, generation_id, "повтор после обрыва")
+        self.assertEqual(state["status"], "refund_pending")
+        main.db_pool = Down()
+        balance, confirmed = await main.refund_credits(email, 10, 90, "chat", generation_id, "снова нет базы")
+        self.assertFalse(confirmed)
+        self.assertEqual(await self.balance(email), 90)
+        self.assertEqual((await self.hold(generation_id))["status"], "refund_pending")
+        self.assertEqual(await self.refunds(email), 0)
+        main.db_pool = self.pool
+        await main._reconcile_generations_safe()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual((await self.hold(generation_id))["status"], "refunded")
+        self.assertEqual(await self.refunds(email), 1)
+        await main._reconcile_generations_safe()
+        self.assertEqual(await self.balance(email), 100)
+        self.assertEqual(await self.refunds(email), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
