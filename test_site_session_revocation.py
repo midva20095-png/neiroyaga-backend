@@ -2,7 +2,7 @@ import unittest
 from contextlib import asynccontextmanager
 
 import site_session
-from site_session_revocation import RevocationRegistry, SCHEMA, UPSERT, LOAD, CLEAN
+from site_session_revocation import RevocationRegistry, SCHEMA, UPSERT, LOAD, CLEAN, LOOKUP
 
 
 class FakePool:
@@ -26,6 +26,12 @@ class FakePool:
             self.rows = {k: v for k, v in self.rows.items() if v > args[0]}
         elif sql != SCHEMA:
             raise AssertionError("Unexpected SQL")
+
+    async def fetchval(self, sql, key, now):
+        self.calls.append(sql)
+        assert sql == LOOKUP
+        exp = self.rows.get(key)
+        return exp if exp is not None and exp > now else None
 
     async def fetch(self, sql, now):
         self.calls.append(sql)
@@ -90,3 +96,25 @@ class RevocationTests(unittest.IsolatedAsyncioTestCase):
         await self.registry.refresh()
         self.assertEqual(self.pool.rows, {})
         self.assertEqual(self.registry._revoked, {})
+
+    async def test_authoritative_lookup_does_not_accept_stale_negative(self):
+        await self.registry.initialize()
+        other = RevocationRegistry(self.pool, lambda: self.now)
+        await other.initialize()
+        self.assertFalse(await self.registry.is_revoked_authoritative(self.a))
+        await other.revoke(self.a)
+        self.assertFalse(self.registry.is_revoked(self.a))
+        self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
+        self.assertFalse(await self.registry.is_revoked_authoritative(self.b))
+        before = len(self.pool.calls)
+        self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
+        self.assertEqual(len(self.pool.calls), before)
+
+    async def test_authoritative_lookup_fails_closed_before_ready_or_after_expiry(self):
+        self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
+        await self.registry.initialize()
+        self.pool.fail = True
+        with self.assertRaises(ConnectionError):
+            await self.registry.is_revoked_authoritative(self.a)
+        self.now = 160
+        self.assertTrue(await self.registry.is_revoked_authoritative(self.a))
