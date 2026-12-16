@@ -1,9 +1,8 @@
 """Persistent session revocation registry for the existing PostgreSQL backend.
 
-The synchronous lookup is local, so existing token checks need no per-request SQL.
-Load before serving authenticated traffic. A local cache alone is not a
-multi-worker invalidation protocol; do not activate on overlapping workers
-without a verified synchronization mechanism.
+Positive revocations may be cached locally; an absent fingerprint must be
+checked against PostgreSQL before granting access. This prevents a stale
+negative cache from accepting a revoked token after deployment overlap.
 """
 import asyncio
 import time
@@ -23,6 +22,7 @@ ON CONFLICT (fingerprint) DO UPDATE SET expires_at =
 """
 LOAD = "SELECT fingerprint, expires_at FROM site_revoked_sessions WHERE expires_at > $1"
 CLEAN = "DELETE FROM site_revoked_sessions WHERE expires_at <= $1"
+LOOKUP = "SELECT expires_at FROM site_revoked_sessions WHERE fingerprint=$1 AND expires_at > $2"
 
 
 class RevocationRegistry:
@@ -41,6 +41,21 @@ class RevocationRegistry:
         if not self.ready or claims is None:
             return True
         return self._revoked.get(claims.fingerprint, 0) > self._now()
+
+    async def is_revoked_authoritative(self, claims):
+        """Never cache a negative result. DB errors propagate; caller denies access."""
+        if not self.ready or claims is None or claims.expires <= self._now():
+            return True
+        if self.is_revoked(claims):
+            return True
+        async with self._pool.acquire() as con:
+            exp = await con.fetchval(LOOKUP, claims.fingerprint, self._now())
+        if exp is not None:
+            self._revoked[claims.fingerprint] = max(
+                int(exp), self._revoked.get(claims.fingerprint, 0))
+            return True
+        # A concurrent revoke in this process may have completed during the lookup.
+        return claims.expires <= self._now() or self.is_revoked(claims)
 
     async def initialize(self):
         async with self._lock:
