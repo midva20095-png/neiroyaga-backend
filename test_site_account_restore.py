@@ -7,7 +7,7 @@ import os
 import unittest
 
 import asyncpg
-from site_account_backup import encode_row, encrypt, decrypt
+from site_account_backup import encode_row, encrypt, decrypt, restore_sql
 
 
 def synthetic_hash(password, salt):
@@ -71,6 +71,46 @@ class RestoreRehearsal(unittest.IsolatedAsyncioTestCase):
                 await tx.rollback()
             self.assertIsNone(await con.fetchval("SELECT to_regclass('pg_temp.ny_restore_rehearsal')::text"))
         finally:
+            await con.close()
+
+
+class RestoreGeneration(unittest.IsolatedAsyncioTestCase):
+    async def test_restore_retires_generation_zero_and_never_moves_backward(self):
+        dsn = os.environ.get("DATABASE_URL")
+        if not dsn:
+            self.fail("DATABASE_URL unavailable for rehearsal")
+        con = await asyncpg.connect(dsn, timeout=8, command_timeout=8)
+        tx = con.transaction()
+        try:
+            await tx.start()
+            await con.execute("""
+                CREATE TEMP TABLE ny_restore_generation (
+                    email TEXT PRIMARY KEY,
+                    password_hash TEXT NOT NULL,
+                    credits INTEGER NOT NULL,
+                    session_generation BIGINT NOT NULL DEFAULT 0
+                ) ON COMMIT DROP
+            """)
+            old_hash = synthetic_hash("old-password", "c" * 32)
+            await con.execute(
+                "INSERT INTO ny_restore_generation(email, credits, password_hash, session_generation) VALUES($1,10,$2,0)",
+                "old@example.invalid", old_hash)
+            await con.execute(restore_sql("ny_restore_generation"), "old@example.invalid", 10, old_hash)
+            self.assertEqual(await con.fetchval(
+                "SELECT session_generation FROM ny_restore_generation WHERE email=$1",
+                "old@example.invalid"), 1)
+            await con.execute(restore_sql("ny_restore_generation"), "old@example.invalid", 11, old_hash)
+            self.assertEqual(await con.fetchval(
+                "SELECT session_generation FROM ny_restore_generation WHERE email=$1",
+                "old@example.invalid"), 2)
+            fresh_hash = synthetic_hash("fresh-password", "d" * 32)
+            await con.execute(restore_sql("ny_restore_generation"), "fresh@example.invalid", 3, fresh_hash)
+            self.assertEqual(await con.fetchval(
+                "SELECT session_generation FROM ny_restore_generation WHERE email=$1",
+                "fresh@example.invalid"), 1)
+        finally:
+            await tx.rollback()
+            self.assertIsNone(await con.fetchval("SELECT to_regclass('pg_temp.ny_restore_generation')::text"))
             await con.close()
 
 

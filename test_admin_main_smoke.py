@@ -13,6 +13,14 @@ class MainSmoke(unittest.TestCase):
             with patch("dotenv.load_dotenv",return_value=False):
                 import main
         cls.main=main
+        class ReadyRegistry:
+            ready = True
+            async def is_revoked_authoritative(self, claims):
+                return False
+        async def generation(email):
+            return 0
+        main._session_registry = ReadyRegistry()
+        main._account_generation = generation
         cls.client=TestClient(main.app)
 
     def test_admin_registration(self):

@@ -35,6 +35,18 @@ class SessionUserTest(unittest.TestCase):
         self.assertEqual(email, "")
         self.assertEqual(got, "")
 
+    def test_query_token_is_not_a_session(self):
+        token = make_token("fixture@example.invalid")
+        email, got = site_session.pick_user("", "", "", "fixture@example.invalid", token, SECRET, True)
+        self.assertEqual(email, "fixture@example.invalid")
+        self.assertEqual(got, "")
+
+    def test_new_tokens_carry_password_generation(self):
+        token = site_session.issue("fixture@example.invalid", SECRET, 60, now=100, generation=4)
+        claims = site_session.claims(token, SECRET, now=101)
+        self.assertEqual(claims.generation, 4)
+        self.assertEqual(len(base64.urlsafe_b64decode(token).decode().split("|")), 5)
+
 
 class SessionIdentityTest(unittest.TestCase):
     def test_two_logins_same_second_have_distinct_fingerprints(self):

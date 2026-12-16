@@ -2,7 +2,9 @@ import base64
 import hashlib
 import hmac
 import unittest
+import site_session
 import site_ws_auth
+from site_socket_guard import bind_socket
 
 
 def signed(email, expiry, secret="fixture-secret"):
@@ -52,6 +54,7 @@ class FakeSocket:
         self.closed = None
         self.received = 0
         self.messages = []
+        self.scope = {"site_session_guard": type("Conn", (), {"closed": False, "claims": None})()}
 
     async def accept(self):
         self.accepted += 1
@@ -94,7 +97,8 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
         env = {"SESSION_REVOCATION_ENABLED": False, "WebSocket": FakeSocket, "asyncio": asyncio, "site_ws_auth": site_ws_auth,
                "APP_SECRET": "fixture-secret", "WebSocketDisconnect": FakeDisconnect,
                "check_and_deduct_credits": credits, "safe_send": send,
-               "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None}
+               "is_authorized": legacy, "token_subject": subject, "print": lambda *a: None,
+               "bind_socket": bind_socket, "site_session": site_session}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), "actual_handshake", "exec"), env)
         self.handshake = env["websocket_endpoint"]
 
@@ -137,13 +141,14 @@ class ActualEndpointHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ws.closed, 4401)
         self.assertEqual(self.charges, [])
 
-    async def test_legacy_handshake_unchanged(self):
+    async def test_legacy_query_token_rejected(self):
         ws = FakeSocket({"token": "legacy-fixture"}, None)
         await self.handshake(ws, "fixture@example.invalid")
-        self.assertEqual(self.legacy_calls, [("fixture@example.invalid", "legacy-fixture")])
+        self.assertEqual(ws.closed, 1008)
+        self.assertEqual(ws.accepted, 0)
         self.assertEqual(ws.received, 0)
-        self.assertNotIn("auth", ws.messages[0])
-        self.assertEqual(self.charges, [("fixture@example.invalid", 0)])
+        self.assertEqual(self.legacy_calls, [])
+        self.assertEqual(self.charges, [])
 
 
 
@@ -170,7 +175,7 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
                "site_ws_auth": site_ws_auth, "APP_SECRET": "fixture-secret",
                "WebSocketDisconnect": FakeDisconnect, "token_subject": subject,
                "norm_email": lambda e: str(e or "").strip().lower(),
-               "is_authorized": authorized,
+               "is_authorized": authorized, "bind_socket": bind_socket, "site_session": site_session,
                "support_acc_id": lambda email: self.cabinet if email == self.email else "acc_" + "c"*20,
                "support_site_acc_id": lambda email: self.site if email == self.email else "acc_s" + "d"*20,
                "support_conns": self.connections, "db_ready": lambda: False}
@@ -207,16 +212,16 @@ class CabinetSocketHandshakeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ws.closed, 1008)
         self.assertEqual(self.connections, {})
 
-    async def test_legacy_cabinet_and_separate_site_preserved(self):
+    async def test_legacy_query_token_closed_and_site_frame_kept(self):
         legacy = self.socket({"email": self.email, "token": self.token})
         await self.handshake(legacy, self.cabinet)
-        self.assertEqual(legacy.accepted, 1)
-        self.assertFalse(self.connections[self.cabinet]["site_account"])
+        self.assertEqual(legacy.closed, 1008)
+        self.assertEqual(legacy.accepted, 0)
+        self.assertNotIn(self.cabinet, self.connections)
         separate = self.socket({"auth": "frame"}, "SYSTEM_OP_AUTH:" + self.token)
         await self.handshake(separate, self.site)
         self.assertEqual(separate.accepted, 1)
         self.assertTrue(self.connections[self.site]["site_account"])
-        self.assertIs(self.connections[self.cabinet]["ws"], legacy)
 
 
 if __name__ == "__main__":
