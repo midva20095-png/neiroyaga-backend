@@ -84,18 +84,18 @@ class NeonSparkTest(unittest.TestCase):
         self.assertIsInstance(neon_text.credit_view(10, 0), int)
         self.assertEqual(neon_text.credit_view(8, 94), 8.94)
 
-    def test_carbon_token_rates_are_lower_and_have_no_tools(self):
-        carbon = neon_text.price({"usageMetadata": USAGE}, FX, "gemini-4-carbon")
+    def test_hydrogen_token_rates_are_lower_and_have_no_tools(self):
+        hydrogen = neon_text.price({"usageMetadata": USAGE}, FX, "gemini-4-hydrogen")
         neon = neon_text.price({"usageMetadata": USAGE}, FX)
-        self.assertEqual(carbon["facts"]["microKieCredits"], 1000 * 160 + 500 * 800)
-        self.assertEqual(carbon["facts"]["model"], "gemini-4-carbon")
-        self.assertLess(carbon["amount"], neon["amount"])
-        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX, "gemini-4-carbon")
-        self.assertEqual(cached["facts"]["microKieCredits"], 500 * 160 + 500 * 8 + 500 * 800)
-        plan = neon_text.budget("Вопрос", [], 100, FX, "gemini-4-carbon")
+        self.assertEqual(hydrogen["facts"]["microKieCredits"], 1000 * 120 + 500 * 600)
+        self.assertEqual(hydrogen["facts"]["model"], "gemini-4-hydrogen")
+        self.assertLess(hydrogen["amount"], neon["amount"])
+        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX, "gemini-4-hydrogen")
+        self.assertEqual(cached["facts"]["microKieCredits"], 500 * 120 + 500 * 6 + 500 * 600)
+        plan = neon_text.budget("Вопрос", [], 100, FX, "gemini-4-hydrogen")
         self.assertEqual(plan["maxOutputTokens"], 1800)
         self.assertLessEqual(plan["hold"], 500)
-        row = neon_text.public_row("gemini-4-carbon")
+        row = neon_text.public_row("gemini-4-hydrogen")
         self.assertTrue(row["metered"])
         self.assertEqual(row["credits"], 5)
         self.assertNotIn("KIE", row["desc"])
@@ -112,11 +112,11 @@ class NeonSparkTest(unittest.TestCase):
         original = neon_text.requests.post
         neon_text.requests.post = post
         try:
-            parsed = neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-carbon")
+            parsed = neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-hydrogen")
         finally:
             neon_text.requests.post = original
         self.assertEqual(parsed["text"], "Ответ готов")
-        self.assertEqual(captured["url"], "https://api.kie.ai/gemini/v1/models/gemini-4-carbon:streamGenerateContent")
+        self.assertEqual(captured["url"], "https://api.kie.ai/gemini/v1/models/gemini-4-hydrogen:streamGenerateContent")
         self.assertNotIn("tools", captured["json"])
         self.assertFalse(captured["json"]["generationConfig"]["thinkingConfig"]["includeThoughts"])
 
@@ -133,9 +133,12 @@ class NeonSparkTest(unittest.TestCase):
     def test_catalog_keeps_old_deepseek_out_and_prices_the_new_families(self):
         self.assertNotIn("deepseek-v4-1-flash", neon_text.MODELS)
         self.assertNotIn("kie-deepseek", neon_text.MODELS)
-        self.assertGreaterEqual(len(neon_text.MODELS), 30)
+        self.assertEqual(len(neon_text.MODELS), 25)
+        for gone in ("gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
+                     "gemini-3.1-pro", "gemini-3-pro", "claude-haiku-5-5", "claude-opus-4-6", "claude-opus-4-5"):
+            self.assertNotIn(gone, neon_text.MODELS)
         self.assertEqual(neon_text.MODELS["gemini-4-neon"]["cap"], 5)
-        self.assertEqual(neon_text.MODELS["gemini-4-carbon"]["cap"], 5)
+        self.assertEqual(neon_text.MODELS["gemini-4-hydrogen"]["cap"], 5)
         self.assertGreater(neon_text.MODELS["claude-fable-5"]["cap"], 5)
         self.assertLessEqual(neon_text.MODELS["claude-fable-5"]["cap"] * 100, 4000)
         for key, spec in neon_text.MODELS.items():
@@ -144,24 +147,24 @@ class NeonSparkTest(unittest.TestCase):
             self.assertEqual(row["photo"], "forbidden")
             self.assertEqual(row["credits"], spec["cap"])
             self.assertNotIn("tools", spec)
-        argon = neon_text.price({"usage": {
+        chat = neon_text.price({"usage": {
             "prompt_tokens": 1000, "completion_tokens": 400,
             "prompt_tokens_details": {"cached_tokens": 200},
             "completion_tokens_details": {"reasoning_tokens": 50},
-            "total_tokens": 1400}}, FX, "gemini-4-argon")
-        self.assertEqual(argon["facts"]["microKieCredits"], 800 * 160 + 200 * 8 + 400 * 800)
+            "total_tokens": 1400}}, FX, "gpt-5-2")
+        self.assertEqual(chat["facts"]["microKieCredits"], 1000 * 875 + 400 * 7000)
         half = neon_text.price({"usage": {"prompt_tokens": 1000, "completion_tokens": 400}}, FX, "gpt-5-2")
         self.assertEqual(half["facts"]["microKieCredits"], 1000 * 875 + 400 * 7000)
         self.assertEqual(half["facts"]["unit"], 10_000_000)
         self.assertEqual(half["amount"], neon_text.sparks((1000 * 875 + 400 * 7000, 10_000_000), FX["rate"]))
-        claude = neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400}}, FX, "claude-haiku-5-5")
-        self.assertEqual(claude["facts"]["microKieCredits"], 1000 * 12 + 400 * 60)
+        claude = neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400}}, FX, "claude-haiku-4-5")
+        self.assertEqual(claude["facts"]["microKieCredits"], 1000 * 55 + 400 * 285)
         grok = neon_text.price({"usage": {
             "input_tokens": 1000, "output_tokens": 400,
             "output_tokens_details": {"reasoning_tokens": 100}}}, FX, "grok-4-7")
         self.assertEqual(grok["facts"]["microKieCredits"], 1000 * 160 + 400 * 480)
         with self.assertRaises(neon_text.NeonError):
-            neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400, "cache_creation_input_tokens": 10}}, FX, "claude-haiku-5-5")
+            neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400, "cache_creation_input_tokens": 10}}, FX, "claude-haiku-4-5")
 
     def test_other_families_hide_reasoning_and_send_no_tools(self):
         chat = "\n".join([
@@ -199,24 +202,23 @@ class NeonSparkTest(unittest.TestCase):
             captured.setdefault("calls", []).append((url, json))
             class Response:
                 status_code = 200
-                text = chat if "argon" in url or "gpt-5-2" in url else claude if "claude" in url else reply
+                text = chat if "gpt-5-2" in url else claude if "claude" in url else reply
             return Response()
 
         original = neon_text.requests.post
         neon_text.requests.post = post
         try:
-            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-argon")
-            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "claude-haiku-5-5")
+            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gpt-5-2")
+            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "claude-haiku-4-5")
             neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "grok-4-7")
         finally:
             neon_text.requests.post = original
-        argon, haiku, grok_call = captured["calls"]
-        self.assertEqual(argon[0], "https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions")
-        self.assertEqual(argon[1]["reasoning_effort"], "low")
-        self.assertEqual(argon[1]["max_tokens"], 256)
-        self.assertNotIn("tools", argon[1])
+        chat_call, haiku, grok_call = captured["calls"]
+        self.assertEqual(chat_call[0], "https://api.kie.ai/gpt-5-2/v1/chat/completions")
+        self.assertEqual(chat_call[1]["max_tokens"], 256)
+        self.assertNotIn("tools", chat_call[1])
         self.assertEqual(haiku[0], "https://api.kie.ai/claude/v1/messages")
-        self.assertEqual(haiku[1]["model"], "claude-haiku-5-5")
+        self.assertEqual(haiku[1]["model"], "claude-haiku-4-5")
         self.assertNotIn("tools", haiku[1])
         self.assertEqual(grok_call[0], "https://api.kie.ai/grok/v1/responses")
         self.assertEqual(grok_call[1]["model"], "grok-4-7")

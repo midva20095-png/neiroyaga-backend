@@ -56,23 +56,9 @@ def _fill():
         desc="Оплата по факту за вопрос и ответ, до 5 кр. Без фото.",
         path="/gemini/v1/models/gemini-4-neon:streamGenerateContent",
         inp=240, cache=12, out=1200, cap=5, thinking=_LOW)
-    add("gemini-4-carbon", name="Gemini 4 Carbon",
-        desc="Сильные рассуждения. Оплата по факту, до 5 кр. Без фото.",
-        path="/gemini/v1/models/gemini-4-carbon:streamGenerateContent",
-        inp=160, cache=8, out=800, cap=5, thinking=_LOW)
     add("gemini-4-hydrogen", name="Gemini 4 Hydrogen",
         path="/gemini/v1/models/gemini-4-hydrogen:streamGenerateContent",
         inp=120, cache=6, out=600, thinking=_LOW)
-    add("gemini-4-argon", name="Gemini 4 Argon", family="chat", reasoning="low",
-        path="/gemini-4-argon-openai/v1/chat/completions", inp=160, cache=8, out=800)
-    add("gemini-3-8-flash", name="Gemini 3.8 Flash",
-        path="/gemini/v1/models/gemini-3-8-flash:streamGenerateContent", inp=45, out=225)
-    add("gemini-3-6-flash", name="Gemini 3.6 Flash",
-        path="/gemini/v1/models/gemini-3-6-flash:streamGenerateContent", inp=45, out=225)
-    add("gemini-3.1-pro", name="Gemini 3.1 Pro", family="chat",
-        path="/gemini-3.1-pro/v1/chat/completions", inp=100, out=700)
-    add("gemini-3-pro", name="Gemini 3 Pro", family="chat",
-        path="/gemini-3-pro/v1/chat/completions", inp=100, out=700)
     add("gpt-6-3-astra", name="GPT-6.3 Astra", family="responses", api="gpt-6-3-astra",
         path="/codex/v1/responses", inp=480, cache=24, out=2400)
     add("gpt-6-2-astra", name="GPT-6.2 Astra", family="responses", api="gpt-6-2-astra",
@@ -90,7 +76,6 @@ def _fill():
     add("gpt-5-2", name="GPT-5.2", family="chat", path="/gpt-5-2/v1/chat/completions",
         inp=875, cache=875, out=7000, unit=10_000_000)
     for key, name, inp, out in (
-        ("claude-haiku-5-5", "Claude Haiku 5.5", 12, 60),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5", 160, 800),
         ("claude-opus-5-5", "Claude Opus 5.5", 320, 1600),
         ("claude-fable-5", "Claude Fable 5", 800, 4000),
@@ -98,9 +83,7 @@ def _fill():
         ("claude-sonnet-5", "Claude Sonnet 5", 170, 855),
         ("claude-opus-4-8", "Claude Opus 4.8", 400, 2000),
         ("claude-opus-4-7", "Claude Opus 4.7", 285, 1430),
-        ("claude-opus-4-6", "Claude Opus 4.6", 285, 1430),
         ("claude-sonnet-4-6", "Claude Sonnet 4.6", 170, 855),
-        ("claude-opus-4-5", "Claude Opus 4.5", 285, 1430),
         ("claude-sonnet-4-5", "Claude Sonnet 4.5", 170, 855),
         ("claude-haiku-4-5", "Claude Haiku 4.5", 55, 285),
     ):
