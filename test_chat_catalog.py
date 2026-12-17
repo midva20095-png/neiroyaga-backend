@@ -74,15 +74,16 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertNotIn("kie-haiku", text)
         ids = {item["id"] for item in extra_models()}
         self.assertIn("gemini-4-neon", ids)
-        self.assertIn("gemini-4-carbon", ids)
-        haiku = next(item for item in extra_models() if item["id"] == "claude-haiku-5-5")
-        self.assertTrue(haiku["metered"])
+        self.assertIn("gemini-4-hydrogen", ids)
+        for gone in ("gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
+                     "gemini-3.1-pro", "gemini-3-pro", "claude-haiku-5-5", "claude-opus-4-6", "claude-opus-4-5"):
+            self.assertNotIn(gone, ids)
+        hydrogen = next(item for item in extra_models() if item["id"] == "gemini-4-hydrogen")
+        self.assertTrue(hydrogen["metered"])
+        self.assertEqual(hydrogen["credits"], 5)
         deepseek = next(item for item in extra_models() if item["id"] == "kie-deepseek")
         self.assertEqual(deepseek["credits"], 2)
         self.assertFalse(deepseek.get("metered"))
-        carbon = next(item for item in extra_models() if item["id"] == "gemini-4-carbon")
-        self.assertTrue(carbon["metered"])
-        self.assertEqual(carbon["credits"], 5)
         self.assertIn("if (v.metered) return 'до ' + v.credits + ' кр.';", text)
         self.assertIn("function money(", text)
         server = pathlib.Path(__file__).with_name("main.py").read_text(encoding="utf-8")
