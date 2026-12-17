@@ -85,14 +85,16 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertEqual(sum(1 for item in extra_models() if item["id"] == "gpt-6-3-astra"), 1)
         self.assertNotIn("gpt-6.3-astra", ids)
         deepseek = next(item for item in extra_models() if item["id"] == "kie-deepseek")
-        self.assertEqual(deepseek["credits"], 2)
-        self.assertFalse(deepseek.get("metered"))
+        self.assertTrue(deepseek["metered"])
+        self.assertEqual(deepseek["credits"], 5)
+        self.assertEqual(deepseek["desc"], "Дешёвый короткий ответ. Без фото.")
         self.assertIn("if (v.metered) return 'до ' + v.credits + ' кр.';", text)
         self.assertIn("function money(", text)
         server = pathlib.Path(__file__).with_name("main.py").read_text(encoding="utf-8")
         start = server.find("KIE_CHAT_MODELS = {")
         end = server.find("VIDEO_MODELS.update", start)
         self.assertNotIn("haiku", server[start:end].lower())
+        self.assertNotIn("kie-deepseek", server[start:end])
 
 
 if __name__ == "__main__":
