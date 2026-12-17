@@ -5543,7 +5543,7 @@ VIDEO_MODELS = {
                         {"id": "normal", "name": "Быстро", "desc": "Обычный режим: быстро и стабильно", "credits": 6},
                     ], "quality": "normal"},
     "gpt-image-2": {"kind": "image", "tool": "gpt-image-2", "name": "GPT Image 2", "credits": 30,
-                    "desc": "Точный текст на картинке, правка фото по описанию", "resolution": "1k", "cheap_first": True,
+                    "desc": "Точный текст на картинке, правка фото по описанию", "resolution": "1k",
                     "photo": None, "aspects": ["1:1", "4:5", "3:4", "9:16", "4:3", "16:9"],
                     "qualities": [
                         {"id": "low", "name": "Быстро", "desc": "Черновик, простые картинки", "credits": 6},
@@ -5769,6 +5769,17 @@ def _video_prompt(prompt: str, has_image: bool, aspect: str) -> str:
         parts = [f"{p}.", "Плавное кинематографичное видео, детальная картинка."]
     parts += [VIDEO_ORIENT_RU.get(aspect, ""), _video_text_rule(p), _video_sound_rule(p)]
     return " ".join(x for x in parts if x)
+
+
+def _image_attempt_modes(spec: dict, quality: str):
+    """Режим поставщика для картинки. У GPT Image 2 он совпадает с оплаченным качеством."""
+    if spec.get("tool") == "gpt-image-2":
+        return ["normal"]
+    cheap = spec.get("cheap_first") and quality != "low"
+    modes = ["cheap", "normal"] if cheap else (["normal"] if spec.get("cheap_first") else [None])
+    if spec.get("tool") == "nano-banana":
+        modes = list(modes) + ["again"]
+    return modes
 
 
 def _bh_create_image(slug: str, prompt: str, image_url, aspect: str, mode: str, quality: str):
@@ -6430,10 +6441,7 @@ async def _video_worker(job_id: str):
             print(f"✅ {job['model']} готово для {job['email']}")
             return
         is_image = m.get("kind") == "image"
-        cheap = m.get("cheap_first") and job.get("quality") != "low"  # у low цена одинаковая — сразу обычный режим
-        modes = (["cheap", "normal"] if cheap else (["normal"] if m.get("cheap_first") else [None])) if is_image else [None]
-        if is_image and m.get("tool") == "nano-banana":
-            modes = list(modes) + ["again"]
+        modes = _image_attempt_modes(m, job.get("quality")) if is_image else [None]
         last_err = None
         for mode in modes:
             try:
