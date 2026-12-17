@@ -130,6 +130,99 @@ class NeonSparkTest(unittest.TestCase):
         self.assertEqual(turns[0]["question"], "Привет")
         self.assertEqual(turns[0]["answer"], "Здравствуйте")
 
+    def test_catalog_keeps_old_deepseek_out_and_prices_the_new_families(self):
+        self.assertNotIn("deepseek-v4-1-flash", neon_text.MODELS)
+        self.assertNotIn("kie-deepseek", neon_text.MODELS)
+        self.assertGreaterEqual(len(neon_text.MODELS), 30)
+        self.assertEqual(neon_text.MODELS["gemini-4-neon"]["cap"], 5)
+        self.assertEqual(neon_text.MODELS["gemini-4-carbon"]["cap"], 5)
+        self.assertGreater(neon_text.MODELS["claude-fable-5"]["cap"], 5)
+        self.assertLessEqual(neon_text.MODELS["claude-fable-5"]["cap"] * 100, 4000)
+        for key, spec in neon_text.MODELS.items():
+            row = neon_text.public_row(key)
+            self.assertTrue(row["metered"])
+            self.assertEqual(row["photo"], "forbidden")
+            self.assertEqual(row["credits"], spec["cap"])
+            self.assertNotIn("tools", spec)
+        argon = neon_text.price({"usage": {
+            "prompt_tokens": 1000, "completion_tokens": 400,
+            "prompt_tokens_details": {"cached_tokens": 200},
+            "completion_tokens_details": {"reasoning_tokens": 50},
+            "total_tokens": 1400}}, FX, "gemini-4-argon")
+        self.assertEqual(argon["facts"]["microKieCredits"], 800 * 160 + 200 * 8 + 400 * 800)
+        half = neon_text.price({"usage": {"prompt_tokens": 1000, "completion_tokens": 400}}, FX, "gpt-5-2")
+        self.assertEqual(half["facts"]["microKieCredits"], 1000 * 875 + 400 * 7000)
+        self.assertEqual(half["facts"]["unit"], 10_000_000)
+        self.assertEqual(half["amount"], neon_text.sparks((1000 * 875 + 400 * 7000, 10_000_000), FX["rate"]))
+        claude = neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400}}, FX, "claude-haiku-5-5")
+        self.assertEqual(claude["facts"]["microKieCredits"], 1000 * 12 + 400 * 60)
+        grok = neon_text.price({"usage": {
+            "input_tokens": 1000, "output_tokens": 400,
+            "output_tokens_details": {"reasoning_tokens": 100}}}, FX, "grok-4-7")
+        self.assertEqual(grok["facts"]["microKieCredits"], 1000 * 160 + 400 * 480)
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.price({"usage": {"input_tokens": 1000, "output_tokens": 400, "cache_creation_input_tokens": 10}}, FX, "claude-haiku-5-5")
+
+    def test_other_families_hide_reasoning_and_send_no_tools(self):
+        chat = "\n".join([
+            'data: {"choices":[{"delta":{"content":"Готово"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12},"credits_consumed":0.02}',
+            "data: [DONE]",
+        ])
+        parsed = neon_text.parse(chat, "chat")
+        self.assertEqual(parsed["text"], "Готово")
+        self.assertEqual(parsed["credits_consumed"], 0.02)
+        claude = "\n".join([
+            'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"скрыто"}}',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Готово"}}',
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2},"credits_consumed":0.02}',
+            'data: {"type":"message_stop"}',
+        ])
+        parsed = neon_text.parse(claude, "claude")
+        self.assertEqual(parsed["text"], "Готово")
+        self.assertNotIn("скрыто", parsed["text"])
+        reply = "\n".join([
+            'data: {"type":"response.output_text.delta","delta":"Готово"}',
+            'data: {"type":"response.reasoning_summary_text.delta","delta":"скрыто"}',
+            'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":2},"credits_consumed":0.02}}',
+        ])
+        parsed = neon_text.parse(reply, "responses")
+        self.assertEqual(parsed["text"], "Готово")
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.parse(claude.replace('message_stop"}', 'message_start"}'), "claude")
+        long = neon_text.budget("а" * 4000, [], 100, FX, "claude-fable-5")
+        self.assertGreater(long["hold"], 500)
+        self.assertLessEqual(long["hold"], neon_text.MODELS["claude-fable-5"]["cap"] * 100)
+        captured = {}
+
+        def post(url, json=None, headers=None, timeout=None, allow_redirects=None):
+            captured.setdefault("calls", []).append((url, json))
+            class Response:
+                status_code = 200
+                text = chat if "argon" in url or "gpt-5-2" in url else claude if "claude" in url else reply
+            return Response()
+
+        original = neon_text.requests.post
+        neon_text.requests.post = post
+        try:
+            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-argon")
+            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "claude-haiku-5-5")
+            neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "grok-4-7")
+        finally:
+            neon_text.requests.post = original
+        argon, haiku, grok_call = captured["calls"]
+        self.assertEqual(argon[0], "https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions")
+        self.assertEqual(argon[1]["reasoning_effort"], "low")
+        self.assertEqual(argon[1]["max_tokens"], 256)
+        self.assertNotIn("tools", argon[1])
+        self.assertEqual(haiku[0], "https://api.kie.ai/claude/v1/messages")
+        self.assertEqual(haiku[1]["model"], "claude-haiku-5-5")
+        self.assertNotIn("tools", haiku[1])
+        self.assertEqual(grok_call[0], "https://api.kie.ai/grok/v1/responses")
+        self.assertEqual(grok_call[1]["model"], "grok-4-7")
+        self.assertEqual(grok_call[1]["max_output_tokens"], 256)
+        self.assertNotIn("tools", grok_call[1])
+
 
 if __name__ == "__main__":
     unittest.main()

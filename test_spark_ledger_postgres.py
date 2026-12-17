@@ -92,6 +92,14 @@ class SparkLedgerPostgres(unittest.IsolatedAsyncioTestCase):
                 self.pool, "spark@example.invalid", uuid.uuid4().hex, "gemini-4-carbon", "Ещё", [], FX, None)
         self.assertEqual(await self.con.fetchval("SELECT COUNT(*) FROM neon_charge WHERE paid IS NULL"), 1)
 
+    async def test_expensive_model_reserves_more_than_five_credits(self):
+        await self.con.execute("UPDATE users SET credits=40 WHERE email=$1", "spark@example.invalid")
+        charge = uuid.uuid4().hex
+        plan = await spark_ledger.reserve(
+            self.pool, "spark@example.invalid", charge, "claude-fable-5", "а" * 4000, [], FX, None)
+        self.assertGreater(plan["hold"], 500)
+        self.assertEqual(await self.balance(), neon_text.from_kopecks(4000 - plan["hold"]))
+
     async def test_stale_reserve_is_returned(self):
         charge = uuid.uuid4().hex
         await spark_ledger.reserve(

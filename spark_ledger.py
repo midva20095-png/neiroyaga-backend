@@ -11,12 +11,14 @@ CREATE TABLE IF NOT EXISTS neon_charge (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL,
     model TEXT NOT NULL,
-    held INT NOT NULL CHECK (held BETWEEN 1 AND 500),
+    held INT NOT NULL CHECK (held BETWEEN 1 AND 4000),
     paid INT CHECK (paid BETWEEN 0 AND held),
     facts JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS neon_one_open ON neon_charge (email) WHERE paid IS NULL;
+ALTER TABLE neon_charge DROP CONSTRAINT IF EXISTS neon_charge_held_check;
+ALTER TABLE neon_charge ADD CONSTRAINT neon_charge_held_check CHECK (held BETWEEN 1 AND 4000);
 """
 
 
