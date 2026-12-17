@@ -11,14 +11,14 @@ CREATE TABLE IF NOT EXISTS neon_charge (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL,
     model TEXT NOT NULL,
-    held INT NOT NULL CHECK (held BETWEEN 1 AND 4000),
+    held INT NOT NULL CHECK (held BETWEEN 1 AND 8000),
     paid INT CHECK (paid BETWEEN 0 AND held),
     facts JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS neon_one_open ON neon_charge (email) WHERE paid IS NULL;
 ALTER TABLE neon_charge DROP CONSTRAINT IF EXISTS neon_charge_held_check;
-ALTER TABLE neon_charge ADD CONSTRAINT neon_charge_held_check CHECK (held BETWEEN 1 AND 4000);
+ALTER TABLE neon_charge ADD CONSTRAINT neon_charge_held_check CHECK (held BETWEEN 1 AND 8000);
 """
 
 
@@ -52,10 +52,18 @@ async def sweep(pool):
             print(f"Искра · зависший резерв {row['id']}: {type(exc).__name__}")
 
 
+def _book(model):
+    import bratukha_text
+    if model in bratukha_text.MODELS:
+        return bratukha_text
+    return neon_text
+
+
 async def reserve(pool, email, charge_id, model, prompt, history, fx, expected_generation):
     if pool is None:
         neon_text.fail("Не удалось подтвердить резерв. Проверьте баланс через несколько минут.")
-    _key, _spec = neon_text._model(model)
+    book = _book(model)
+    _key, _spec = book._model(model)
     async with pool.acquire() as con:
         async with con.transaction():
             row = await con.fetchrow(
@@ -64,7 +72,7 @@ async def reserve(pool, email, charge_id, model, prompt, history, fx, expected_g
                 neon_text.fail("Аккаунт недоступен.")
             if expected_generation is not None and int(row["session_generation"] or 0) != int(expected_generation):
                 raise Revoked()
-            plan = neon_text.budget(prompt, neon_text.turns_from_history(history), _view(row), fx, model)
+            plan = book.budget(prompt, neon_text.turns_from_history(history), _view(row), fx, model)
             try:
                 await con.execute(
                     "INSERT INTO neon_charge(id, email, model, held, facts) VALUES($1,$2,$3,$4,$5::jsonb)",

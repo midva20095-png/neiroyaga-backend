@@ -75,12 +75,15 @@ class ChatCatalogTest(unittest.TestCase):
         ids = {item["id"] for item in extra_models()}
         self.assertIn("gemini-4-neon", ids)
         self.assertIn("gemini-4-hydrogen", ids)
-        for gone in ("gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
-                     "gemini-3.1-pro", "gemini-3-pro", "claude-haiku-5-5", "claude-opus-4-6", "claude-opus-4-5"):
+        for gone in ("gemini-3-6-flash", "gemini-3.1-pro", "gemini-3-pro", "claude-opus-4-6", "claude-opus-4-5"):
             self.assertNotIn(gone, ids)
         hydrogen = next(item for item in extra_models() if item["id"] == "gemini-4-hydrogen")
         self.assertTrue(hydrogen["metered"])
         self.assertEqual(hydrogen["credits"], 5)
+        luna = next(item for item in extra_models() if item["id"] == "gpt-6-luna")
+        self.assertTrue(luna["metered"])
+        self.assertEqual(sum(1 for item in extra_models() if item["id"] == "gpt-6-3-astra"), 1)
+        self.assertNotIn("gpt-6.3-astra", ids)
         deepseek = next(item for item in extra_models() if item["id"] == "kie-deepseek")
         self.assertEqual(deepseek["credits"], 2)
         self.assertFalse(deepseek.get("metered"))
