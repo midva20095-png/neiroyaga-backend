@@ -59,11 +59,11 @@ class SparkLedgerPostgres(unittest.IsolatedAsyncioTestCase):
     async def test_reserve_settles_the_used_sparks_and_keeps_the_rest(self):
         charge = uuid.uuid4().hex
         plan = await spark_ledger.reserve(
-            self.pool, "spark@example.invalid", charge, "gemini-4-hydrogen", "Сколько будет 2+2?", [], FX, None)
+            self.pool, "spark@example.invalid", charge, "gemini-4-neon", "Сколько будет 2+2?", [], FX, None)
         self.assertLessEqual(plan["hold"], 500)
         self.assertEqual(await self.balance(), neon_text.from_kopecks(1000 - plan["hold"]))
         self.assertGreaterEqual(plan["hold"], 90)
-        paid = await spark_ledger.settle(self.pool, charge, {"amount": 90, "facts": {"model": "gemini-4-hydrogen"}, "note": "Gemini 4 Hydrogen"})
+        paid = await spark_ledger.settle(self.pool, charge, {"amount": 90, "facts": {"model": "gemini-4-neon"}, "note": "Gemini 4 Neon"})
         self.assertEqual(paid["balance"], 9.1)
         self.assertEqual(paid["cost"], 0.9)
         self.assertEqual(await self.balance(), 9.1)
@@ -71,7 +71,7 @@ class SparkLedgerPostgres(unittest.IsolatedAsyncioTestCase):
             "SELECT delta, delta_sparks, balance_after, balance_sparks, note FROM transactions WHERE email=$1 AND kind='spend'",
             "spark@example.invalid")
         self.assertEqual((row["delta"], row["delta_sparks"], row["balance_after"], row["balance_sparks"]), (0, -90, 9, 10))
-        self.assertEqual(row["note"], "Gemini 4 Hydrogen")
+        self.assertEqual(row["note"], "Gemini 4 Neon")
 
     async def test_failed_answer_returns_the_reserve_without_a_spend_row(self):
         charge = uuid.uuid4().hex
@@ -89,7 +89,7 @@ class SparkLedgerPostgres(unittest.IsolatedAsyncioTestCase):
             self.pool, "spark@example.invalid", first, "gemini-4-neon", "Вопрос", [], FX, None)
         with self.assertRaises(neon_text.NeonError):
             await spark_ledger.reserve(
-                self.pool, "spark@example.invalid", uuid.uuid4().hex, "gemini-4-hydrogen", "Ещё", [], FX, None)
+                self.pool, "spark@example.invalid", uuid.uuid4().hex, "gpt-6-2-sol", "Ещё", [], FX, None)
         self.assertEqual(await self.con.fetchval("SELECT COUNT(*) FROM neon_charge WHERE paid IS NULL"), 1)
 
     async def test_expensive_model_reserves_more_than_five_credits(self):

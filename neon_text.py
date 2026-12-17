@@ -75,9 +75,6 @@ def _fill():
         desc="Оплата по факту за вопрос и ответ, от 0,01 кр. Фото и документы.",
         path="/gemini/v1/models/gemini-4-neon:streamGenerateContent",
         inp=240, cache=12, out=1200, cap=5, thinking=_LOW)
-    add("gemini-4-hydrogen", name="Gemini 4 Hydrogen",
-        path="/gemini/v1/models/gemini-4-hydrogen:streamGenerateContent",
-        inp=120, cache=6, out=600, thinking=_LOW)
     add("gpt-6-3-astra", name="GPT-6.3 Astra", family="responses", api="gpt-6-3-astra",
         path="/codex/v1/responses", inp=480, cache=24, out=2400)
     add("gpt-6-2-astra", name="GPT-6.2 Astra", family="responses", api="gpt-6-2-astra",
