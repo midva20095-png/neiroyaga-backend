@@ -25,8 +25,18 @@ class BratukhaTextTest(unittest.TestCase):
             self.assertLessEqual(spec["cap"] * 100, 8000)
             row = bratukha_text.public_row(key)
             self.assertTrue(row["metered"])
-            self.assertEqual(row["photo"], "forbidden")
+            self.assertEqual(row["min_price"], 0.01)
+            self.assertTrue(row["files"])
+            self.assertEqual(row["photo"], "optional" if spec["images"] else "forbidden")
             self.assertEqual(row["credits"], spec["cap"])
+            self.assertIn("от 0,01 кр.", row["desc"])
+            self.assertNotIn("до ", row["desc"])
+        vision = {"gemini-3.8-flash", "gpt-5.6-terra", "gpt-6-luna", "qwen3.5-9b", "seed-2.0-mini"}
+        for key in vision:
+            self.assertTrue(bratukha_text.MODELS[key]["images"])
+        self.assertFalse(bratukha_text.MODELS["qwen3.8-max"]["images"])
+        self.assertFalse(bratukha_text.MODELS["claude-fable-5.1"]["images"])
+        self.assertFalse(bratukha_text.MODELS["gemini-4-carbon"]["images"])
         self.assertGreater(bratukha_text.MODELS["claude-fable-5.1"]["cap"] * 100, 4000)
 
     def test_rubles_are_marked_up_three_times_and_rounded_up(self):
@@ -74,6 +84,40 @@ class BratukhaTextTest(unittest.TestCase):
         self.assertGreater(plan["hold"], 4000)
         self.assertLessEqual(plan["hold"], 8000)
         self.assertLessEqual(plan["hold"], bratukha_text.MODELS["claude-fable-5.1"]["cap"] * 100)
+
+    def test_photo_goes_to_vision_models_and_documents_to_every_model(self):
+        import base64
+        import io
+        import zipfile
+        jpeg = base64.b64encode(b"\xff\xd8\xff\x00").decode()
+        note, parts, extra = bratukha_text.prepare_files(
+            [{"mimeType": "image/jpeg", "data": jpeg, "name": "photo.jpg"}], "gpt-6-luna")
+        self.assertEqual(note, "")
+        self.assertEqual(parts[0]["kind"], "image")
+        self.assertGreaterEqual(extra, 4000)
+        body = bratukha_text._request_body("gpt-6-luna", "что на фото", {"turns": [], "maxOutputTokens": 256}, parts)
+        self.assertEqual(body["messages"][-1]["content"][0]["type"], "image_url")
+        self.assertNotIn("tools", body)
+        with self.assertRaises(neon_text.NeonError):
+            bratukha_text.prepare_files(
+                [{"mimeType": "image/jpeg", "data": jpeg, "name": "photo.jpg"}], "qwen3.8-max")
+        buf = io.BytesIO()
+        xml = ('<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+               '<w:p><w:r><w:t>Договор аренды квартиры на год</w:t></w:r></w:p></w:document>')
+        with zipfile.ZipFile(buf, "w") as pack:
+            pack.writestr("word/document.xml", xml)
+        doc = base64.b64encode(buf.getvalue()).decode()
+        note, parts, extra = bratukha_text.prepare_files(
+            [{"name": "rent.docx", "mimeType": "application/octet-stream", "data": doc}], "qwen3.8-max")
+        self.assertIn("Договор аренды", note)
+        self.assertEqual(parts, [])
+        self.assertEqual(extra, 0)
+        pdf = b"%PDF-1.1\nstream\nBT (Hello from the rental contract) Tj ET\nendstream\n"
+        note, parts, extra = bratukha_text.prepare_files(
+            [{"name": "rent.pdf", "mimeType": "application/pdf", "data": base64.b64encode(pdf).decode()}],
+            "claude-fable-5.1")
+        self.assertIn("Hello from the rental contract", note)
+        self.assertEqual(parts, [])
 
 
 if __name__ == "__main__":

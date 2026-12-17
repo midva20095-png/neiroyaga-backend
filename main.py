@@ -4053,11 +4053,14 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
         await safe_send(websocket, {"type": "text", "credits": balance,
                                     "text": "Эта модель выключена. Кредиты не списаны."})
         return balance, False
+    notes, binaries, extra = "", [], 0
     if file_objs:
-        await safe_send(websocket, {"type": "text", "credits": balance,
-                                    "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
-        return balance, False
-    if not prompt:
+        try:
+            notes, binaries, extra = book.prepare_files(file_objs, model_key)
+        except neon_text.NeonError as exc:
+            await safe_send(websocket, {"type": "text", "credits": balance, "text": str(exc)})
+            return balance, False
+    if not (prompt or "").strip() and not notes and not binaries:
         await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
         return balance, False
     api_key = BRATUKHA_API_KEY if book is bratukha_text else KIE_API_KEY
@@ -4067,7 +4070,9 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
                                     "text": "Эта модель пока не подключена. Кредиты не списаны."})
         return balance, False
     try:
-        asked = book.question(prompt)
+        asked = book.question((prompt or "").strip() or "Посмотри вложение.")
+        if notes:
+            asked = asked + "\n\n" + notes
         fx = {"day": neon_text.day_at(), "rate": "1"} if book is bratukha_text else await asyncio.to_thread(neon_text.exchange)
     except neon_text.NeonError as exc:
         await safe_send(websocket, {"type": "text", "credits": balance, "text": str(exc)})
@@ -4076,7 +4081,7 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
     try:
         await spark_ledger.sweep(db_pool)
         plan = await spark_ledger.reserve(
-            db_pool, email, charge_id, model_key, asked, history_list, fx, _paid_generation.get())
+            db_pool, email, charge_id, model_key, asked, history_list, fx, _paid_generation.get(), extra)
     except spark_ledger.Revoked:
         await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
                                     "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
@@ -4094,7 +4099,7 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
     result = None
     receipt = None
     try:
-        result = await asyncio.to_thread(book.complete, api_url, api_key, asked, plan, model_key)
+        result = await asyncio.to_thread(book.complete, api_url, api_key, asked, plan, model_key, binaries)
         bill = book.price(result, fx, model_key)
         if bill["amount"] > plan["hold"]:
             print(f"Искра · расчёт выше резерва {model_key} {bill['amount']} {plan['hold']}")

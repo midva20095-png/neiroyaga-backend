@@ -8,9 +8,15 @@
 Рассуждения Gemini 4 идут отдельной строкой и считаются по цене выхода.
 У OpenAI и Grok рассуждения уже входят в выходные токены и второй раз не прибавляются.
 """
+import base64
+import binascii
+import io
 import re
 import time
+import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
+from xml.etree import ElementTree
 
 import requests
 
@@ -29,14 +35,25 @@ def _cap(inp, out, unit=1_000_000):
     return max(5, (sparks_n + 99) // 100)
 
 
+def _offer(images, docs):
+    if images and docs:
+        return "Фото и документы."
+    if docs:
+        return "Документы, без фото."
+    return "Без фото."
+
+
 def _spec(name, path, inp, out, cache=None, family="gemini", api=None, thinking=None,
-          reasoning=None, effort=None, unit=1_000_000, cap=None, desc=None):
+          reasoning=None, effort=None, unit=1_000_000, cap=None, desc=None,
+          images=True, docs=True):
     if cache is None:
         cache = inp
     cap = _cap(inp, out, unit) if cap is None else cap
-    row = {"name": name, "desc": desc or f"Оплата по факту, до {cap} кр. Без фото.",
+    row = {"name": name, "desc": desc or f"Оплата по факту, от 0,01 кр. {_offer(images, docs)}",
            "path": path, "input": inp, "cache": cache, "output": out, "cap": cap,
-           "family": family, "unit": unit}
+           "family": family, "unit": unit, "images": bool(images), "docs": bool(docs),
+           "native_pdf": bool(docs),
+           "image_mimes": {"image/jpeg", "image/png", "image/webp", "image/gif"} if images else set()}
     if thinking:
         row["thinking"] = thinking
     if reasoning:
@@ -55,7 +72,7 @@ def _fill():
         rows[key] = _spec(**kwargs)
 
     add("gemini-4-neon", name="Gemini 4 Neon",
-        desc="Оплата по факту за вопрос и ответ, до 5 кр. Без фото.",
+        desc="Оплата по факту за вопрос и ответ, от 0,01 кр. Фото и документы.",
         path="/gemini/v1/models/gemini-4-neon:streamGenerateContent",
         inp=240, cache=12, out=1200, cap=5, thinking=_LOW)
     add("gemini-4-hydrogen", name="Gemini 4 Hydrogen",
@@ -103,7 +120,7 @@ def _fill():
     # Страница kie.ai/deepseek-v4-1-Flash: 24 / 0,5 / 95 кредита за 1 млн. Десятые доли, как у GPT-5.2.
     add("kie-deepseek", name="DeepSeek", desc="Дешёвый короткий ответ. Без фото.",
         family="responses", api="deepseek-v4-1-flash", path="/openai/v1/responses",
-        inp=240, cache=5, out=950, unit=10_000_000, effort="none")
+        inp=240, cache=5, out=950, unit=10_000_000, effort="none", images=False, docs=False)
     return rows
 
 
@@ -132,8 +149,12 @@ def _model(model=None):
 
 def public_row(key):
     name, spec = _model(key)
-    return {"id": name, "kind": "text", "name": spec["name"], "desc": spec["desc"],
-            "credits": spec["cap"], "photo": "forbidden", "min_price": spec["cap"], "metered": True}
+    row = {"id": name, "kind": "text", "name": spec["name"], "desc": spec["desc"],
+           "credits": spec["cap"], "photo": "optional" if spec.get("images") else "forbidden",
+           "min_price": 0.01, "metered": True}
+    if spec.get("docs"):
+        row["files"] = True
+    return row
 
 
 def day_at(ms=None):
@@ -350,16 +371,18 @@ def memory(turns):
     return kept
 
 
-def budget(prompt, prior, balance, fx, model=None):
+def budget(prompt, prior, balance, fx, model=None, extra=0):
     _key, spec = _model(model)
     cap = spec["cap"] * 100
     limit = min(cap, round(float(balance) * 100))
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         fail("Недостаточно кредитов. Пополните баланс.")
+    if not isinstance(extra, int) or isinstance(extra, bool) or extra < 0:
+        invalid()
     turns = memory(prior)
 
     def ceiling(count):
-        payload = turns_bytes(turns, prompt) + 128
+        payload = turns_bytes(turns, prompt) + 128 + extra
         unit = spec.get("unit", 1_000_000)
         micro = payload * spec["input"] + count * spec["output"] + 10000 * unit // 1_000_000
         return sparks((micro, unit), fx["rate"])
@@ -606,14 +629,58 @@ def _read_event(item, family):
     return piece, final, usage, credit, limited
 
 
-def _request_body(spec, prompt, plan):
+def _gemini_parts(prompt, files):
+    parts = []
+    for item in files or []:
+        if item["kind"] in ("image", "pdf"):
+            parts.append({"inline_data": {"mime_type": item["mime"], "data": item["data"]}})
+    parts.append({"text": prompt})
+    return parts
+
+
+def chat_content(prompt, files):
+    files = files or []
+    if not files:
+        return prompt
+    content = []
+    for item in files:
+        if item["kind"] == "image":
+            content.append({"type": "image_url", "image_url": {"url": "data:" + item["mime"] + ";base64," + item["data"]}})
+        elif item["kind"] == "pdf":
+            content.append({"type": "file", "file": {"filename": "document.pdf", "file_data": "data:application/pdf;base64," + item["data"]}})
+    content.append({"type": "text", "text": prompt})
+    return content
+
+
+def _claude_content(prompt, files):
+    blocks = []
+    for item in files or []:
+        if item["kind"] == "image":
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": item["mime"], "data": item["data"]}})
+        elif item["kind"] == "pdf":
+            blocks.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": item["data"]}})
+    blocks.append({"type": "text", "text": prompt})
+    return blocks
+
+
+def _responses_content(prompt, files):
+    content = [{"type": "input_text", "text": prompt}]
+    for item in files or []:
+        if item["kind"] == "image":
+            content.append({"type": "input_image", "image_url": "data:" + item["mime"] + ";base64," + item["data"]})
+        elif item["kind"] == "pdf":
+            content.append({"type": "input_file", "filename": "document.pdf", "file_data": "data:application/pdf;base64," + item["data"]})
+    return content
+
+
+def _request_body(spec, prompt, plan, files=None):
     family = spec.get("family", "gemini")
     if family == "gemini":
         contents = []
         for turn in plan["turns"]:
             contents.append({"role": "user", "parts": [{"text": turn["question"]}]})
             contents.append({"role": "model", "parts": [{"text": turn["answer"]}]})
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
+        contents.append({"role": "user", "parts": _gemini_parts(prompt, files)})
         generation = {"maxOutputTokens": plan["maxOutputTokens"]}
         if spec.get("thinking"):
             generation["thinkingConfig"] = spec["thinking"]
@@ -623,7 +690,7 @@ def _request_body(spec, prompt, plan):
         for turn in plan["turns"]:
             messages.append({"role": "user", "content": turn["question"]})
             messages.append({"role": "assistant", "content": turn["answer"]})
-        messages.append({"role": "user", "content": prompt})
+        messages.append({"role": "user", "content": chat_content(prompt, files)})
         body = {"stream": True, "messages": messages, "max_tokens": plan["maxOutputTokens"]}
         if spec.get("api"):
             body["model"] = spec["api"]
@@ -635,20 +702,20 @@ def _request_body(spec, prompt, plan):
         for turn in plan["turns"]:
             messages.append({"role": "user", "content": [{"type": "text", "text": turn["question"]}]})
             messages.append({"role": "assistant", "content": [{"type": "text", "text": turn["answer"]}]})
-        messages.append({"role": "user", "content": [{"type": "text", "text": prompt}]})
+        messages.append({"role": "user", "content": _claude_content(prompt, files)})
         return {"model": spec["api"], "stream": True, "max_tokens": plan["maxOutputTokens"], "messages": messages}
     items = []
     for turn in plan["turns"]:
         items.append({"role": "user", "content": [{"type": "input_text", "text": turn["question"]}]})
         items.append({"role": "assistant", "content": [{"type": "output_text", "text": turn["answer"]}]})
-    items.append({"role": "user", "content": [{"type": "input_text", "text": prompt}]})
+    items.append({"role": "user", "content": _responses_content(prompt, files)})
     body = {"model": spec["api"], "stream": True, "max_output_tokens": plan["maxOutputTokens"], "input": items}
     if spec.get("effort"):
         body["reasoning"] = {"effort": spec["effort"]}
     return body
 
 
-def complete(api, token, prompt, plan, model=None):
+def complete(api, token, prompt, plan, model=None, files=None):
     _key, spec = _model(model)
     if not isinstance(plan.get("maxOutputTokens"), int) or plan["maxOutputTokens"] < 1 or plan["maxOutputTokens"] > MAX_OUTPUT:
         unavailable()
@@ -657,7 +724,7 @@ def complete(api, token, prompt, plan, model=None):
     try:
         response = requests.post(
             api.rstrip("/") + spec["path"],
-            json=_request_body(spec, prompt, plan),
+            json=_request_body(spec, prompt, plan, files),
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
             timeout=90, allow_redirects=False,
         )
@@ -688,3 +755,142 @@ def from_kopecks(total):
     if total % 100 == 0:
         return total // 100
     return total / 100
+
+
+_FILE_LIMIT = 14 * 1024 * 1024
+_NOTE_LIMIT = 20000
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+
+def _decode_attachment(item):
+    data = item.get("data") or ""
+    mime = str(item.get("mimeType") or "")
+    if not isinstance(data, str):
+        fail("Файл пришёл в непонятном виде. Списания не было.")
+    if data.startswith("data:") and "," in data:
+        head, data = data.split(",", 1)
+        if ";" in head:
+            mime = head[5:head.index(";")] or mime
+    if len(data) * 3 / 4 > _FILE_LIMIT:
+        fail("Файл больше 14 МБ. Сожмите его или отправьте другой. Списания не было.")
+    try:
+        blob = base64.b64decode(data, validate=False)
+    except (binascii.Error, ValueError):
+        fail("Не удалось прочитать файл. Отправьте его ещё раз. Списания не было.")
+    if len(blob) > _FILE_LIMIT:
+        fail("Файл больше 14 МБ. Сожмите его или отправьте другой. Списания не было.")
+    return blob, mime.split(";")[0].strip().lower()
+
+
+def _file_kind(blob, mime, name):
+    ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
+    if blob[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if blob[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if blob[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if len(blob) > 12 and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP":
+        return "image/webp"
+    if blob[:5] == b"%PDF-":
+        return "application/pdf"
+    if blob[:2] == b"PK":
+        return {"docx": "docx", "xlsx": "xlsx", "xlsm": "xlsx", "pptx": "pptx"}.get(ext, "")
+    if ext in ("txt", "md", "csv") or mime.startswith("text/"):
+        if b"\x00" not in blob[:200]:
+            return "text"
+    return ""
+
+
+def _xml_bits(blob, member, tag):
+    with zipfile.ZipFile(io.BytesIO(blob)) as pack:
+        root = ElementTree.fromstring(pack.read(member))
+    return [node.text for node in root.iter(tag) if node.text and node.text.strip()]
+
+
+def _office_text(kind, blob):
+    try:
+        if kind == "text":
+            for enc in ("utf-8", "cp1251"):
+                try:
+                    return blob.decode(enc).strip()
+                except UnicodeDecodeError:
+                    continue
+            return ""
+        if kind == "docx":
+            return "\n".join(_xml_bits(blob, "word/document.xml", _W + "t"))
+        if kind == "xlsx":
+            return "\n".join(_xml_bits(blob, "xl/sharedStrings.xml", _S + "t"))
+        if kind == "pptx":
+            bits = []
+            with zipfile.ZipFile(io.BytesIO(blob)) as pack:
+                slides = sorted(name for name in pack.namelist() if name.startswith("ppt/slides/slide"))
+                for name in slides:
+                    root = ElementTree.fromstring(pack.read(name))
+                    bits.extend(node.text for node in root.iter(_A + "t") if node.text and node.text.strip())
+            return "\n".join(bits)
+    except Exception:
+        return ""
+    return ""
+
+
+def _pdf_text(blob):
+    pieces = []
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", blob, re.S):
+        raw = match.group(1)
+        try:
+            raw = zlib.decompress(raw)
+        except zlib.error:
+            pass
+        pieces.append(raw)
+    data = b"\n".join(pieces) or blob
+    words = []
+    for token in re.findall(rb"\((?:\\.|[^\\)])*\)", data):
+        raw = token[1:-1].replace(rb"\(", b"(").replace(rb"\)", b")").replace(rb"\\", b"\\")
+        try:
+            words.append(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            words.append(raw.decode("latin-1", "ignore"))
+    text = re.sub(r"[ \t]{2,}", " ", " ".join(words)).strip()
+    return text
+
+
+def prepare_files(raw_files, model=None, spec=None):
+    """Текст документа, двоичные части и добавка к резерву. Списания ещё нет."""
+    if spec is None:
+        _key, spec = _model(model)
+    if not raw_files:
+        return "", [], 0
+    if not isinstance(raw_files, list) or len(raw_files) > 6:
+        fail("Можно прикрепить до 6 файлов. Списания не было.")
+    notes, binaries, extra = [], [], 0
+    images = bool(spec.get("images"))
+    docs = bool(spec.get("docs"))
+    allowed = spec.get("image_mimes") or set()
+    for item in raw_files:
+        if not isinstance(item, dict):
+            fail("Файл пришёл в непонятном виде. Списания не было.")
+        blob, mime = _decode_attachment(item)
+        kind = _file_kind(blob, mime, str(item.get("name") or ""))
+        if kind.startswith("image/"):
+            if not images or kind not in allowed:
+                fail("Эта модель не смотрит фото. Уберите фото или выберите другую модель. Списания не было.")
+            binaries.append({"kind": "image", "mime": kind, "data": base64.b64encode(blob).decode()})
+            extra += 4000
+            continue
+        if not docs:
+            fail("Эта модель отвечает только текстом. Уберите фото и файлы. Списания не было.")
+        if kind == "application/pdf" and spec.get("native_pdf"):
+            binaries.append({"kind": "pdf", "mime": "application/pdf", "data": base64.b64encode(blob).decode()})
+            extra += max(1, len(blob) // 4)
+            continue
+        text = (_pdf_text(blob) if kind == "application/pdf" else _office_text(kind, blob)).strip()
+        if (kind == "application/pdf" and len(text) < 20) or not text:
+            fail("Не удалось прочитать документ. Подойдут PDF с текстом, Word, Excel, PowerPoint и обычный текст. Списания не было.")
+        notes.append(text)
+    note = "\n\n".join(notes)
+    if len(note) > _NOTE_LIMIT:
+        note = note[:_NOTE_LIMIT]
+    return note, binaries, extra
