@@ -1,4 +1,4 @@
-"""Оплата новых текстовых моделей по расходу KIE. Старые модели этот модуль не считают.
+"""Оплата текстовых моделей KIE по расходу. Flash, Pro и GigaChat этот модуль не считают.
 
 1 кредит KIE = 0,005 доллара. Сумма переводится в рубли по курсу ЦБ, умножается на 3
 и округляется вверх до искры: 1 искра = 0,01 кредита = 1 копейка.
@@ -30,7 +30,7 @@ def _cap(inp, out, unit=1_000_000):
 
 
 def _spec(name, path, inp, out, cache=None, family="gemini", api=None, thinking=None,
-          reasoning=None, unit=1_000_000, cap=None, desc=None):
+          reasoning=None, effort=None, unit=1_000_000, cap=None, desc=None):
     if cache is None:
         cache = inp
     cap = _cap(inp, out, unit) if cap is None else cap
@@ -41,6 +41,8 @@ def _spec(name, path, inp, out, cache=None, family="gemini", api=None, thinking=
         row["thinking"] = thinking
     if reasoning:
         row["reasoning"] = reasoning
+    if effort:
+        row["effort"] = effort
     if api:
         row["api"] = api
     return row
@@ -98,6 +100,10 @@ def _fill():
         path="/openai/v1/responses", inp=320, cache=32, out=1600)
     add("kimi-k3", name="Kimi K3", family="responses", api="kimi-k3",
         path="/openai/v1/responses", inp=480, cache=48, out=2400)
+    # Страница kie.ai/deepseek-v4-1-Flash: 24 / 0,5 / 95 кредита за 1 млн. Десятые доли, как у GPT-5.2.
+    add("kie-deepseek", name="DeepSeek", desc="Дешёвый короткий ответ. Без фото.",
+        family="responses", api="deepseek-v4-1-flash", path="/openai/v1/responses",
+        inp=240, cache=5, out=950, unit=10_000_000, effort="none")
     return rows
 
 
@@ -636,7 +642,10 @@ def _request_body(spec, prompt, plan):
         items.append({"role": "user", "content": [{"type": "input_text", "text": turn["question"]}]})
         items.append({"role": "assistant", "content": [{"type": "output_text", "text": turn["answer"]}]})
     items.append({"role": "user", "content": [{"type": "input_text", "text": prompt}]})
-    return {"model": spec["api"], "stream": True, "max_output_tokens": plan["maxOutputTokens"], "input": items}
+    body = {"model": spec["api"], "stream": True, "max_output_tokens": plan["maxOutputTokens"], "input": items}
+    if spec.get("effort"):
+        body["reasoning"] = {"effort": spec["effort"]}
+    return body
 
 
 def complete(api, token, prompt, plan, model=None):

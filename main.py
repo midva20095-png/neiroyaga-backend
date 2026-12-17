@@ -5800,12 +5800,7 @@ KIE_IMAGE_MODELS = {
                        "kieImage": "image_input", "kieAspect": "aspect_ratio", "kieSize": "resolution",
                        "kieExtra": {"output_format": "jpg"}},
 }
-KIE_CHAT_MODELS = {
-    "kie-deepseek": {"kind": "text", "name": "DeepSeek", "credits": 2,
-                     "desc": "Дешёвый короткий ответ. Без фото.",
-                     "kieChat": {"style": "responses", "path": "/openai/v1/responses", "model": "deepseek-v4-1-flash",
-                                 "maxTokens": 800, "maxChars": 3500}},
-}
+KIE_CHAT_MODELS = {}
 VIDEO_MODELS.update(KIE_IMAGE_MODELS)
 _HIDDEN_MODEL_KEYS = {"provider", "kieModel", "kieEdit", "kieImage", "kieAspect", "kieSize", "kieSizeValue", "kieExtra", "kieChat", "maxChars"}
 VIDEO_ASPECTS = ("16:9", "9:16", "1:1")
@@ -6701,7 +6696,12 @@ def site_model_rows():
     for slug, spec in KIE_CHAT_MODELS.items():
         rows.append({"id": slug, "kind": "text", "group": "Чат дешевле", "name": spec["name"],
                      "desc": spec.get("desc") or "", "credits": _saved_price(slug, spec["credits"]), "source": "kie"})
+    deep = neon_text.MODELS["kie-deepseek"]
+    rows.append({"id": "kie-deepseek", "kind": "text", "group": "Чат дешевле", "name": deep["name"],
+                 "desc": deep["desc"], "credits": deep["cap"], "source": "kie", "metered": True})
     for slug, spec in neon_text.MODELS.items():
+        if slug == "kie-deepseek":
+            continue
         rows.append({"id": slug, "kind": "text", "group": "Чат", "name": spec["name"],
                      "desc": spec["desc"], "credits": spec["cap"], "source": "kie", "metered": True})
     for spec in site_giga.MODELS:

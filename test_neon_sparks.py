@@ -130,10 +130,31 @@ class NeonSparkTest(unittest.TestCase):
         self.assertEqual(turns[0]["question"], "Привет")
         self.assertEqual(turns[0]["answer"], "Здравствуйте")
 
-    def test_catalog_keeps_old_deepseek_out_and_prices_the_new_families(self):
+    def test_catalog_prices_deepseek_from_the_kie_page(self):
         self.assertNotIn("deepseek-v4-1-flash", neon_text.MODELS)
-        self.assertNotIn("kie-deepseek", neon_text.MODELS)
-        self.assertEqual(len(neon_text.MODELS), 25)
+        deep = neon_text.MODELS["kie-deepseek"]
+        self.assertEqual(len(neon_text.MODELS), 26)
+        self.assertEqual(deep["api"], "deepseek-v4-1-flash")
+        self.assertEqual(deep["path"], "/openai/v1/responses")
+        self.assertEqual((deep["input"], deep["cache"], deep["output"], deep["unit"]), (240, 5, 950, 10_000_000))
+        self.assertEqual(deep["effort"], "none")
+        self.assertEqual(deep["cap"], 5)
+        logged = neon_text.price({"credits_consumed": "0.01"}, {"day": "2026-12-17", "rate": "83.7233"}, "kie-deepseek")
+        self.assertEqual(logged["amount"], 2)
+        fresh = neon_text.price({"usage": {"input_tokens": 1_000_000, "output_tokens": 1}}, FX, "kie-deepseek")
+        self.assertEqual(fresh["facts"]["microKieCredits"], 1_000_000 * 240 + 950)
+        self.assertEqual(fresh["facts"]["unit"], 10_000_000)
+        cached = neon_text.price({"usage": {
+            "input_tokens": 1_000_000, "output_tokens": 1,
+            "input_tokens_details": {"cached_tokens": 1_000_000},
+        }}, FX, "kie-deepseek")
+        self.assertEqual(cached["facts"]["microKieCredits"], 1_000_000 * 5 + 950)
+        body = neon_text._request_body(deep, "привет", {"turns": [], "maxOutputTokens": 256})
+        self.assertEqual(body["model"], "deepseek-v4-1-flash")
+        self.assertEqual(body["reasoning"], {"effort": "none"})
+        self.assertNotIn("tools", body)
+        other = neon_text._request_body(neon_text.MODELS["kimi-k3"], "привет", {"turns": [], "maxOutputTokens": 256})
+        self.assertNotIn("reasoning", other)
         for gone in ("gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
                      "gemini-3.1-pro", "gemini-3-pro", "claude-haiku-5-5", "claude-opus-4-6", "claude-opus-4-5"):
             self.assertNotIn(gone, neon_text.MODELS)
