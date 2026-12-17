@@ -24,7 +24,9 @@ from dotenv import load_dotenv
 
 import kie_site
 import kling_job
+import neon_text
 import site_giga
+import spark_ledger
 from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
 import site_ws_auth
@@ -736,7 +738,7 @@ CREATE TABLE IF NOT EXISTS site_templates (
     sort INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-"""
+""" + spark_ledger.DDL
 
 
 def db_ready() -> bool:
@@ -934,7 +936,7 @@ async def db_auth(email: str, password: str) -> dict:
     async with db_pool.acquire() as con:
         async with con.transaction():
             row = await con.fetchrow(
-                "SELECT password_hash, credits, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
+                "SELECT password_hash, credits, sparks, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
             if row is None:
                 if len(str(password)) < 4:
                     return {"success": False, "error": "Пароль должен быть не короче 4 символов"}
@@ -946,7 +948,10 @@ async def db_auth(email: str, password: str) -> dict:
             if not check_password(password, row["password_hash"]):
                 return {"success": False, "error": "Неверный пароль"}
             await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
-            return {"success": True, "credits": row["credits"], "generation": int(row["session_generation"] or 0)}
+            shown = row["credits"]
+            if "sparks" in row and row["sparks"]:
+                shown = (int(shown) * 100 + int(row["sparks"])) / 100
+            return {"success": True, "credits": shown, "generation": int(row["session_generation"] or 0)}
 
 
 async def db_deduct(email: str, cost: int, note: str = "", category: str = None, generation: dict = None) -> dict:
@@ -989,7 +994,10 @@ async def db_add(email: str, amount: int, kind: str, note: str = "", category: s
             if bal is None:
                 return None
             await db_log(con, email, int(amount), bal, kind, note, category)
-            return bal
+            part = await con.fetchval("SELECT sparks FROM users WHERE email=$1", email)
+            if not part:
+                return int(bal)
+            return (int(bal) * 100 + int(part)) / 100
 
 
 # ==================== Мои работы ====================
@@ -3544,40 +3552,46 @@ async def account_info(email: str, request: Request):
         res = await check_and_deduct_credits(email, 0)
         return {"ok": True, "email": email, "credits": res.get("credits", 0), "history": [], "db": False}
     async with db_pool.acquire() as con:
-        u = await con.fetchrow("SELECT credits, created_at, nick, avatar_key, cover_key, font FROM users WHERE email=$1", email)
+        u = await con.fetchrow("SELECT credits, sparks, created_at, nick, avatar_key, cover_key, font FROM users WHERE email=$1", email)
         if u is None:
             return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
         nick = await _ensure_nick(con, email)
-        rows = await con.fetch("SELECT delta, balance_after, kind, note, category, created_at FROM transactions "
-                               "WHERE email=$1 AND kind <> 'migration' ORDER BY created_at DESC LIMIT 300", email)
+        rows = await con.fetch(
+            "SELECT delta, delta_sparks, balance_after, balance_sparks, kind, note, category, created_at FROM transactions "
+            "WHERE email=$1 AND kind <> 'migration' ORDER BY created_at DESC LIMIT 300", email)
         stats = await con.fetchrow("SELECT COALESCE(SUM(credits),0) AS bought, COUNT(*) AS n FROM payments WHERE email=$1",
                                    email)
     history, cats, refunds, gens, spent = [], {}, {}, 0, 0
     for r in rows:
         cat = _tx_category(r["kind"], r["note"], r["category"])
+        move = int(r["delta"] or 0) * 100 + int(r["delta_sparks"] or 0)
         if r["kind"] == "spend":
             gens += 1
-            spent += -r["delta"]
-            cats[cat] = cats.get(cat, 0) - r["delta"]
+            spent += -move
+            cats[cat] = cats.get(cat, 0) - move
         elif r["kind"] == "refund":
             gens -= 1
-            spent -= r["delta"]
-            refunds[cat] = refunds.get(cat, 0) + r["delta"]
-        history.append({"delta": r["delta"], "balance": r["balance_after"], "kind": r["kind"], "category": cat,
+            spent -= move
+            refunds[cat] = refunds.get(cat, 0) + move
+        history.append({"delta": neon_text.from_kopecks(move),
+                        "balance": neon_text.from_kopecks(int(r["balance_after"] or 0) * 100 + int(r["balance_sparks"] or 0)),
+                        "kind": r["kind"], "category": cat,
                         "title": KIND_TITLES.get(r["kind"], r["kind"]), "note": r["note"] or "",
                         "ts": r["created_at"].isoformat(), "date": r["created_at"].strftime("%d.%m.%Y %H:%M")})
     for cat, val in refunds.items():
         if cat in cats:
             cats[cat] = cats[cat] - val
-    cats = {k: v for k, v in cats.items() if v > 0}
+    cats = {k: neon_text.from_kopecks(v) for k, v in cats.items() if v > 0}
     bought = int(stats["bought"])
     vip = await vip_until(email)
     cover_url, cover_style = _cover_view(u["cover_key"], bool(vip))
-    return {"ok": True, "db": True, "email": email, "nick": nick, "credits": u["credits"], "since": u["created_at"].strftime("%d.%m.%Y"),
+    return {"ok": True, "db": True, "email": email, "nick": nick,
+            "credits": neon_text.credit_view(u["credits"], u["sparks"]), "since": u["created_at"].strftime("%d.%m.%Y"),
             "avatar": _look_url(u["avatar_key"]), "cover": cover_url, "cover_style": cover_style,
             "covers": [{"id": i, "name": n, "vip": v} for i, n, v in COVER_PRESETS],
             "heroes": _heroes_public(),
-            "bought": bought, "payments": int(stats["n"]), "spent": max(0, spent), "generations": max(0, gens),
+            "bought": bought, "payments": int(stats["n"]), "spent": neon_text.from_kopecks(max(0, spent)),
+            "generations": max(0, gens),
             "categories": cats, "level": _level(bought, vip), "history": history,
             "vip": {"active": bool(vip), "until": vip.strftime("%d.%m.%Y") if vip else None,
                     "pack": {"rub": VIP_PACK_RUB, "credits": VIP_PACK_CREDITS, "days": VIP_DAYS}},
@@ -3633,10 +3647,16 @@ async def script_call(payload: dict):
 async def check_and_deduct_credits(email: str, cost: int, note: str = "", category: str = None, generation: dict = None) -> dict:
     if db_ready():
         try:
-            return await db_deduct(email, cost, note, category, generation)
+            result = await db_deduct(email, cost, note, category, generation)
         except Exception as e:
             print(f"❌ База: списание {email}: {e}")
             return {"success": False, "credits": 0, "error": True}
+        if isinstance(result, dict) and not result.get("error"):
+            shown = await _user_credits(email)
+            if shown is not None:
+                result = dict(result)
+                result["credits"] = shown
+        return result
     if not GOOGLE_SCRIPT_URL:
         return {"success": True, "credits": 999, "error": False}
     res = await script_call({"action": "deduct", "email": email, "cost": cost})
@@ -3720,7 +3740,10 @@ async def _remember_provider(generation_id: str, provider_ref: str) -> bool:
 
 async def _user_credits(email: str):
     async with db_pool.acquire() as con:
-        return await con.fetchval("SELECT credits FROM users WHERE email=$1", norm_email(email))
+        row = await con.fetchrow("SELECT credits, sparks FROM users WHERE email=$1", norm_email(email))
+    if row is None:
+        return None
+    return neon_text.credit_view(row["credits"], row["sparks"])
 
 
 async def refund_credits(email: str, amount: int, balance_before: int, category: str = None, generation_id: str = None, reason: str = "") -> tuple:
@@ -3754,7 +3777,8 @@ async def refund_credits(email: str, amount: int, balance_before: int, category:
             return balance_before, False
         outcome, balance = await generation_ledger.commit_refund(db_pool, generation_id)
         if outcome == "refunded" and balance is not None:
-            return balance, True
+            shown = await _user_credits(email)
+            return (shown if shown is not None else balance), True
         if outcome == "refunded":
             current = await _user_credits(email)
             return (current if current is not None else balance_before), True
@@ -4020,6 +4044,76 @@ async def generate(model: str, contents, aspect=None, system=None):
     return await asyncio.to_thread(client.models.generate_content, model=model, contents=contents, config=base or None)
 
 
+async def _metered_chat(websocket, email, model_key, prompt, history_list, file_objs, balance):
+    """Новая текстовая модель: резерв искрами, оплата по credits_consumed. Старые модели сюда не входят."""
+    spec = neon_text.MODELS[model_key]
+    if not site_model_on(model_key):
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель выключена. Кредиты не списаны."})
+        return balance, False
+    if file_objs:
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель отвечает только текстом. Уберите фото и файлы."})
+        return balance, False
+    if not prompt:
+        await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
+        return balance, False
+    if not KIE_API_KEY or not db_ready():
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Эта модель пока не подключена. Кредиты не списаны."})
+        return balance, False
+    try:
+        asked = neon_text.question(prompt)
+        fx = await asyncio.to_thread(neon_text.exchange)
+    except neon_text.NeonError as exc:
+        await safe_send(websocket, {"type": "text", "credits": balance, "text": str(exc)})
+        return balance, False
+    charge_id = uuid.uuid4().hex
+    try:
+        await spark_ledger.sweep(db_pool)
+        plan = await spark_ledger.reserve(
+            db_pool, email, charge_id, model_key, asked, history_list, fx, _paid_generation.get())
+    except spark_ledger.Revoked:
+        await safe_send(websocket, {"type": "text", "credits": balance, "auth": False,
+                                    "text": "Сессия истекла. Войдите заново. Кредиты не списаны."})
+        await websocket.close(code=4401)
+        return balance, True
+    except neon_text.NeonError as exc:
+        await safe_send(websocket, {"type": "text", "credits": balance, "text": str(exc)})
+        return balance, False
+    except Exception as exc:
+        print(f"Искра · резерв {model_key}: {type(exc).__name__}")
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Не удалось подтвердить резерв. Проверьте баланс через несколько минут."})
+        return balance, False
+    failure = None
+    result = None
+    receipt = None
+    try:
+        result = await asyncio.to_thread(neon_text.complete, KIE_API_URL, KIE_API_KEY, asked, plan, model_key)
+        bill = neon_text.price(result, fx, model_key)
+        if bill["amount"] > plan["hold"]:
+            print(f"Искра · расчёт выше резерва {model_key} {bill['amount']} {plan['hold']}")
+        receipt = {"amount": bill["amount"], "facts": bill["facts"], "note": spec["name"]}
+    except neon_text.NeonError as exc:
+        failure = exc
+    except Exception as exc:
+        print(f"Искра · ответ {model_key}: {type(exc).__name__}")
+        failure = neon_text.NeonError("Ответ не получен целиком. Кредиты не списаны. Попробуйте ещё раз.")
+    try:
+        paid = await spark_ledger.settle(db_pool, charge_id, receipt)
+    except Exception as exc:
+        print(f"Искра · расчёт {model_key}: {type(exc).__name__}")
+        await safe_send(websocket, {"type": "text", "credits": balance,
+                                    "text": "Оплата не подтверждена. Проверьте баланс через несколько минут."})
+        return balance, False
+    if failure:
+        await safe_send(websocket, {"type": "text", "credits": paid["balance"], "text": str(failure)})
+        return paid["balance"], False
+    await safe_send(websocket, {"type": "text", "credits": paid["balance"], "text": neon_text.answer_text(result)})
+    return paid["balance"], False
+
+
 @app.websocket("/ws/{client_email}")
 async def websocket_endpoint(websocket: WebSocket, client_email: str):
     session_token = websocket.query_params.get("token", "")
@@ -4107,6 +4201,12 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                 if model_key == "kie-haiku":
                     await safe_send(websocket, {"type": "text", "credits": balance,
                                                 "text": "Эта модель выключена. Кредиты не списаны."})
+                    continue
+                if model_key in neon_text.MODELS:
+                    balance, stop = await _metered_chat(
+                        websocket, email, model_key, prompt, history_list, file_objs, balance)
+                    if stop:
+                        return
                     continue
                 if model_key in KIE_CHAT_MODELS:
                     if not site_model_on(model_key):
@@ -6601,6 +6701,9 @@ def site_model_rows():
     for slug, spec in KIE_CHAT_MODELS.items():
         rows.append({"id": slug, "kind": "text", "group": "Чат дешевле", "name": spec["name"],
                      "desc": spec.get("desc") or "", "credits": _saved_price(slug, spec["credits"]), "source": "kie"})
+    for slug, spec in neon_text.MODELS.items():
+        rows.append({"id": slug, "kind": "text", "group": "Чат", "name": spec["name"],
+                     "desc": spec["desc"], "credits": spec["cap"], "source": "kie", "metered": True})
     for spec in site_giga.MODELS:
         live = _giga_live(spec["id"])
         rows.append({"id": spec["id"], "kind": "text", "group": "Чат", "name": live["name"],
@@ -6621,6 +6724,8 @@ def site_public_models():
                            "credits": row["credits"], "min_price": row["credits"], "own": True})
         elif row["source"] == "giga":
             models.append(site_giga.public_row(_giga_live(row["id"])))
+        elif row.get("metered"):
+            models.append(neon_text.public_row(row["id"]))
         elif row["id"] in KIE_CHAT_MODELS:
             models.append(_public_kie_chat(row["id"]))
         else:
@@ -6653,6 +6758,7 @@ async def ensure_site_models():
     except Exception:
         price_parsed = {}
     _SITE_PRICES = _sanitize_prices(price_parsed if isinstance(price_parsed, dict) else {}, known)
+    _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items() if key not in neon_text.MODELS}
     _SITE_READY = True
 
 
@@ -6700,6 +6806,7 @@ async def admin_save_site_models(request: Request):
         await _set_setting(con, "site_models", _dump_model_off(off))
         if "prices" in data:
             _SITE_PRICES = _sanitize_prices(data.get("prices") if isinstance(data.get("prices"), dict) else {}, known)
+            _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items() if key not in neon_text.MODELS}
             await _set_setting(con, "site_prices", json.dumps(_SITE_PRICES, ensure_ascii=False))
             for key, cost in _SITE_PRICES.items():
                 if key in site_giga_ids():

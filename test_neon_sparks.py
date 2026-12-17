@@ -1,0 +1,135 @@
+import json
+import unittest
+
+import neon_text
+
+
+FX = {"day": "2026-12-15", "asOf": "2026-12-15", "rate": "83.4818"}
+XML = '<ValCurs Date="15.12.2026"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>83,4818</Value></Valute></ValCurs>'
+USAGE = {"promptTokenCount": 1000, "candidatesTokenCount": 400, "thinkingTokenCount": 100, "totalTokenCount": 1500}
+
+
+def chunk(text, finish=None):
+    candidate = {"content": {"parts": [{"thought": True, "text": "hidden"}, {"text": text}]}}
+    if finish:
+        candidate["finishReason"] = finish
+    return {"candidates": [candidate]}
+
+
+def data(item):
+    return "data: " + json.dumps(item, ensure_ascii=False) + "\r\n\r\n"
+
+
+STREAM = data(chunk("Ответ ")) + data(chunk("готов", "STOP")) + data({"credits_consumed": 0.84, "usageMetadata": USAGE}) + "data: [DONE]\n\n"
+
+
+class NeonSparkTest(unittest.TestCase):
+    def test_cbr_day_and_rate(self):
+        from datetime import datetime, timezone
+        stamp = datetime(2026, 12, 14, 21, 1, tzinfo=timezone.utc).timestamp() * 1000
+        self.assertEqual(neon_text.day_at(stamp), "2026-12-15")
+        self.assertEqual(neon_text.parse_cbr(XML, FX["day"]), FX)
+        for day in ("2026-12-14", "2027-01-01"):
+            with self.assertRaises(neon_text.NeonError):
+                neon_text.parse_cbr(XML, day)
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.parse_cbr(XML.replace("USD", "EUR"), FX["day"])
+
+    def test_kie_credits_round_up_once(self):
+        expected = [(0.01, 2), (1, 126), ("0.001", 1), (0.84, 106), (2, 251)]
+        for raw, sparks in expected:
+            self.assertEqual(neon_text.price({"credits_consumed": raw, "usageMetadata": USAGE}, FX)["amount"], sparks)
+        for raw in (0, None, "", False, "foo", -1, "-2"):
+            with self.assertRaises(neon_text.NeonError):
+                neon_text.price({"credits_consumed": raw}, FX)
+
+    def test_markup_three_uses_the_rate_once(self):
+        bill = neon_text.price({"credits_consumed": "2.00", "usageMetadata": USAGE}, {**FX, "rate": "100"})
+        self.assertEqual(bill["amount"], 300)
+        self.assertEqual(bill["facts"]["markup"], 3)
+        self.assertEqual(bill["facts"]["provider"], "kie")
+        cached = {**USAGE, "cachedContentTokenCount": 500}
+        self.assertEqual(neon_text.price({"credits_consumed": 0.84, "usageMetadata": cached}, FX)["amount"], 106)
+
+    def test_token_fallback_counts_cache_once(self):
+        plain = neon_text.price({"usageMetadata": USAGE}, FX)
+        self.assertEqual(plain["amount"], 106)
+        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX)
+        self.assertEqual(cached["facts"]["microKieCredits"], 726000)
+        self.assertEqual(cached["amount"], 91)
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 1001}}, FX)
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.price({"usageMetadata": {**USAGE, "totalTokenCount": 1400}}, FX)
+
+    def test_stream_hides_thoughts_and_rejects_a_cut_body(self):
+        parsed = neon_text.parse(STREAM)
+        self.assertEqual(parsed["text"], "Ответ готов")
+        self.assertEqual(parsed["credits_consumed"], 0.84)
+        self.assertFalse(parsed["limited"])
+        limited = neon_text.parse({**chunk("код", "MAX_TOKENS"), "credits_consumed": 0.5})
+        self.assertTrue(limited["limited"])
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.parse(STREAM.split("[DONE]")[0])
+
+    def test_budget_stays_inside_five_credits(self):
+        plan = neon_text.budget("Вопрос", [], 100, FX)
+        self.assertEqual(plan["maxOutputTokens"], 1800)
+        self.assertLessEqual(plan["hold"], 500)
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.budget("текст", [], 0.001, FX)
+
+    def test_credit_view_keeps_whole_credits_as_integers(self):
+        self.assertEqual(neon_text.credit_view(10, 0), 10)
+        self.assertIsInstance(neon_text.credit_view(10, 0), int)
+        self.assertEqual(neon_text.credit_view(8, 94), 8.94)
+
+    def test_carbon_token_rates_are_lower_and_have_no_tools(self):
+        carbon = neon_text.price({"usageMetadata": USAGE}, FX, "gemini-4-carbon")
+        neon = neon_text.price({"usageMetadata": USAGE}, FX)
+        self.assertEqual(carbon["facts"]["microKieCredits"], 1000 * 160 + 500 * 800)
+        self.assertEqual(carbon["facts"]["model"], "gemini-4-carbon")
+        self.assertLess(carbon["amount"], neon["amount"])
+        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX, "gemini-4-carbon")
+        self.assertEqual(cached["facts"]["microKieCredits"], 500 * 160 + 500 * 8 + 500 * 800)
+        plan = neon_text.budget("Вопрос", [], 100, FX, "gemini-4-carbon")
+        self.assertEqual(plan["maxOutputTokens"], 1800)
+        self.assertLessEqual(plan["hold"], 500)
+        row = neon_text.public_row("gemini-4-carbon")
+        self.assertTrue(row["metered"])
+        self.assertEqual(row["credits"], 5)
+        self.assertNotIn("KIE", row["desc"])
+        captured = {}
+
+        def post(url, json=None, headers=None, timeout=None, allow_redirects=None):
+            captured["url"] = url
+            captured["json"] = json
+            class Response:
+                status_code = 200
+                text = STREAM
+            return Response()
+
+        original = neon_text.requests.post
+        neon_text.requests.post = post
+        try:
+            parsed = neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-carbon")
+        finally:
+            neon_text.requests.post = original
+        self.assertEqual(parsed["text"], "Ответ готов")
+        self.assertEqual(captured["url"], "https://api.kie.ai/gemini/v1/models/gemini-4-carbon:streamGenerateContent")
+        self.assertNotIn("tools", captured["json"])
+        self.assertFalse(captured["json"]["generationConfig"]["thinkingConfig"]["includeThoughts"])
+
+    def test_history_becomes_pairs(self):
+        turns = neon_text.turns_from_history([
+            {"role": "user", "text": "Привет"},
+            {"role": "model", "text": "Здравствуйте"},
+            {"role": "user", "text": "Ещё"},
+        ])
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["question"], "Привет")
+        self.assertEqual(turns[0]["answer"], "Здравствуйте")
+
+
+if __name__ == "__main__":
+    unittest.main()
