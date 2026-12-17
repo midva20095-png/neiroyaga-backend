@@ -84,18 +84,17 @@ class NeonSparkTest(unittest.TestCase):
         self.assertIsInstance(neon_text.credit_view(10, 0), int)
         self.assertEqual(neon_text.credit_view(8, 94), 8.94)
 
-    def test_hydrogen_token_rates_are_lower_and_have_no_tools(self):
-        hydrogen = neon_text.price({"usageMetadata": USAGE}, FX, "gemini-4-hydrogen")
+    def test_neon_stream_has_no_tools(self):
+        self.assertNotIn("gemini-4-hydrogen", neon_text.MODELS)
         neon = neon_text.price({"usageMetadata": USAGE}, FX)
-        self.assertEqual(hydrogen["facts"]["microKieCredits"], 1000 * 120 + 500 * 600)
-        self.assertEqual(hydrogen["facts"]["model"], "gemini-4-hydrogen")
-        self.assertLess(hydrogen["amount"], neon["amount"])
-        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX, "gemini-4-hydrogen")
-        self.assertEqual(cached["facts"]["microKieCredits"], 500 * 120 + 500 * 6 + 500 * 600)
-        plan = neon_text.budget("Вопрос", [], 100, FX, "gemini-4-hydrogen")
+        self.assertEqual(neon["facts"]["microKieCredits"], 1000 * 240 + 500 * 1200)
+        self.assertEqual(neon["facts"]["model"], "gemini-4-neon")
+        cached = neon_text.price({"usageMetadata": {**USAGE, "cachedContentTokenCount": 500}}, FX, "gemini-4-neon")
+        self.assertEqual(cached["facts"]["microKieCredits"], 500 * 240 + 500 * 12 + 500 * 1200)
+        plan = neon_text.budget("Вопрос", [], 100, FX, "gemini-4-neon")
         self.assertEqual(plan["maxOutputTokens"], 1800)
         self.assertLessEqual(plan["hold"], 500)
-        row = neon_text.public_row("gemini-4-hydrogen")
+        row = neon_text.public_row("gemini-4-neon")
         self.assertTrue(row["metered"])
         self.assertEqual(row["credits"], 5)
         self.assertNotIn("KIE", row["desc"])
@@ -112,11 +111,11 @@ class NeonSparkTest(unittest.TestCase):
         original = neon_text.requests.post
         neon_text.requests.post = post
         try:
-            parsed = neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-hydrogen")
+            parsed = neon_text.complete("https://api.kie.ai", "token", "Привет", {"turns": [], "maxOutputTokens": 256}, "gemini-4-neon")
         finally:
             neon_text.requests.post = original
         self.assertEqual(parsed["text"], "Ответ готов")
-        self.assertEqual(captured["url"], "https://api.kie.ai/gemini/v1/models/gemini-4-hydrogen:streamGenerateContent")
+        self.assertEqual(captured["url"], "https://api.kie.ai/gemini/v1/models/gemini-4-neon:streamGenerateContent")
         self.assertNotIn("tools", captured["json"])
         self.assertFalse(captured["json"]["generationConfig"]["thinkingConfig"]["includeThoughts"])
 
@@ -133,7 +132,7 @@ class NeonSparkTest(unittest.TestCase):
     def test_catalog_prices_deepseek_from_the_kie_page(self):
         self.assertNotIn("deepseek-v4-1-flash", neon_text.MODELS)
         deep = neon_text.MODELS["kie-deepseek"]
-        self.assertEqual(len(neon_text.MODELS), 26)
+        self.assertEqual(len(neon_text.MODELS), 25)
         self.assertEqual(deep["api"], "deepseek-v4-1-flash")
         self.assertEqual(deep["path"], "/openai/v1/responses")
         self.assertEqual((deep["input"], deep["cache"], deep["output"], deep["unit"]), (240, 5, 950, 10_000_000))
@@ -155,11 +154,10 @@ class NeonSparkTest(unittest.TestCase):
         self.assertNotIn("tools", body)
         other = neon_text._request_body(neon_text.MODELS["kimi-k3"], "привет", {"turns": [], "maxOutputTokens": 256})
         self.assertNotIn("reasoning", other)
-        for gone in ("gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
+        for gone in ("gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-8-flash", "gemini-3-6-flash",
                      "gemini-3.1-pro", "gemini-3-pro", "claude-haiku-5-5", "claude-opus-4-6", "claude-opus-4-5"):
             self.assertNotIn(gone, neon_text.MODELS)
         self.assertEqual(neon_text.MODELS["gemini-4-neon"]["cap"], 5)
-        self.assertEqual(neon_text.MODELS["gemini-4-hydrogen"]["cap"], 5)
         self.assertGreater(neon_text.MODELS["claude-fable-5"]["cap"], 5)
         self.assertLessEqual(neon_text.MODELS["claude-fable-5"]["cap"] * 100, 4000)
         for key, spec in neon_text.MODELS.items():

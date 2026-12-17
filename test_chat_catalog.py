@@ -74,12 +74,13 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertNotIn("kie-haiku", text)
         ids = {item["id"] for item in extra_models()}
         self.assertIn("gemini-4-neon", ids)
-        self.assertIn("gemini-4-hydrogen", ids)
-        for gone in ("gemini-3-6-flash", "gemini-3.1-pro", "gemini-3-pro", "claude-opus-4-6", "claude-opus-4-5"):
+        self.assertIn("gemini-3.8-flash", ids)
+        self.assertIn("gemini-4-argon", ids)
+        for gone in ("gemini-4-hydrogen", "gemini-3-6-flash", "gemini-3.1-pro", "gemini-3-pro", "claude-opus-4-6", "claude-opus-4-5"):
             self.assertNotIn(gone, ids)
-        hydrogen = next(item for item in extra_models() if item["id"] == "gemini-4-hydrogen")
-        self.assertTrue(hydrogen["metered"])
-        self.assertEqual(hydrogen["credits"], 5)
+        flash = next(item for item in extra_models() if item["id"] == "gemini-3.8-flash")
+        self.assertTrue(flash["metered"])
+        self.assertEqual(flash["min_price"], 0.01)
         luna = next(item for item in extra_models() if item["id"] == "gpt-6-luna")
         self.assertTrue(luna["metered"])
         self.assertEqual(sum(1 for item in extra_models() if item["id"] == "gpt-6-3-astra"), 1)
