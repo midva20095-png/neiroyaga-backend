@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 
 import kie_site
 import kling_job
+import bratukha_text
 import neon_text
 import site_giga
 import spark_ledger
@@ -4044,9 +4045,10 @@ async def generate(model: str, contents, aspect=None, system=None):
     return await asyncio.to_thread(client.models.generate_content, model=model, contents=contents, config=base or None)
 
 
-async def _metered_chat(websocket, email, model_key, prompt, history_list, file_objs, balance):
-    """Новая текстовая модель: резерв искрами, оплата по credits_consumed. Старые модели сюда не входят."""
-    spec = neon_text.MODELS[model_key]
+async def _metered_chat(websocket, email, model_key, prompt, history_list, file_objs, balance, book=None):
+    """Новая текстовая модель: резерв искрами по факту. Старые модели сюда не входят."""
+    book = book or neon_text
+    spec = book.MODELS[model_key]
     if not site_model_on(model_key):
         await safe_send(websocket, {"type": "text", "credits": balance,
                                     "text": "Эта модель выключена. Кредиты не списаны."})
@@ -4058,13 +4060,15 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
     if not prompt:
         await safe_send(websocket, {"type": "text", "credits": balance, "text": "Напишите вопрос."})
         return balance, False
-    if not KIE_API_KEY or not db_ready():
+    api_key = BRATUKHA_API_KEY if book is bratukha_text else KIE_API_KEY
+    api_url = BRATUKHA_API_URL if book is bratukha_text else KIE_API_URL
+    if not api_key or not db_ready():
         await safe_send(websocket, {"type": "text", "credits": balance,
                                     "text": "Эта модель пока не подключена. Кредиты не списаны."})
         return balance, False
     try:
-        asked = neon_text.question(prompt)
-        fx = await asyncio.to_thread(neon_text.exchange)
+        asked = book.question(prompt)
+        fx = {"day": neon_text.day_at(), "rate": "1"} if book is bratukha_text else await asyncio.to_thread(neon_text.exchange)
     except neon_text.NeonError as exc:
         await safe_send(websocket, {"type": "text", "credits": balance, "text": str(exc)})
         return balance, False
@@ -4090,8 +4094,8 @@ async def _metered_chat(websocket, email, model_key, prompt, history_list, file_
     result = None
     receipt = None
     try:
-        result = await asyncio.to_thread(neon_text.complete, KIE_API_URL, KIE_API_KEY, asked, plan, model_key)
-        bill = neon_text.price(result, fx, model_key)
+        result = await asyncio.to_thread(book.complete, api_url, api_key, asked, plan, model_key)
+        bill = book.price(result, fx, model_key)
         if bill["amount"] > plan["hold"]:
             print(f"Искра · расчёт выше резерва {model_key} {bill['amount']} {plan['hold']}")
         receipt = {"amount": bill["amount"], "facts": bill["facts"], "note": spec["name"]}
@@ -4202,9 +4206,10 @@ async def websocket_endpoint(websocket: WebSocket, client_email: str):
                     await safe_send(websocket, {"type": "text", "credits": balance,
                                                 "text": "Эта модель выключена. Кредиты не списаны."})
                     continue
-                if model_key in neon_text.MODELS:
+                if model_key in neon_text.MODELS or model_key in bratukha_text.MODELS:
+                    book = bratukha_text if model_key in bratukha_text.MODELS else neon_text
                     balance, stop = await _metered_chat(
-                        websocket, email, model_key, prompt, history_list, file_objs, balance)
+                        websocket, email, model_key, prompt, history_list, file_objs, balance, book)
                     if stop:
                         return
                     continue
@@ -6704,6 +6709,9 @@ def site_model_rows():
             continue
         rows.append({"id": slug, "kind": "text", "group": "Чат", "name": spec["name"],
                      "desc": spec["desc"], "credits": spec["cap"], "source": "kie", "metered": True})
+    for slug, spec in bratukha_text.MODELS.items():
+        rows.append({"id": slug, "kind": "text", "group": "Чат", "name": spec["name"],
+                     "desc": spec["desc"], "credits": spec["cap"], "source": "bratukha", "metered": True})
     for spec in site_giga.MODELS:
         live = _giga_live(spec["id"])
         rows.append({"id": spec["id"], "kind": "text", "group": "Чат", "name": live["name"],
@@ -6725,7 +6733,8 @@ def site_public_models():
         elif row["source"] == "giga":
             models.append(site_giga.public_row(_giga_live(row["id"])))
         elif row.get("metered"):
-            models.append(neon_text.public_row(row["id"]))
+            book = bratukha_text if row["id"] in bratukha_text.MODELS else neon_text
+            models.append(book.public_row(row["id"]))
         elif row["id"] in KIE_CHAT_MODELS:
             models.append(_public_kie_chat(row["id"]))
         else:
@@ -6758,7 +6767,8 @@ async def ensure_site_models():
     except Exception:
         price_parsed = {}
     _SITE_PRICES = _sanitize_prices(price_parsed if isinstance(price_parsed, dict) else {}, known)
-    _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items() if key not in neon_text.MODELS}
+    _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items()
+                    if key not in neon_text.MODELS and key not in bratukha_text.MODELS}
     _SITE_READY = True
 
 
@@ -6806,7 +6816,8 @@ async def admin_save_site_models(request: Request):
         await _set_setting(con, "site_models", _dump_model_off(off))
         if "prices" in data:
             _SITE_PRICES = _sanitize_prices(data.get("prices") if isinstance(data.get("prices"), dict) else {}, known)
-            _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items() if key not in neon_text.MODELS}
+            _SITE_PRICES = {key: value for key, value in _SITE_PRICES.items()
+                    if key not in neon_text.MODELS and key not in bratukha_text.MODELS}
             await _set_setting(con, "site_prices", json.dumps(_SITE_PRICES, ensure_ascii=False))
             for key, cost in _SITE_PRICES.items():
                 if key in site_giga_ids():
