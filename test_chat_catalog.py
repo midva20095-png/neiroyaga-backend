@@ -88,7 +88,7 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertTrue(deepseek["metered"])
         self.assertEqual(deepseek["credits"], 5)
         self.assertEqual(deepseek["desc"], "Дешёвый короткий ответ. Без фото.")
-        self.assertIn("if (v.metered) return 'до ' + v.credits + ' кр.';", text)
+        self.assertIn("if (v.metered) return 'от ' + money(v.min_price == null ? 0.01 : v.min_price) + ' кр.';", text)
         self.assertIn("function money(", text)
         server = pathlib.Path(__file__).with_name("main.py").read_text(encoding="utf-8")
         start = server.find("KIE_CHAT_MODELS = {")

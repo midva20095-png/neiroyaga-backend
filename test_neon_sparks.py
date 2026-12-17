@@ -165,9 +165,22 @@ class NeonSparkTest(unittest.TestCase):
         for key, spec in neon_text.MODELS.items():
             row = neon_text.public_row(key)
             self.assertTrue(row["metered"])
-            self.assertEqual(row["photo"], "forbidden")
+            self.assertEqual(row["min_price"], 0.01)
             self.assertEqual(row["credits"], spec["cap"])
+            self.assertNotIn("до ", row["desc"])
             self.assertNotIn("tools", spec)
+            if key == "kie-deepseek":
+                self.assertEqual(row["photo"], "forbidden")
+                self.assertNotIn("files", row)
+                self.assertFalse(spec["images"])
+                self.assertFalse(spec["docs"])
+            else:
+                self.assertEqual(row["photo"], "optional")
+                self.assertTrue(row["files"])
+                self.assertIn("от 0,01 кр.", row["desc"])
+                self.assertTrue(spec["images"])
+                self.assertTrue(spec["docs"])
+                self.assertTrue(spec["native_pdf"])
         chat = neon_text.price({"usage": {
             "prompt_tokens": 1000, "completion_tokens": 400,
             "prompt_tokens_details": {"cached_tokens": 200},
@@ -245,6 +258,33 @@ class NeonSparkTest(unittest.TestCase):
         self.assertEqual(grok_call[1]["model"], "grok-4-7")
         self.assertEqual(grok_call[1]["max_output_tokens"], 256)
         self.assertNotIn("tools", grok_call[1])
+
+    def test_photo_and_pdf_reach_kie_and_deepseek_stays_text(self):
+        import base64
+        jpeg = base64.b64encode(b"\xff\xd8\xff\x00").decode()
+        pdf = base64.b64encode(b"%PDF-1.4\n").decode()
+        note, parts, extra = neon_text.prepare_files([
+            {"mimeType": "image/jpeg", "data": jpeg, "name": "photo.jpg"},
+            {"mimeType": "application/pdf", "data": pdf, "name": "note.pdf"},
+        ], "gemini-4-neon")
+        self.assertEqual(note, "")
+        self.assertEqual([item["kind"] for item in parts], ["image", "pdf"])
+        self.assertGreaterEqual(extra, 4000)
+        body = neon_text._request_body(neon_text.MODELS["gemini-4-neon"], "что тут",
+                                        {"turns": [], "maxOutputTokens": 256}, parts)
+        self.assertIn("inline_data", body["contents"][-1]["parts"][0])
+        self.assertEqual(body["contents"][-1]["parts"][1]["inline_data"]["mime_type"], "application/pdf")
+        self.assertNotIn("tools", body)
+        claude = neon_text._request_body(neon_text.MODELS["claude-haiku-4-5"], "что тут",
+                                          {"turns": [], "maxOutputTokens": 256}, parts)
+        self.assertEqual(claude["messages"][-1]["content"][0]["type"], "image")
+        self.assertEqual(claude["messages"][-1]["content"][1]["type"], "document")
+        reply = neon_text._request_body(neon_text.MODELS["gpt-6-astra"], "что тут",
+                                         {"turns": [], "maxOutputTokens": 256}, parts)
+        kinds = [item["type"] for item in reply["input"][-1]["content"]]
+        self.assertEqual(kinds, ["input_text", "input_image", "input_file"])
+        with self.assertRaises(neon_text.NeonError):
+            neon_text.prepare_files([{"mimeType": "image/jpeg", "data": jpeg, "name": "photo.jpg"}], "kie-deepseek")
 
 
 if __name__ == "__main__":

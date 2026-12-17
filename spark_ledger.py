@@ -59,7 +59,7 @@ def _book(model):
     return neon_text
 
 
-async def reserve(pool, email, charge_id, model, prompt, history, fx, expected_generation):
+async def reserve(pool, email, charge_id, model, prompt, history, fx, expected_generation, extra=0):
     if pool is None:
         neon_text.fail("Не удалось подтвердить резерв. Проверьте баланс через несколько минут.")
     book = _book(model)
@@ -72,7 +72,7 @@ async def reserve(pool, email, charge_id, model, prompt, history, fx, expected_g
                 neon_text.fail("Аккаунт недоступен.")
             if expected_generation is not None and int(row["session_generation"] or 0) != int(expected_generation):
                 raise Revoked()
-            plan = book.budget(prompt, neon_text.turns_from_history(history), _view(row), fx, model)
+            plan = book.budget(prompt, neon_text.turns_from_history(history), _view(row), fx, model, extra)
             try:
                 await con.execute(
                     "INSERT INTO neon_charge(id, email, model, held, facts) VALUES($1,$2,$3,$4,$5::jsonb)",
