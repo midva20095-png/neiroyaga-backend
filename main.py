@@ -5741,7 +5741,8 @@ VIDEO_MODELS = {
     "seedance-2-0-apimart":   {"name": "Seedance 2.0", "desc": "Только по описанию текстом, без фото", "credits": 18,
                                "per_sec": True, "photo": "forbidden"},
     "wan-2-2-avatar":         {"name": "Wan 2.2 Avatar", "desc": "Говорящее фото: фото 📎 + голосовая запись 🎙", "credits": 18,
-                               "photo": "required", "audio": True, "no_aspect": True, "max_audio_sec": 60,
+                               "photo": "required", "audio": True, "no_aspect": True, "max_audio_sec": 600,
+                               "max_audio_bytes": 100 * 1024 * 1024,
                                "qualities": [
                                    {"id": "480p", "name": "480p", "desc": "Быстрее и дешевле. Кадр берётся из фото", "credits": 18, "per_sec": True},
                                    {"id": "720p", "name": "720p", "desc": "Крупнее и чётче, в 2–3 раза дольше", "credits": 30, "per_sec": True},
@@ -5827,6 +5828,8 @@ def _bh_headers():
 
 
 def _bh_upload(data: bytes, mime: str, filename: str = "input_1.jpg") -> str:
+    if len(data) > 10 * 1024 * 1024:
+        return _bh_presign(data, mime, filename)
     r = requests.post(f"{BRATUKHA_API_URL}/uploads", headers=_bh_headers(), timeout=90, json={
         "filename": filename, "content_type": mime or "image/jpeg", "data": base64.b64encode(data).decode()})
     try:
@@ -5836,6 +5839,25 @@ def _bh_upload(data: bytes, mime: str, filename: str = "input_1.jpg") -> str:
     if not url:
         raise RuntimeError(f"Братуха не приняла файл: {r.status_code} {r.text[:200]}")
     return url
+
+
+def _bh_presign(data: bytes, mime: str, filename: str) -> str:
+    """Большой файл: Братуха даёт прямую загрузку до 100 МБ."""
+    r = requests.post(f"{BRATUKHA_API_URL}/uploads/presign", headers=_bh_headers(), timeout=30, json={
+        "filename": filename, "content_type": mime or "application/octet-stream", "size": len(data)})
+    try:
+        body = r.json() or {}
+    except Exception:
+        body = {}
+    target = body.get("url")
+    fields = body.get("fields") if isinstance(body.get("fields"), dict) else None
+    public = body.get("publicUrl") or body.get("public_url")
+    if r.status_code >= 400 or not target or fields is None or not isinstance(public, str) or not public.startswith("http"):
+        raise RuntimeError(f"Братуха не приняла файл: {r.status_code} {r.text[:200]}")
+    up = requests.post(target, data=fields, files={"file": (filename, data, mime or "application/octet-stream")}, timeout=180)
+    if up.status_code not in (200, 201, 204):
+        raise RuntimeError(f"Братуха не приняла файл: {up.status_code} {up.text[:200]}")
+    return public
 
 
 VIDEO_ORIENT = {"16:9": "Horizontal 16:9 framing.", "9:16": "Vertical 9:16 framing.", "1:1": "Square 1:1 framing."}
@@ -6548,7 +6570,7 @@ async def _video_worker(job_id: str):
         if m.get("audio"):
             aname, actype = _media_file(job["audio"], job.get("audio_mime"), "audio")
             if not aname or not urls:
-                raise RuntimeError("Нужны фото человека и запись голоса в mp3, m4a, wav, ogg или flac")
+                raise RuntimeError("Нужны фото человека и запись голоса в mp3, m4a, wav, aac, ogg, opus или flac")
             audio_url = await asyncio.to_thread(_bh_upload, job["audio"], actype, aname)
             resolution = "720p" if str(job.get("quality") or "").lower() == "720p" else "480p"
             op_id = await asyncio.to_thread(_bh_create_avatar, urls[0], audio_url, job.get("prompt"), resolution)
@@ -6905,13 +6927,16 @@ async def video_start(request: Request):
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         if not _media_file(audio, audio_mime, "audio")[0]:
-            return {"ok": False, "error": "Этот формат записи не подходит. Нажмите «Записать» или прикрепите mp3, m4a, wav, ogg, flac"}
-        if len(audio) > 10 * 1024 * 1024:
-            return {"ok": False, "error": "Запись больше 10 МБ"}
+            return {"ok": False, "error": "Этот формат записи не подходит. Нажмите «Записать» или прикрепите mp3, m4a, wav, aac, ogg, opus, flac"}
+        cap = int(VIDEO_MODELS[slug].get("max_audio_bytes") or 10 * 1024 * 1024)
+        if len(audio) > cap:
+            return {"ok": False, "error": f"Запись больше {cap // (1024 * 1024)} МБ"}
         secs = audio_seconds(audio)
         if not secs:
-            return {"ok": False, "error": "Не получилось прочитать запись. Нажмите «Записать» или прикрепите mp3, m4a, wav"}
-        limit = VIDEO_MODELS[slug].get("max_audio_sec", 60)
+            return {"ok": False, "error": "Не получилось прочитать запись. Нажмите «Записать» или прикрепите mp3, m4a, wav, aac, ogg, opus, flac"}
+        if secs < 1:
+            return {"ok": False, "error": "Запись короче 1 секунды"}
+        limit = VIDEO_MODELS[slug].get("max_audio_sec", 600)
         if secs > limit:
             return {"ok": False, "error": f"Запись длиннее {limit} секунд. Обрежьте её"}
         duration = max(1, _math.ceil(secs))

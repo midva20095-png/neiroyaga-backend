@@ -23,7 +23,10 @@ class MediaFileTest(unittest.TestCase):
     def test_audio(self):
         self.assertEqual(media_file(wav(), "application/octet-stream", "audio"), ("voice.wav", "audio/wav"))
         self.assertEqual(media_file(b"ID3rest", "", "audio")[0], "voice.mp3")
+        self.assertEqual(media_file(b"\xff\xfbrest", "", "audio"), ("voice.mp3", "audio/mpeg"))
+        self.assertEqual(media_file(b"\xff\xf1rest", "", "audio"), ("voice.aac", "audio/aac"))
         self.assertEqual(media_file(b"OggSrest", "", "audio")[0], "voice.ogg")
+        self.assertEqual(media_file(b"OggS" + b"\x00" * 20 + b"OpusHead", "", "audio"), ("voice.opus", "audio/opus"))
         self.assertEqual(media_file(b"fLaCrest", "", "audio")[0], "voice.flac")
         self.assertIsNone(media_file(b"\x1aE\xdf\xa3webm", "audio/webm", "audio")[0])
 
