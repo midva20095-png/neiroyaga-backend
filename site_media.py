@@ -39,6 +39,19 @@ def media_file(data: bytes, mime: str, role: str, index: int = 1):
     return None, None
 
 
+def motion_file(data: bytes):
+    """Ролик для переноса движения: mp4, mov или webm."""
+    if not data:
+        return None, None
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "motion.webm", "video/webm"
+    if len(data) > 11 and data[4:8] == b"ftyp":
+        if data[8:12] == b"qt  ":
+            return "motion.mov", "video/quicktime"
+        return "motion.mp4", "video/mp4"
+    return None, None
+
+
 def _wav_seconds(data: bytes):
     if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         return None
@@ -114,6 +127,35 @@ def cover_bytes(raw: str, limit: int = 2_500_000):
     if not mime:
         raise ValueError("Нужна картинка jpg, png или webp")
     return None, data, mime
+
+
+def _mp4_seconds(data: bytes):
+    """Длина mp4/mov по атому mvhd. Братуха округляет её вверх до целой секунды."""
+    if len(data) < 32 or data[4:8] != b"ftyp":
+        return None
+    i = data.find(b"mvhd")
+    if i < 0 or i + 24 > len(data):
+        return None
+    version = data[i + 4]
+    if version == 0:
+        scale = int.from_bytes(data[i + 16:i + 20], "big")
+        dur = int.from_bytes(data[i + 20:i + 24], "big")
+    elif version == 1 and i + 36 <= len(data):
+        scale = int.from_bytes(data[i + 24:i + 28], "big")
+        dur = int.from_bytes(data[i + 28:i + 36], "big")
+    else:
+        return None
+    if not scale or dur <= 0:
+        return None
+    return dur / scale
+
+
+def clip_seconds(data: bytes):
+    """Длительность ролика. Сначала mvhd, затем mutagen."""
+    parsed = _mp4_seconds(data)
+    if parsed:
+        return parsed
+    return audio_seconds(data)
 
 
 def audio_seconds(data: bytes):

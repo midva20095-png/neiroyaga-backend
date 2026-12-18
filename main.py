@@ -29,7 +29,7 @@ import bratukha_text
 import neon_text
 import site_giga
 import spark_ledger
-from site_media import audio_seconds, cover_bytes as _cover_bytes, media_file as _media_file, shown_cover as _shown_cover, site_sizes as _site_sizes
+from site_media import audio_seconds, clip_seconds as _clip_seconds, cover_bytes as _cover_bytes, media_file as _media_file, motion_file as _motion_file, shown_cover as _shown_cover, site_sizes as _site_sizes
 import site_session
 import site_ws_auth
 from site_session_revocation import RevocationRegistry
@@ -5704,6 +5704,30 @@ VIDEO_MODELS = {
     "wan-3-0-prime-720": {"tool": "wan-3-0-video-prime", "resolution": "720P", "name": "Wan 3.0 Prime 720p", "credits": 54,
                           "per_sec": True, "desc": "Флагман Wan в 720p", "photo": None,
                           "durations": [5, 10, 15], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
+    # ---- Wan 4.0 (обычный режим: 6 / 12 / 24 ₽ за секунду, на сайте × 3) ----
+    "wan-4-0-480": {"tool": "wan-4-0", "resolution": "480p", "name": "Wan 4.0 480p", "credits": 18, "per_sec": True,
+                    "desc": "Со звуком, до 45 сек. Второе фото — последний кадр", "photo": None,
+                    "durations": [5, 10, 15, 30, 45], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
+    "wan-4-0-720": {"tool": "wan-4-0", "resolution": "720p", "name": "Wan 4.0 720p", "credits": 36, "per_sec": True,
+                    "desc": "Wan 4.0 в 720p", "photo": None,
+                    "durations": [5, 10, 15, 30, 45], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
+    "wan-4-0-1080": {"tool": "wan-4-0", "resolution": "1080p", "name": "Wan 4.0 1080p", "credits": 72, "per_sec": True,
+                     "desc": "Wan 4.0 в 1080p", "photo": None,
+                     "durations": [5, 10, 15, 30, 45], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
+    "wan-2-2-animate": {"tool": "wan-2-2-animate", "amode": "animate", "name": "Движение с фото", "credits": 24,
+                        "desc": "Персонаж с фото повторяет движение из ролика", "photo": "required",
+                        "motion": True, "no_aspect": True, "max_motion_sec": 120, "max_motion_bytes": 15 * 1024 * 1024,
+                        "qualities": [
+                            {"id": "480p", "name": "480p", "desc": "Дешевле", "credits": 24, "per_sec": True},
+                            {"id": "720p", "name": "720p", "desc": "Чётче", "credits": 48, "per_sec": True},
+                        ], "quality": "480p"},
+    "wan-2-2-replace": {"tool": "wan-2-2-animate", "amode": "replace", "name": "Замена в видео", "credits": 24,
+                        "desc": "Человек в ролике меняется на человека с фото", "photo": "required",
+                        "motion": True, "no_aspect": True, "max_motion_sec": 120, "max_motion_bytes": 15 * 1024 * 1024,
+                        "qualities": [
+                            {"id": "480p", "name": "480p", "desc": "Дешевле", "credits": 24, "per_sec": True},
+                            {"id": "720p", "name": "720p", "desc": "Чётче", "credits": 48, "per_sec": True},
+                        ], "quality": "480p"},
     # ---- Seedance 2.5 ----
     "seedance-2-5-480": {"tool": "seedance-2-5", "resolution": "480p", "name": "Seedance 2.5 480p", "credits": 42, "per_sec": True,
                          "desc": "Новый Seedance со звуком, по тексту или из фото", "photo": None,
@@ -5720,6 +5744,13 @@ VIDEO_MODELS = {
     "kling-2-1-master":   {"tool": "kling-2-1", "kmodel": "master", "name": "Kling 2.1 Master", "credits": 600,
                            "desc": "По тексту или по фото. Размер кадра только у ролика по тексту", "photo": None, "durations": [5, 10],
                            "duration_prices": {"5": 600, "10": 1200}, "aspects": ["16:9", "9:16", "1:1"]},
+    # ---- Kling 4.0 (текст и фото: 24 ₽/сек в 720p, 36 ₽/сек в 1080p, на сайте × 3) ----
+    "kling-4-0-720": {"tool": "kling-4-0", "resolution": "720p", "name": "Kling 4.0 720p", "credits": 72, "per_sec": True,
+                      "desc": "Со звуком, до 30 сек. Второе фото — последний кадр", "photo": None, "no_webp": True,
+                      "durations": [5, 10, 15, 30], "aspects": ["16:9", "9:16", "1:1"]},
+    "kling-4-0-1080": {"tool": "kling-4-0", "resolution": "1080p", "name": "Kling 4.0 1080p", "credits": 108, "per_sec": True,
+                       "desc": "Kling 4.0 в 1080p", "photo": None, "no_webp": True,
+                       "durations": [5, 10, 15, 30], "aspects": ["16:9", "9:16", "1:1"]},
     # ---- Gemini Omni (со звуком) ----
     "gemini-omni": {"tool": "gemini-omni", "name": "Gemini Omni", "credits": 180, "photo": None,
                     "desc": "Видео Google со звуком и речью, до 10 сек", "durations": [4, 6, 8, 10],
@@ -5998,6 +6029,56 @@ def _pruna_input(prompt: str, image_url, duration) -> dict:
             "duration": int(duration or 5), "resolution": "768p", "mode": "speed"}
 
 
+def _wan4_input(prompt: str, images: list, aspect: str, duration, resolution: str) -> dict:
+    """Wan 4.0, обычный режим: 6 / 12 / 24 ₽ за секунду, на сайте × 3."""
+    seconds = int(duration or 5)
+    if seconds < 2:
+        seconds = 5
+    if seconds > 45:
+        seconds = 45
+    text = _video_prompt(prompt, bool(images), None if images else aspect)[:20000]
+    if len(text) < 2:
+        text = "Плавное естественное движение."
+    base = {"prompt": text, "resolution": resolution, "duration": seconds, "audio": True, "mode": "normal"}
+    if len(images) >= 2:
+        base.update(happywan_generation_type="frames", first_frame_url=images[0], last_frame_url=images[1])
+    elif images:
+        base.update(happywan_generation_type="frames", first_frame_url=images[0])
+    else:
+        frame = aspect if aspect in ("16:9", "9:16", "1:1", "4:3", "3:4") else "16:9"
+        base.update(happywan_generation_type="text", aspect_ratio=frame)
+    return base
+
+
+def _kling4_input(prompt: str, images: list, aspect: str, duration, resolution: str) -> dict:
+    """Kling 4.0, текст или фото: 24 ₽/сек в 720p и 36 ₽/сек в 1080p, на сайте × 3."""
+    seconds = int(duration or 5)
+    if seconds < 3:
+        seconds = 5
+    if seconds > 30:
+        seconds = 30
+    frame = aspect if aspect in ("16:9", "9:16", "1:1") else "16:9"
+    if images:
+        inp = {"generation_type": "image", "image": images[0],
+               "image_prompt": _video_prompt(prompt, True, None)[:2000],
+               "resolution": resolution, "duration": seconds, "aspect_ratio": frame}
+        if len(images) > 1:
+            inp["use_last_image"] = True
+            inp["last_image"] = images[1]
+        return inp
+    return {"generation_type": "text", "prompt": _video_prompt(prompt, False, frame)[:2000],
+            "resolution": resolution, "duration": seconds, "text_aspect_ratio": frame}
+
+
+def _bh_create_motion(image_url: str, video_url: str, prompt: str, resolution: str, mode: str):
+    """Wan 2.2 Animate: 8 ₽/сек в 480p и 16 ₽/сек в 720p, на сайте × 3. Длину считает сервер по ролику."""
+    inp = {"mode": "replace" if mode == "replace" else "animate", "image": image_url, "video": video_url,
+           "resolution": "720p" if resolution == "720p" else "480p"}
+    if prompt:
+        inp["prompt"] = prompt[:2000]
+    return _bh_post_operation("wan-2-2-animate", inp, timeout=90)
+
+
 def _bh_create(slug: str, prompt: str, image_url, aspect: str, duration):
     images = image_url if isinstance(image_url, list) else ([image_url] if image_url else [])
     images = [u for u in images if isinstance(u, str) and u][:6]
@@ -6068,6 +6149,10 @@ def _bh_create(slug: str, prompt: str, image_url, aspect: str, duration):
         return _bh_post_operation(slug, _seedance20_input(prompt, asp, duration))
     if slug == "pruna-ai-p-video-2-pro":
         return _bh_post_operation(slug, _pruna_input(prompt, image_url, duration))
+    if tool == "wan-4-0":
+        return _bh_post_operation(tool, _wan4_input(prompt, images, asp, duration, m["resolution"]))
+    if tool == "kling-4-0":
+        return _bh_post_operation(tool, _kling4_input(prompt, images, asp, duration, m["resolution"]))
     inp = {"prompt": full, "text": full}
     if aspect:
         inp.update(aspect_ratio=aspect, ratio=aspect, ar=aspect, size=aspect)
@@ -6078,8 +6163,8 @@ def _bh_create(slug: str, prompt: str, image_url, aspect: str, duration):
     return _bh_post_operation(slug, inp)
 
 
-def _bh_post_operation(slug: str, inp: dict):
-    r = requests.post(f"{BRATUKHA_API_URL}/operations", headers=_bh_headers(), timeout=30, json={"tool": slug, "input": inp})
+def _bh_post_operation(slug: str, inp: dict, timeout: int = 30):
+    r = requests.post(f"{BRATUKHA_API_URL}/operations", headers=_bh_headers(), timeout=timeout, json={"tool": slug, "input": inp})
     try:
         d = r.json()
     except Exception:
@@ -6563,6 +6648,7 @@ async def _video_worker(job_id: str):
             job.pop("image", None)
             job.pop("images", None)
             job.pop("audio", None)
+            job.pop("motion", None)
             await _release_generation(job_id)
         return
     try:
@@ -6628,6 +6714,26 @@ async def _video_worker(job_id: str):
             await _finish_generation(job_id, [url])
             print(f"✅ {job['model']} готово для {job['email']}")
             return
+        if m.get("motion"):
+            vname, vtype = _motion_file(job.get("motion") or b"")
+            if not vname or not urls:
+                raise RuntimeError("Нужны фото персонажа и ролик mp4, mov или webm")
+            video_url = await asyncio.to_thread(_bh_upload, job["motion"], vtype, vname)
+            resolution = "720p" if str(job.get("quality") or "") == "720p" else "480p"
+            op_id = await asyncio.to_thread(_bh_create_motion, urls[0], video_url, job.get("prompt"), resolution, m.get("amode") or "animate")
+            if not await _remember_provider(job_id, op_id):
+                raise RuntimeError(_UNSAVED_OPERATION)
+            print(f"🎬 {job['model']} ({m.get('amode')}, {resolution}, {job.get('duration')} сек) для {job['email']}: операция {op_id}")
+            url = await _bh_wait(op_id, 25 * 60, 10, job)
+            _bh_err_state["streak"] = 0
+            job["url"] = url
+            remember_work(job["email"], "video", (job.get("prompt") or m["name"])[:120], m["name"], url=url,
+                          origin="prompt", prompt=job.get("prompt"), model_key=job["model"])
+            await _remember_chat(job)
+            job["status"] = "done"
+            await _finish_generation(job_id, [url])
+            print(f"✅ {job['model']} готово для {job['email']}")
+            return
         is_image = m.get("kind") == "image"
         modes = _image_attempt_modes(m, job.get("quality")) if is_image else [None]
         last_err = None
@@ -6677,6 +6783,7 @@ async def _video_worker(job_id: str):
         job.pop("image", None)
         job.pop("images", None)
         job.pop("audio", None)
+        job.pop("motion", None)
         await _release_generation(job_id)
 
 
@@ -6960,6 +7067,7 @@ async def video_start(request: Request):
     aspect = None if VIDEO_MODELS[slug].get("no_aspect") else (data.get("aspect") if data.get("aspect") in aspects else aspects[0])
     duration = None
     audio, audio_mime = None, None
+    motion, motion_mime = None, None
     if VIDEO_MODELS[slug].get("audio"):
         if not data.get("audio"):
             return {"ok": False, "error": "Прикрепите голосовую запись 🎙 — человек на фото скажет её"}
@@ -6980,6 +7088,27 @@ async def video_start(request: Request):
         limit = VIDEO_MODELS[slug].get("max_audio_sec", 600)
         if secs > limit:
             return {"ok": False, "error": f"Запись длиннее {limit} секунд. Обрежьте её"}
+        duration = max(1, _math.ceil(secs))
+    elif VIDEO_MODELS[slug].get("motion"):
+        if not data.get("video"):
+            return {"ok": False, "error": "Прикрепите ролик с движением"}
+        try:
+            motion, motion_mime = decode_file({"data": data.get("video")})
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if not _motion_file(motion)[0]:
+            return {"ok": False, "error": "Этот ролик не подходит. Прикрепите mp4, mov или webm"}
+        cap = int(VIDEO_MODELS[slug].get("max_motion_bytes") or 15 * 1024 * 1024)
+        if len(motion) > cap:
+            return {"ok": False, "error": f"Ролик больше {cap // (1024 * 1024)} МБ"}
+        secs = _clip_seconds(motion)
+        if not secs:
+            return {"ok": False, "error": "Не получилось прочитать длину ролика. Прикрепите mp4"}
+        if secs < 1:
+            return {"ok": False, "error": "Ролик короче 1 секунды"}
+        limit = int(VIDEO_MODELS[slug].get("max_motion_sec") or 120)
+        if secs > limit:
+            return {"ok": False, "error": f"Ролик длиннее {limit} секунд. Обрежьте его"}
         duration = max(1, _math.ceil(secs))
     elif VIDEO_MODELS[slug].get("per_sec") or VIDEO_MODELS[slug].get("duration_prices"):
         durs = _video_durations(slug)
@@ -7068,7 +7197,7 @@ async def video_start(request: Request):
         wait_seconds = 8 * 60
     elif kind == "image":
         wait_seconds = 8 * 60 if VIDEO_MODELS[slug].get("full") else (180 if provider == "kie" else 5 * 60)
-    elif VIDEO_MODELS[slug].get("audio"):
+    elif VIDEO_MODELS[slug].get("audio") or VIDEO_MODELS[slug].get("motion"):
         wait_seconds = 25 * 60
     else:
         wait_seconds = VIDEO_TIMEOUT_SEC
@@ -7085,7 +7214,8 @@ async def video_start(request: Request):
 
     await _hold_generation(job_id)
     _video_jobs[job_id] = {"email": email, "model": slug, "prompt": prompt, "aspect": aspect, "duration": duration,
-                           "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime, "cost": cost, "quality": quality, "bh_input": bh_input, "balance": credit.get("credits", 0),
+                           "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime,
+                           "motion": motion, "motion_mime": motion_mime, "cost": cost, "quality": quality, "bh_input": bh_input, "balance": credit.get("credits", 0),
                            "chat": str(data.get("chat") or ""), "progress": 1,
                            "status": "running", "created": now}
     asyncio.create_task(_video_worker(job_id))

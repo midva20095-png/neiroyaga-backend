@@ -60,8 +60,89 @@ class VideoModelDocsTest(unittest.TestCase):
     def test_fallback_catalog_matches_server_prices(self):
         extra = {item["id"]: item for item in test_chat_catalog.extra_models()}
         for slug in ("kling-2-1-standard", "kling-2-1-pro", "kling-2-1-master",
-                     "seedance-1-0", "seedance-2-0-apimart", "pruna-ai-p-video-2-pro", "sora-2"):
+                     "seedance-1-0", "seedance-2-0-apimart", "pruna-ai-p-video-2-pro", "sora-2",
+                     "wan-4-0-480", "wan-4-0-720", "wan-4-0-1080",
+                     "kling-4-0-720", "kling-4-0-1080",
+                     "wan-2-2-animate", "wan-2-2-replace"):
             self.assertEqual(extra[slug], main._public_video_model(slug))
+
+    def test_new_video_prices_are_triple_bratukha(self):
+        self.assertEqual(main._video_cost("wan-4-0-480", 5), 90)
+        self.assertEqual(main._video_cost("wan-4-0-480", 45), 810)
+        self.assertEqual(main._video_cost("wan-4-0-720", 10), 360)
+        self.assertEqual(main._video_cost("wan-4-0-1080", 5), 360)
+        self.assertEqual(main._video_cost("kling-4-0-720", 5), 360)
+        self.assertEqual(main._video_cost("kling-4-0-1080", 30), 3240)
+        self.assertEqual(main._video_cost("wan-2-2-animate", 6, "480p"), 144)
+        self.assertEqual(main._video_cost("wan-2-2-animate", 6, "720p"), 288)
+        self.assertEqual(main._video_cost("wan-2-2-replace", 5, "480p"), 120)
+
+    def test_wan4_text_and_frames(self):
+        text = self._fields("wan-4-0-480", "Ночной рынок", None, "9:16", 45)
+        self.assertEqual(text["tool"], "wan-4-0")
+        self.assertEqual(text["fields"]["happywan_generation_type"], "text")
+        self.assertEqual(text["fields"]["aspect_ratio"], "9:16")
+        self.assertEqual(text["fields"]["resolution"], "480p")
+        self.assertEqual(text["fields"]["duration"], 45)
+        self.assertEqual(text["fields"]["mode"], "normal")
+        self.assertIs(text["fields"]["audio"], True)
+        self.assertNotIn("first_frame_url", text["fields"])
+        frames = self._fields("wan-4-0-1080", "Поворот", ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"], "16:9", 5)
+        self.assertEqual(frames["fields"]["happywan_generation_type"], "frames")
+        self.assertEqual(frames["fields"]["first_frame_url"], "https://cdn.example.com/a.jpg")
+        self.assertEqual(frames["fields"]["last_frame_url"], "https://cdn.example.com/b.jpg")
+        self.assertEqual(frames["fields"]["resolution"], "1080p")
+        self.assertNotIn("aspect_ratio", frames["fields"])
+        one = self._fields("wan-4-0-720", "Поворот", "https://cdn.example.com/a.jpg", "16:9", 10)
+        self.assertEqual(one["fields"]["happywan_generation_type"], "frames")
+        self.assertEqual(one["fields"]["first_frame_url"], "https://cdn.example.com/a.jpg")
+        self.assertNotIn("last_frame_url", one["fields"])
+        self.assertNotIn("aspect_ratio", one["fields"])
+
+    def test_kling4_text_and_image(self):
+        text = self._fields("kling-4-0-720", "Кораблик", None, "1:1", 10)
+        self.assertEqual(text["tool"], "kling-4-0")
+        self.assertEqual(set(text["fields"]), {"generation_type", "prompt", "resolution", "duration", "text_aspect_ratio"})
+        self.assertEqual(text["fields"]["generation_type"], "text")
+        self.assertEqual(text["fields"]["text_aspect_ratio"], "1:1")
+        self.assertEqual(text["fields"]["resolution"], "720p")
+        self.assertEqual(text["fields"]["duration"], 10)
+        image = self._fields("kling-4-0-1080", "Ветер", ["https://cdn.example.com/a.png", "https://cdn.example.com/b.png"], "9:16", 5)
+        self.assertEqual(image["fields"]["generation_type"], "image")
+        self.assertEqual(image["fields"]["image"], "https://cdn.example.com/a.png")
+        self.assertEqual(image["fields"]["last_image"], "https://cdn.example.com/b.png")
+        self.assertIs(image["fields"]["use_last_image"], True)
+        self.assertEqual(image["fields"]["aspect_ratio"], "9:16")
+        self.assertEqual(image["fields"]["resolution"], "1080p")
+        self.assertNotIn("prompt", image["fields"])
+        self.assertTrue(main.VIDEO_MODELS["kling-4-0-720"]["no_webp"])
+
+    def test_motion_request_uses_photo_and_video(self):
+        sent = {}
+
+        def grab(tool, fields, timeout=30):
+            sent["tool"] = tool
+            sent["fields"] = fields
+            sent["timeout"] = timeout
+            return "op-1"
+
+        original = main._bh_post_operation
+        main._bh_post_operation = grab
+        try:
+            self.assertEqual(main._bh_create_motion(
+                "https://cdn.example.com/face.jpg", "https://cdn.example.com/dance.mp4",
+                "Естественная мимика", "720p", "replace"), "op-1")
+        finally:
+            main._bh_post_operation = original
+        self.assertEqual(sent["tool"], "wan-2-2-animate")
+        self.assertEqual(sent["timeout"], 90)
+        self.assertEqual(sent["fields"]["mode"], "replace")
+        self.assertEqual(sent["fields"]["image"], "https://cdn.example.com/face.jpg")
+        self.assertEqual(sent["fields"]["video"], "https://cdn.example.com/dance.mp4")
+        self.assertEqual(sent["fields"]["resolution"], "720p")
+        self.assertEqual(sent["fields"]["prompt"], "Естественная мимика")
+        self.assertTrue(main.VIDEO_MODELS["wan-2-2-animate"]["motion"])
+        self.assertEqual(main.VIDEO_MODELS["wan-2-2-replace"]["amode"], "replace")
 
     def test_pruna_is_768p_speed_from_photo(self):
         fields = self._input("pruna-ai-p-video-2-pro", "Кот моргает", "https://cdn.example.com/cat.jpg", "16:9", 10)
@@ -74,10 +155,10 @@ class VideoModelDocsTest(unittest.TestCase):
         self.assertLessEqual(len(fields["prompt"]), 4000)
         self.assertTrue(main.VIDEO_MODELS["pruna-ai-p-video-2-pro"]["no_aspect"])
 
-    def _input(self, slug, prompt, image, aspect, duration):
+    def _fields(self, slug, prompt, image, aspect, duration):
         sent = {}
 
-        def grab(tool, fields):
+        def grab(tool, fields, timeout=30):
             sent["tool"] = tool
             sent["fields"] = fields
             return "op-1"
@@ -88,6 +169,10 @@ class VideoModelDocsTest(unittest.TestCase):
             self.assertEqual(main._bh_create(slug, prompt, image, aspect, duration), "op-1")
         finally:
             main._bh_post_operation = original
+        return sent
+
+    def _input(self, slug, prompt, image, aspect, duration):
+        sent = self._fields(slug, prompt, image, aspect, duration)
         self.assertEqual(sent["tool"], slug)
         return sent["fields"]
 
