@@ -5,7 +5,7 @@ import bratukha_images
 
 class BratukhaImagesTest(unittest.TestCase):
     def test_catalog_keeps_every_documented_choice(self):
-        self.assertEqual(len(bratukha_images.CATALOG), 56)
+        self.assertEqual(len(bratukha_images.CATALOG), 15)
         self.assertTrue(bratukha_images.CATALOG.keys().isdisjoint(
             {"nano-banana", "gpt-image-2", "grok-image", "seedream-4-5", "wan-2-7-image"}))
         models = bratukha_images.video_models()
@@ -51,17 +51,6 @@ class BratukhaImagesTest(unittest.TestCase):
         self.assertEqual(body["image_urls"], ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"])
         self.assertEqual(body["prompt"], "Вывеска «УТРО»")
 
-    def test_sample_file_from_docs_is_not_sent(self):
-        body = bratukha_images.build("ideogram-character", "Герой на рынке", [], {})
-        self.assertNotIn("reference_image_urls", body)
-
-    def test_required_character_photo_gets_the_upload(self):
-        body = bratukha_images.build(
-            "ideogram-character", "Герой на рынке",
-            ["https://cdn.example.com/face.jpg", "https://cdn.example.com/style.jpg"], {})
-        self.assertEqual(body["reference_image_urls"], ["https://cdn.example.com/face.jpg"])
-        self.assertEqual(body["image_urls"], ["https://cdn.example.com/style.jpg"])
-
     def test_midjourney_edit_sends_only_that_operation(self):
         body = bratukha_images.build(
             "midjourney", "Сделать небо красным", ["https://cdn.example.com/a.jpg"],
@@ -80,7 +69,7 @@ class BratukhaImagesTest(unittest.TestCase):
 
     def test_unknown_choice_is_rejected(self):
         with self.assertRaises(bratukha_images.ChoiceError):
-            bratukha_images.build("wan-2-6-image", "Круг", [], {"aspect_ratio": "99:1"})
+            bratukha_images.build("z-image", "Круг", [], {"aspect_ratio": "99:1"})
 
     def test_single_photo_fills_the_field_the_mode_requires(self):
         photo = "https://cdn.example.com/a.jpg"
@@ -90,9 +79,6 @@ class BratukhaImagesTest(unittest.TestCase):
         gif = bratukha_images.build("gpt-image-2-6", "Круг", [], {"output_format": "gif"})
         self.assertEqual(gif["output_format"], "gif")
         self.assertEqual(gif["mode"], "cheap")
-        krea = bratukha_images.build("krea-3", "Круг", [], {"resolution": "4k"})
-        self.assertEqual(krea["resolution"], "4k")
-        self.assertEqual(krea["mode"], "cheap")
         turbo = bratukha_images.build("midjourney", "Круг", [], {"speed": "turbo"})
         self.assertEqual(turbo["mj"]["version"], "9")
         style = bratukha_images.build("midjourney", "Круг", [photo], {"use_sref": True})

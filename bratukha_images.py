@@ -268,8 +268,6 @@ def _pair_options(slug, body, chosen):
     """Опция из документации иногда работает только вместе с другим полем. Меняем его, если пользователь сам его не задал."""
     if slug == "gpt-image-2-6" and body.get("output_format") == "gif" and "mode" not in chosen:
         body["mode"] = "cheap"
-    if slug == "krea-3" and "mode" not in chosen and (body.get("resolution") == "4k" or body.get("aspect_ratio") == "auto"):
-        body["mode"] = "cheap"
     version = (body.get("mj") or {}).get("version") if isinstance(body.get("mj"), dict) else None
     if slug == "midjourney" and body.get("speed") == "turbo" and "mj.version" not in chosen and version in ("8.1", "8.2", "niji 8"):
         body["mj"]["version"] = "9"
