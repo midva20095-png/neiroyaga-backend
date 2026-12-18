@@ -19,6 +19,8 @@ def media_file(data: bytes, mime: str, role: str, index: int = 1):
         if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
             return f"photo_{index}.webp", "image/webp"
         return None, None
+    if len(data) > 2 and data[0] == 0xFF and (data[1] & 0xF6) == 0xF0:
+        return "voice.aac", "audio/aac"
     if data[:3] == b"ID3" or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
         return "voice.mp3", "audio/mpeg"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
@@ -26,6 +28,8 @@ def media_file(data: bytes, mime: str, role: str, index: int = 1):
     if data[:4] == b"fLaC":
         return "voice.flac", "audio/flac"
     if data[:4] == b"OggS":
+        if b"OpusHead" in data[:64]:
+            return "voice.opus", "audio/opus"
         return "voice.ogg", "audio/ogg"
     if len(data) > 11 and data[4:8] == b"ftyp":
         brand = data[8:12]

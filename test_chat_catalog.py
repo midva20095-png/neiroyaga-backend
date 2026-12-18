@@ -50,6 +50,8 @@ class ChatCatalogTest(unittest.TestCase):
         self.assertIn("isAud ? 'Размер '", text)
         avatar = next(item for item in extra_models() if item["id"] == "wan-2-2-avatar")
         self.assertEqual([q["id"] for q in avatar["qualities"]], ["480p", "720p"])
+        self.assertEqual(avatar["max_audio_sec"], 600)
+        self.assertEqual(avatar["max_audio_bytes"], 100 * 1024 * 1024)
         self.assertNotIn("application/json", body)
         self.assertNotIn("Authorization", body)
         self.assertIn("function showPct", text)
