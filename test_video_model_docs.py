@@ -15,21 +15,22 @@ import main
 
 
 class VideoModelDocsTest(unittest.TestCase):
-    def test_kling_prices_are_double_bratukha(self):
-        self.assertEqual(main._video_cost("kling-2-1-standard", 5), 90)
-        self.assertEqual(main._video_cost("kling-2-1-standard", 10), 180)
-        self.assertEqual(main._video_cost("kling-2-1-pro", 5), 160)
-        self.assertEqual(main._video_cost("kling-2-1-pro", 10), 320)
-        self.assertEqual(main._video_cost("kling-2-1-master", 5), 400)
-        self.assertEqual(main._video_cost("kling-2-1-master", 10), 800)
+    def test_kling_prices_are_triple_bratukha(self):
+        self.assertEqual(main._video_cost("kling-2-1-standard", 5), 135)
+        self.assertEqual(main._video_cost("kling-2-1-standard", 10), 270)
+        self.assertEqual(main._video_cost("kling-2-1-pro", 5), 240)
+        self.assertEqual(main._video_cost("kling-2-1-pro", 10), 480)
+        self.assertEqual(main._video_cost("kling-2-1-master", 5), 600)
+        self.assertEqual(main._video_cost("kling-2-1-master", 10), 1200)
 
     def test_seedance_and_pruna_prices(self):
-        self.assertEqual(main._video_cost("seedance-1-0", 5), 60)
-        self.assertEqual(main._video_cost("seedance-1-0", 10), 120)
-        self.assertEqual(main._video_cost("seedance-2-0-apimart", 5), 90)
-        self.assertEqual(main._video_cost("seedance-2-0-apimart", 10), 180)
-        self.assertEqual(main._video_cost("pruna-ai-p-video-2-pro", 5), 70)
-        self.assertEqual(main._video_cost("pruna-ai-p-video-2-pro", 10), 140)
+        self.assertEqual(main._video_cost("seedance-1-0", 5), 90)
+        self.assertEqual(main._video_cost("seedance-1-0", 10), 180)
+        self.assertEqual(main._video_cost("seedance-2-0-apimart", 5), 135)
+        self.assertEqual(main._video_cost("seedance-2-0-apimart", 10), 270)
+        self.assertEqual(main._video_cost("pruna-ai-p-video-2-pro", 5), 105)
+        self.assertEqual(main._video_cost("pruna-ai-p-video-2-pro", 10), 210)
+        self.assertEqual(main._video_cost("sora-2", 4), 180)
 
     def test_seedance_1_sends_documented_fields(self):
         text = self._input("seedance-1-0", "Ночной город", None, "9:16", 10)
@@ -59,7 +60,7 @@ class VideoModelDocsTest(unittest.TestCase):
     def test_fallback_catalog_matches_server_prices(self):
         extra = {item["id"]: item for item in test_chat_catalog.extra_models()}
         for slug in ("kling-2-1-standard", "kling-2-1-pro", "kling-2-1-master",
-                     "seedance-1-0", "seedance-2-0-apimart", "pruna-ai-p-video-2-pro"):
+                     "seedance-1-0", "seedance-2-0-apimart", "pruna-ai-p-video-2-pro", "sora-2"):
             self.assertEqual(extra[slug], main._public_video_model(slug))
 
     def test_pruna_is_768p_speed_from_photo(self):

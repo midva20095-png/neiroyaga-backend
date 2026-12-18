@@ -5641,7 +5641,7 @@ KIE_API_KEY = (os.getenv("KIE_API_KEY") or "").strip()
 GIGACHAT_AUTH_KEY = (os.getenv("GIGACHAT_AUTH_KEY") or "").strip()
 GIGACHAT_SCOPE = (os.getenv("GIGACHAT_SCOPE") or "GIGACHAT_API_PERS").strip() or "GIGACHAT_API_PERS"
 
-# Цена в кредитах НейроЯги (1 кр. = 1 ₽) = цена Братухи × 2. per_sec — цена за секунду видео.
+# Цена в кредитах НейроЯги (1 кр. = 1 ₽) = цена Братухи × 3. per_sec — цена за секунду видео.
 VIDEO_MODELS = {
     # photo: "required" — только с фото, "forbidden" — только по тексту, None — как угодно
     # Порядок = порядок в меню (от дешёвых к дорогим). 1 кр. = 1 ₽.
@@ -5685,7 +5685,7 @@ VIDEO_MODELS = {
                  {"id": "instrumental", "name": "Инструментал", "desc": "Музыка без слов", "credits": 30},
                  {"id": "sounds", "name": "Звуки и атмосфера", "desc": "Дождь, город, костёр, кафе…", "credits": 30},
              ], "quality": "song"},
-    # ---------------- видео (Seedance/Pruna/Sora — цена × 2, Wan — × 3) ----------------
+    # ---------------- видео (цена Братухи × 3) ----------------
     # ---- Veo 3.1 (ролик всегда 8 сек) ----
     "veo-3-1-lite":    {"tool": "veo-3-1", "vmodel": "veo3.1-lite", "name": "Veo 3.1 Lite", "credits": 30, "photo": "forbidden",
                         "desc": "8 сек по описанию, самая доступная", "aspects": ["16:9", "9:16"]},
@@ -5711,15 +5711,15 @@ VIDEO_MODELS = {
     "seedance-2-5-720": {"tool": "seedance-2-5", "resolution": "720p", "name": "Seedance 2.5 720p", "credits": 84, "per_sec": True,
                          "desc": "Seedance 2.5 в 720p", "photo": None, "durations": [4, 6, 8, 10], "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4"]},
     # ---- Kling 2.1 (цена за ролик 5 или 10 сек) ----
-    "kling-2-1-standard": {"tool": "kling-2-1", "kmodel": "kling/v2-1-standard", "name": "Kling 2.1 Standard", "credits": 90,
+    "kling-2-1-standard": {"tool": "kling-2-1", "kmodel": "kling/v2-1-standard", "name": "Kling 2.1 Standard", "credits": 135,
                            "desc": "Оживляет фото. Нужно фото, ролик 5 или 10 сек", "photo": "required", "durations": [5, 10],
-                           "duration_prices": {"5": 90, "10": 180}, "no_aspect": True},
-    "kling-2-1-pro":      {"tool": "kling-2-1", "kmodel": "kling/v2-1-pro", "name": "Kling 2.1 Pro", "credits": 160,
+                           "duration_prices": {"5": 135, "10": 270}, "no_aspect": True},
+    "kling-2-1-pro":      {"tool": "kling-2-1", "kmodel": "kling/v2-1-pro", "name": "Kling 2.1 Pro", "credits": 240,
                            "desc": "Оживляет фото. Второе фото — кадр, к которому придёт ролик", "photo": "required", "durations": [5, 10],
-                           "duration_prices": {"5": 160, "10": 320}, "no_aspect": True},
-    "kling-2-1-master":   {"tool": "kling-2-1", "kmodel": "master", "name": "Kling 2.1 Master", "credits": 400,
+                           "duration_prices": {"5": 240, "10": 480}, "no_aspect": True},
+    "kling-2-1-master":   {"tool": "kling-2-1", "kmodel": "master", "name": "Kling 2.1 Master", "credits": 600,
                            "desc": "По тексту или по фото. Размер кадра только у ролика по тексту", "photo": None, "durations": [5, 10],
-                           "duration_prices": {"5": 400, "10": 800}, "aspects": ["16:9", "9:16", "1:1"]},
+                           "duration_prices": {"5": 600, "10": 1200}, "aspects": ["16:9", "9:16", "1:1"]},
     # ---- Gemini Omni (со звуком) ----
     "gemini-omni": {"tool": "gemini-omni", "name": "Gemini Omni", "credits": 180, "photo": None,
                     "desc": "Видео Google со звуком и речью, до 10 сек", "durations": [4, 6, 8, 10],
@@ -5738,9 +5738,9 @@ VIDEO_MODELS = {
                                "desc": "То же в 720p — чётче", "per_sec": True, "photo": None,
                                "durations": [6, 10, 15, 20, 30], "aspects": ["16:9", "9:16", "1:1"]},
     "seedance-1-0":           {"tool": "seedance-1-0", "name": "Seedance 1.0", "desc": "Короткие ролики по описанию",
-                               "credits": 60, "photo": None, "durations": [5, 10], "duration_prices": {"5": 60, "10": 120}},
+                               "credits": 90, "photo": None, "durations": [5, 10], "duration_prices": {"5": 90, "10": 180}},
     "seedance-2-0-apimart":   {"tool": "seedance-2-0-apimart", "name": "Seedance 2.0",
-                               "desc": "Только по описанию текстом, без фото", "credits": 18,
+                               "desc": "Только по описанию текстом, без фото", "credits": 27,
                                "per_sec": True, "photo": "forbidden", "durations": [5, 10],
                                "aspects": ["16:9", "9:16", "1:1"]},
     "wan-2-2-avatar":         {"name": "Wan 2.2 Avatar", "desc": "Говорящее фото: фото 📎 + голосовая запись 🎙", "credits": 18,
@@ -5750,10 +5750,10 @@ VIDEO_MODELS = {
                                    {"id": "480p", "name": "480p", "desc": "Быстрее и дешевле. Кадр берётся из фото", "credits": 18, "per_sec": True},
                                    {"id": "720p", "name": "720p", "desc": "Крупнее и чётче, в 2–3 раза дольше", "credits": 30, "per_sec": True},
                                ], "quality": "480p"},
-    "sora-2":                 {"name": "Sora 2", "desc": "Видео со звуком по тексту или из фото, до 20 сек", "credits": 30,
+    "sora-2":                 {"name": "Sora 2", "desc": "Видео со звуком по тексту или из фото, до 20 сек", "credits": 45,
                                "per_sec": True, "photo": None, "durations": [4, 8, 12, 16, 20], "aspects": ["9:16", "16:9"]},
     "pruna-ai-p-video-2-pro": {"tool": "pruna-ai-p-video-2-pro", "name": "Pruna P-Video 2 Pro",
-                               "desc": "Оживляет фото — прикрепите фото 📎", "credits": 14,
+                               "desc": "Оживляет фото — прикрепите фото 📎", "credits": 21,
                                "per_sec": True, "photo": "required", "durations": [5, 10], "no_aspect": True},
 }
 # Картинки и дешёвый текст Kie. В меню попадают только если на сервере задан KIE_API_KEY.
@@ -5968,7 +5968,7 @@ def _bh_create_music(prompt: str, kind: str):
 
 
 def _seedance10_input(prompt: str, image_url, aspect: str, duration) -> dict:
-    """Seedance 1.0 Pro, 720p. Цена Братухи 30 ₽ / 60 ₽ за 5 и 10 секунд, на сайте × 2."""
+    """Seedance 1.0 Pro, 720p. Цена Братухи 30 ₽ / 60 ₽ за 5 и 10 секунд, на сайте × 3."""
     dur = "10" if int(duration or 5) >= 10 else "5"
     if image_url:
         return {"seedance_generation_type": "image", "model": "bytedance/v1-pro-image-to-video",
@@ -5981,7 +5981,7 @@ def _seedance10_input(prompt: str, image_url, aspect: str, duration) -> dict:
 
 
 def _seedance20_input(prompt: str, aspect: str, duration) -> dict:
-    """Seedance 2.0, только текст, fast 480p: 9 ₽/сек у Братухи, на сайте 18 кр."""
+    """Seedance 2.0, только текст, fast 480p: 9 ₽/сек у Братухи, на сайте 27 кр."""
     frame = aspect if aspect in ("16:9", "9:16", "1:1") else "16:9"
     seconds = int(duration or 5)
     return {"seedance_apimart_generation_type": "text", "seedance_apimart_model_tier": "fast",
@@ -5990,7 +5990,7 @@ def _seedance20_input(prompt: str, aspect: str, duration) -> dict:
 
 
 def _pruna_input(prompt: str, image_url, duration) -> dict:
-    """Pruna, фото, 768p, быстрый режим: 7 ₽/сек у Братухи, на сайте 14 кр."""
+    """Pruna, фото, 768p, быстрый режим: 7 ₽/сек у Братухи, на сайте 21 кр."""
     text = _video_prompt(prompt, True, None)
     if len(text) < 3:
         text = "Оживи изображение."
