@@ -1137,18 +1137,25 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
   }
 
   function shapeHtml(v, max) {
-    var p = v.split(':'), w = +p[0], h = +p[1], k = max / Math.max(w, h);
+    var p = String(v || '').split(':'), w = +p[0], h = +p[1];
+    if (!(w > 0) || !(h > 0)) return '<i class="nya-shape" style="width:' + max + 'px;height:' + max + 'px"></i>';
+    var k = max / Math.max(w, h);
     return '<i class="nya-shape" style="width:' + Math.round(w * k) + 'px;height:' + Math.round(h * k) + 'px"></i>';
   }
   function aspHtml(allowed, current) {
     var list = ASPECTS.filter(function (a) { return !allowed || !allowed.length || allowed.indexOf(a.v) >= 0; });
+    (allowed || []).forEach(function (v) {
+      if (list.every(function (a) { return a.v !== v; })) list.push({ v: v, n: v });
+    });
     if (!list.length) list = ASPECTS;
     return '<div class="nya-asps">' + list.map(function (a) {
       return '<button type="button" class="nya-asp' + (a.v === (current || S.aspect) ? ' on' : '') + '" data-asp="' + a.v + '">' + shapeHtml(a.v, 24) + '<b>' + a.n + '</b>' + a.v + '</button>';
     }).join('') + '</div>';
   }
   function setAspect(v) {
-    if (!ASPECTS.some(function (a) { return a.v === v; })) return;
+    var vm = vmodel(S.model);
+    var known = ASPECTS.some(function (a) { return a.v === v; }) || (vm && (vm.aspects || []).indexOf(v) >= 0);
+    if (!known) return;
     S.aspect = v; ls('nya_aspect', v);
     qa('[data-asp]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-asp') === v); });
     $('nya-asp-label').textContent = v;
@@ -1165,34 +1172,64 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
   function optHtml(v, name, desc, price, on) {
     return '<button type="button" class="nya-opt' + (on ? ' on' : '') + '" data-optv="' + esc(v) + '"><div><b>' + esc(name) + '</b>' + (desc ? '<small>' + esc(desc) + '</small>' : '') + '</div><span>' + price + '</span></button>';
   }
+  function ctlBox(id) {
+    if (!S.iopts) S.iopts = {};
+    if (!S.iopts[id]) S.iopts[id] = {};
+    return S.iopts[id];
+  }
+  function ctlHtml(vm) {
+    var box = ctlBox(vm.id);
+    return (vm.controls || []).map(function (c) {
+      var cur = box[c.key] != null ? box[c.key] : c.default;
+      if (c.type === 'enum') {
+        return '<div class="nya-mt">' + esc(c.title) + '</div>' + c.values.map(function (v) {
+          return '<button type="button" class="nya-opt' + (String(v) === String(cur) ? ' on' : '') + '" data-ctl="' + esc(c.key) + '" data-ctlv="' + esc(v) + '"><div><b>' + esc(v === '' ? 'не выбрано' : v) + '</b></div><span></span></button>';
+        }).join('');
+      }
+      if (c.type === 'bool') {
+        return '<div class="nya-mt">' + esc(c.title) + '</div>' + [true, false].map(function (v) {
+          return '<button type="button" class="nya-opt' + (v === cur ? ' on' : '') + '" data-ctl="' + esc(c.key) + '" data-ctlv="' + (v ? '1' : '0') + '"><div><b>' + (v ? 'Да' : 'Нет') + '</b></div><span></span></button>';
+        }).join('');
+      }
+      var bounds = c.type === 'number' ? ' min="' + (c.min == null ? '' : c.min) + '" max="' + (c.max == null ? '' : c.max) + '"' : '';
+      return '<div class="nya-mt">' + esc(c.title) + '</div><input data-ctl-field="' + esc(c.key) + '" type="' + (c.type === 'number' ? 'number' : 'text') + '"' + bounds + ' value="' + esc(cur == null ? '' : cur) + '" style="width:100%;margin:4px 0 8px;padding:8px;border-radius:10px;border:1px solid var(--ln2);background:transparent;color:inherit">';
+    }).join('');
+  }
+  function fileCap() {
+    var vm = vmodel(S.model);
+    if (vm && vm.kind === 'image' && vm.max_images) return vm.max_images;
+    return 6;
+  }
   function vDurs(vm) { return (vm && vm.durations && vm.durations.length) ? vm.durations : [5, 10]; }
   function vAsps(vm) { return (vm && vm.aspects && vm.aspects.length) ? vm.aspects : VASP; }
   function aspVisible() {
     var vid = isVideo(S.model), bimg = isBhImg(S.model), vm = vmodel(S.model);
     if (vid && vAsps(vm).indexOf(S.vaspect) < 0) S.vaspect = vAsps(vm)[0];
     if (vid && (vm.per_sec || vm.duration_prices) && vDurs(vm).indexOf(S.vdur) < 0) S.vdur = vDurs(vm)[0];
-    if (bimg && vAsps(vm).indexOf(S.aspect) < 0) setAspect(vAsps(vm)[0]);
+    var imgAsps = bimg && vm && vm.aspects && vm.aspects.length ? vm.aspects : null;
+    if (imgAsps && imgAsps.indexOf(S.aspect) < 0) setAspect(imgAsps[0]);
     var cur = vid ? S.vaspect : S.aspect;
-    $('nya-asp-wrap').hidden = !(vid || bimg || /nano/.test(S.model)) || !!S.biz || !!(vm && vm.no_aspect);
+    $('nya-asp-wrap').hidden = !(vid || imgAsps || /nano/.test(S.model)) || !!S.biz || !!(vm && vm.no_aspect);
     var isAud = !!(vm && vm.audio);
     $('nya-mic').hidden = !isAud || !!S.biz;
     var recBtn = $('nya-rec');
     if (recBtn) recBtn.hidden = !isAud || !!S.biz;
     if ((!isAud || S.biz) && rec.on) stopRec(true);
     if (!isAud && S.audio) { S.audio = null; $('nya-audio').value = ''; chips(); }
-    $('nya-asp-menu').innerHTML = vid ? aspHtml(vAsps(vm), S.vaspect) : aspHtml(bimg ? vAsps(vm) : null, S.aspect);
+    $('nya-asp-menu').innerHTML = vid ? aspHtml(vAsps(vm), S.vaspect) : aspHtml(imgAsps, S.aspect);
     $('nya-asp-label').textContent = cur;
     $('nya-asp-shape').innerHTML = shapeHtml(cur, 14);
     var mus = isMusic(S.model);
     var hasDur = vid && !!(vm.per_sec || vm.duration_prices), hasQ = !!(vm && vm.qualities && vm.qualities.length && (bimg || vm.audio || mus));
+    var hasCtl = !!(bimg && vm && vm.controls && vm.controls.length);
     if (hasQ && !qOf(vm, S.iq)) S.iq = vm.quality || vm.qualities[0].id;
-    $('nya-vdur').hidden = !(hasDur || hasQ) || !!S.biz;
+    $('nya-vdur').hidden = !(hasDur || hasQ || hasCtl) || !!S.biz;
     var qTitle = isAud ? 'Размер' : mus ? 'Что создать' : 'Качество картинки';
-    $('nya-opt-btn').title = hasDur ? 'Длительность видео' : qTitle;
-    $('nya-opt-btn').innerHTML = hasDur ? '<span class="nya-qmark">⏱ </span><span class="nya-qn">' + S.vdur + ' сек</span><i>▾</i>' : hasQ ? '<span class="nya-qmark">' + (isAud ? 'Размер ' : '✨ ') + '</span><span class="nya-qn">' + esc(qOf(vm, S.iq).name) + '</span><i>▾</i>' : '';
-    $('nya-opt-menu').innerHTML = hasDur
+    $('nya-opt-btn').title = hasDur ? 'Длительность видео' : hasCtl && !hasQ ? 'Настройки' : qTitle;
+    $('nya-opt-btn').innerHTML = hasDur ? '<span class="nya-qmark">⏱ </span><span class="nya-qn">' + S.vdur + ' сек</span><i>▾</i>' : hasQ ? '<span class="nya-qmark">' + (isAud ? 'Размер ' : '✨ ') + '</span><span class="nya-qn">' + esc(qOf(vm, S.iq).name) + '</span><i>▾</i>' : hasCtl ? '<span class="nya-qmark">✨ </span><span class="nya-qn">Настройки</span><i>▾</i>' : '';
+    $('nya-opt-menu').innerHTML = (hasDur
       ? '<div class="nya-mt">Длительность видео</div>' + vDurs(vm).map(function (d) { return optHtml(d, d + ' ' + secWord(d), '', durPrice(vm, d) + ' кр.', d === S.vdur); }).join('')
-      : hasQ ? '<div class="nya-mt">' + qTitle + '</div>' + vm.qualities.map(function (q) { return optHtml(q.id, q.name, q.desc, qPrice(q), q.id === S.iq); }).join('') : '';
+      : hasQ ? '<div class="nya-mt">' + qTitle + '</div>' + vm.qualities.map(function (q) { return optHtml(q.id, q.name, q.desc, qPrice(q), q.id === S.iq); }).join('') : '') + (hasCtl ? ctlHtml(vm) : '');
     if (hasQ) $('nya-model-cost').textContent = qPrice(qOf(vm, S.iq));
     else if (hasDur && vm.duration_prices) $('nya-model-cost').textContent = durPrice(vm, S.vdur) + ' кр.';
     var noPhoto = !!(vm && vm.photo === 'forbidden');
@@ -1227,6 +1264,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       if (!mn) return 'бесплатно';
       return (mn === mx ? '' : 'от ') + mn + (v.qualities[0].per_sec ? ' кр./сек' : ' кр.');
     }
+    if (v.from_price) return 'от ' + v.credits + ' кр.';
     if (!v.credits) return 'бесплатно';
     return v.per_sec ? v.credits + ' кр./сек' : v.credits + ' кр.';
   }
@@ -1780,7 +1818,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
         var here = S.chatId === job.chat, txt;
         if (r && r.status === 'done' && r.url) {
           var isI = job.kind === 'image', isM = job.kind === 'audio';
-          txt = isM ? MUSIC_MARK + '\n' + (r.urls || [r.url]).join('\n') : (isI ? IMAGE_MARK : VIDEO_MARK) + '\n' + r.url;
+          txt = isM || isI ? (isM ? MUSIC_MARK : IMAGE_MARK) + '\n' + (r.urls || [r.url]).join('\n') : VIDEO_MARK + '\n' + r.url;
           if (here) addBot(txt); else toast(isM ? '🎵 Музыка готова — откройте чат, где вы её заказывали' : isI ? '🖼 Картинка готова — откройте чат, где вы её заказывали' : '🎬 Видео готово — откройте чат, где вы его заказывали');
         } else {
           if (r && typeof r.credits === 'number') setCredits(r.credits);
@@ -1810,24 +1848,25 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       if (photos.length > 1) toast('Для аватара берётся первое фото');
     }
     var vq = v.qualities ? qOf(v, S.iq) : null;
+    var sentPhotos = (v.audio ? photos.slice(0, 1) : photos).slice(0, fileCap());
     var asec = S.audio ? Math.max(1, Math.ceil(S.audio.sec)) : 1;
     var cost = vq ? (vq.per_sec ? vq.credits * asec : vq.credits) : v.duration_prices ? durPrice(v, S.vdur) : v.per_sec ? v.credits * S.vdur : v.credits;
     if (S.credits != null && S.credits < cost) { toast('Не хватает кредитов: нужно ' + cost + ' кр.'); payView(); return; }
     var shown = isMus ? '🎵 ' + text + ' · ' + v.name + (vq ? ' (' + vq.name + ')' : '')
       : v.audio ? '🎙 Говорящее фото · ' + v.name + (vq ? ' (' + vq.name + ')' : '') + ', ' + asec + ' сек' + (text ? '\n' + text : '')
-      : isImg ? '🖼 ' + text + ' · ' + v.name + (vq ? ' (' + vq.name + ')' : '') + ', ' + S.aspect
+      : isImg ? '🖼 ' + text + ' · ' + v.name + (vq ? ' (' + vq.name + ')' : '') + (v.no_aspect ? '' : ', ' + S.aspect)
       : '🎬 ' + (text || 'Оживить фото') + ' · ' + v.name + (v.no_aspect ? '' : ', ' + S.vaspect) + (v.per_sec || v.duration_prices ? ', ' + S.vdur + ' сек' : '');
-    addUser(shown, fileNames(v.audio ? photos.slice(0, 1) : photos));
+    addUser(shown, fileNames(sentPhotos));
     var cid = ensureChat(text || (v.audio ? 'Говорящее фото' : 'Видео из фото'));
     var aud = S.audio;
-    var sentPhotos = v.audio ? photos.slice(0, 1) : photos;
     saveMsg(cid, 'user', shown + (sentPhotos.length ? ' [Фото: ' + sentPhotos.map(function (f) { return f.name; }).join(', ') + ']' : ''));
     ta.value = ''; autosize(); S.audio = null; $('nya-audio').value = ''; setFiles([]);
     vPending(true, aud ? 'Загружаю фото и запись…' : 'Отправляю задание…');
     req('/api/video/start', { method: 'POST', body: JSON.stringify({
       email: S.email, token: S.token, chat: cid, model: v.id, prompt: text, aspect: isMus ? null : isImg ? S.aspect : S.vaspect, duration: !isImg && !isMus && (v.per_sec || v.duration_prices) ? S.vdur : null, quality: vq ? vq.id : null, audio: aud ? 'data:' + aud.mime + ';base64,' + aud.data : null,
       image: file ? 'data:' + file.mimeType + ';base64,' + file.data : null,
-      images: sentPhotos.map(function (f) { return 'data:' + f.mimeType + ';base64,' + f.data; }) }) }, 90000)
+      images: sentPhotos.map(function (f) { return 'data:' + f.mimeType + ';base64,' + f.data; }),
+      options: (v.controls && S.iopts && S.iopts[v.id]) || null }) }, isImg && v.controls ? 180000 : 90000)
       .then(function (r) {
         if (r && typeof r.credits === 'number') setCredits(r.credits);
         if (!r || !r.ok) {
@@ -1888,7 +1927,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
     ta.value = ''; autosize(); setFiles([]);
   }
   function setFiles(list) {
-    S.files = (list || []).slice(0, 6);
+    S.files = (list || []).slice(0, fileCap());
     S.file = S.files[0] || null;
     var input = $('nya-file');
     if (input && !S.files.length) input.value = '';
@@ -2019,8 +2058,8 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
     var list = [].slice.call(input.files || []);
     input.value = '';
     if (!list.length) return;
-    var room = 6 - (S.files || []).length;
-    if (room <= 0) { toast('Можно прикрепить до 6 файлов'); return; }
+    var room = fileCap() - (S.files || []).length;
+    if (room <= 0) { toast('Можно прикрепить до ' + fileCap() + ' файлов'); return; }
     list = list.slice(0, room);
     list.forEach(function (f) {
       if (f.size > 14 * 1024 * 1024) { toast('Файл больше 14 МБ'); return; }
@@ -2638,6 +2677,18 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
   root.addEventListener('contextmenu', function (e) {
     if (e.target.closest && e.target.closest('img')) { nyaHeld = true; e.stopPropagation(); }
   }, true);
+  root.addEventListener('input', function (e) {
+    var field = e.target && e.target.getAttribute && e.target.getAttribute('data-ctl-field');
+    if (!field) return;
+    var cvm = vmodel(S.model);
+    if (!cvm) return;
+    var spec = (cvm.controls || []).filter(function (c) { return c.key === field; })[0];
+    var val = e.target.value;
+    if (spec && spec.type === 'number') {
+      if (val === '' || !isFinite(Number(val))) return;
+      ctlBox(cvm.id)[field] = Number(val);
+    } else ctlBox(cvm.id)[field] = val;
+  });
   root.addEventListener('click', function (e) {
     var t = e.target;
     if (t.id === 'nya-modal') { close(); return; }
@@ -2650,7 +2701,7 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       if (nyaHeld) { nyaHeld = false; return; }
       $('nya-zoom').querySelector('img').src = t.src; $('nya-zoom').classList.add('on'); return;
     }
-    var el = t.closest('[data-go],[data-act],[data-biz],[data-tpl],[data-cat],[data-work],[data-chat],[data-delchat],[data-asp],[data-optv],[data-eng],[data-mtab],[data-ctab],[data-cflt],[data-wflt]');
+    var el = t.closest('[data-go],[data-act],[data-biz],[data-tpl],[data-cat],[data-work],[data-chat],[data-delchat],[data-asp],[data-ctl],[data-optv],[data-eng],[data-mtab],[data-ctab],[data-cflt],[data-wflt]');
     if (!el || !root.contains(el)) { if (!t.closest('.nya-menu')) closeMenus(); return; }
     if (el.hasAttribute('data-go')) {
       if (el.getAttribute('data-go') === 'forum') S.fmode = 'feed';
@@ -2674,6 +2725,14 @@ html.nya-lock .t-records,html.nya-lock .t-rec,html.nya-lock .t1370,html.nya-lock
       S.tplEng = el.getAttribute('data-eng');
       qa('#nya-mb [data-eng]').forEach(function (x) { x.classList.toggle('on', x === el); });
       var gb = $('nya-go'); if (gb && S.cur) gb.textContent = 'Создать за ' + tplPrice(S.cur) + ' кр.';
+      return;
+    }
+    if (el.hasAttribute('data-ctl')) {
+      var cvm = vmodel(S.model);
+      if (!cvm) return;
+      var raw = el.getAttribute('data-ctlv');
+      ctlBox(cvm.id)[el.getAttribute('data-ctl')] = raw === '1' ? true : raw === '0' ? false : raw;
+      aspVisible();
       return;
     }
     if (el.hasAttribute('data-optv')) {

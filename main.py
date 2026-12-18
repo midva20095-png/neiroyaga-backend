@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 
 import kie_site
 import kling_job
+import bratukha_images
 import bratukha_text
 import neon_text
 import site_giga
@@ -5812,6 +5813,7 @@ KIE_IMAGE_MODELS = {
 }
 KIE_CHAT_MODELS = {}
 VIDEO_MODELS.update(KIE_IMAGE_MODELS)
+VIDEO_MODELS.update(bratukha_images.video_models())
 _HIDDEN_MODEL_KEYS = {"provider", "kieModel", "kieEdit", "kieImage", "kieAspect", "kieSize", "kieSizeValue", "kieExtra", "kieChat", "maxChars"}
 VIDEO_ASPECTS = ("16:9", "9:16", "1:1")
 VIDEO_DURATIONS = (5, 10)
@@ -6468,7 +6470,8 @@ def _result_text(job: dict) -> str:
         urls = [u for u in (job.get("urls") or [job.get("url")]) if u]
         return "🎵 Музыка готова\n" + "\n".join(urls)
     if kind == "image":
-        return "🖼 Картинка готова\n" + str(job.get("url") or "")
+        urls = [u for u in (job.get("urls") or [job.get("url")]) if u]
+        return "🖼 Картинка готова\n" + "\n".join(urls)
     return "🎬 Видео готово\n" + str(job.get("url") or "")
 
 
@@ -6500,6 +6503,23 @@ async def _video_worker(job_id: str):
             await _release_generation(job_id)
         return
     try:
+        if VIDEO_MODELS[job["model"]].get("full"):
+            op_id = await asyncio.to_thread(_bh_post_operation, job["model"], job["bh_input"])
+            if not await _remember_provider(job_id, op_id):
+                raise RuntimeError(_UNSAVED_OPERATION)
+            print(f"🖼 {job['model']} для {job['email']}: операция {op_id}")
+            urls = await _bh_wait_all(op_id, 8 * 60, 3, job)
+            _bh_err_state["streak"] = 0
+            job.update(url=urls[0], urls=urls)
+            for i, one in enumerate(urls):
+                remember_work(job["email"], "image", (job.get("prompt") or VIDEO_MODELS[job["model"]]["name"])[:120],
+                              VIDEO_MODELS[job["model"]]["name"], url=one, origin="prompt", prompt=job.get("prompt"),
+                              model_key=job["model"])
+            await _remember_chat(job)
+            job["status"] = "done"
+            await _finish_generation(job_id, urls)
+            print(f"✅ {job['model']} готово для {job['email']}")
+            return
         packed = job.get("images") or ([] if not job.get("image") else [(job["image"], job.get("mime"))])
         urls = []
         for i, pair in enumerate(packed[:6], 1):
@@ -6868,7 +6888,11 @@ async def video_start(request: Request):
             return {"ok": False, "error": "Эта модель пока не подключена"}
     elif not BRATUKHA_API_KEY:
         return {"ok": False, "error": "Видео пока не подключено"}
-    prompt = str(data.get("prompt") or "").strip()[:2000]
+    prompt = str(data.get("prompt") or "").strip()
+    if not VIDEO_MODELS[slug].get("full"):
+        prompt = prompt[:2000]
+    else:
+        prompt = prompt[:int(VIDEO_MODELS[slug].get("prompt_max") or 20000)]
     aspects = _video_aspects(slug)
     aspect = None if VIDEO_MODELS[slug].get("no_aspect") else (data.get("aspect") if data.get("aspect") in aspects else aspects[0])
     duration = None
@@ -6903,8 +6927,9 @@ async def video_start(request: Request):
     raw_images = data.get("images") if isinstance(data.get("images"), list) else []
     if not raw_images and data.get("image"):
         raw_images = [data.get("image")]
+    image_limit = int(VIDEO_MODELS[slug].get("max_images") or 6) if VIDEO_MODELS[slug].get("full") else 6
     images = []
-    for item in raw_images[:6]:
+    for item in raw_images[:max(1, image_limit)]:
         payload = item if isinstance(item, str) else ((item or {}).get("data") if isinstance(item, dict) else None)
         if not payload:
             continue
@@ -6950,14 +6975,33 @@ async def video_start(request: Request):
     quality = None
     if VIDEO_MODELS[slug].get("qualities"):
         quality = _video_quality(slug, data.get("quality"))["id"]
-    cost = _video_cost(slug, duration, quality)
+    bh_input = None
+    if VIDEO_MODELS[slug].get("full"):
+        try:
+            uploaded = []
+            for i, pair in enumerate(images, 1):
+                blob, imime = pair
+                name, ctype = _media_file(blob, imime, "image", i)
+                if not name:
+                    return {"ok": False, "error": "Это фото не подходит. Подойдут JPG, PNG или WEBP"}
+                uploaded.append(await asyncio.to_thread(_bh_upload, blob, ctype, name))
+            bh_input = bratukha_images.build(slug, prompt, uploaded, data.get("options"), aspect)
+            rub = await asyncio.to_thread(bratukha_images.estimate, BRATUKHA_API_URL, BRATUKHA_API_KEY, slug, bh_input)
+            cost = bratukha_images.credits(rub)
+        except bratukha_images.ChoiceError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            print(f"❌ Цена {slug} не посчиталась: {exc}")
+            return {"ok": False, "error": "Братуха не приняла настройки. Кредиты не списаны"}
+    else:
+        cost = _video_cost(slug, duration, quality)
     job_id = uuid.uuid4().hex
     generation_kind = {"image": "image", "audio": "audio"}.get(kind, "video")
     provider = "kie" if VIDEO_MODELS[slug].get("provider") == "kie" else "bratukha"
     if kind == "audio":
         wait_seconds = 8 * 60
     elif kind == "image":
-        wait_seconds = 180 if provider == "kie" else 5 * 60
+        wait_seconds = 8 * 60 if VIDEO_MODELS[slug].get("full") else (180 if provider == "kie" else 5 * 60)
     elif VIDEO_MODELS[slug].get("audio"):
         wait_seconds = 25 * 60
     else:
@@ -6975,7 +7019,7 @@ async def video_start(request: Request):
 
     await _hold_generation(job_id)
     _video_jobs[job_id] = {"email": email, "model": slug, "prompt": prompt, "aspect": aspect, "duration": duration,
-                           "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime, "cost": cost, "quality": quality, "balance": credit.get("credits", 0),
+                           "image": image, "mime": mime, "images": images, "audio": audio, "audio_mime": audio_mime, "cost": cost, "quality": quality, "bh_input": bh_input, "balance": credit.get("credits", 0),
                            "chat": str(data.get("chat") or ""), "progress": 1,
                            "status": "running", "created": now}
     asyncio.create_task(_video_worker(job_id))
