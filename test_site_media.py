@@ -2,7 +2,15 @@ import unittest
 
 import base64
 
-from site_media import SITE_SIZES, audio_seconds, cover_bytes, media_file, shown_cover, site_sizes
+from site_media import SITE_SIZES, audio_seconds, clip_seconds, cover_bytes, media_file, motion_file, shown_cover, site_sizes
+
+
+def _mp4(seconds=5.5, scale=1000):
+    ftyp_body = b"isom" + b"\x00\x00\x00\x00" + b"isom"
+    ftyp = (8 + len(ftyp_body)).to_bytes(4, "big") + b"ftyp" + ftyp_body
+    mvhd_body = b"\x00\x00\x00\x00" + b"\x00" * 8 + scale.to_bytes(4, "big") + int(seconds * scale).to_bytes(4, "big")
+    mvhd = (8 + len(mvhd_body)).to_bytes(4, "big") + b"mvhd" + mvhd_body
+    return ftyp + mvhd
 
 
 def wav(seconds=1, rate=8000):
@@ -29,6 +37,16 @@ class MediaFileTest(unittest.TestCase):
         self.assertEqual(media_file(b"OggS" + b"\x00" * 20 + b"OpusHead", "", "audio"), ("voice.opus", "audio/opus"))
         self.assertEqual(media_file(b"fLaCrest", "", "audio")[0], "voice.flac")
         self.assertIsNone(media_file(b"\x1aE\xdf\xa3webm", "audio/webm", "audio")[0])
+
+    def test_motion_file_and_length(self):
+        self.assertEqual(motion_file(b"\x1a\x45\xdf\xa3rest")[0], "motion.webm")
+        clip = _mp4(5.5)
+        self.assertEqual(motion_file(clip), ("motion.mp4", "video/mp4"))
+        self.assertEqual(clip_seconds(clip), 5.5)
+        mov = bytearray(clip)
+        mov[8:12] = b"qt  "
+        self.assertEqual(motion_file(bytes(mov)), ("motion.mov", "video/quicktime"))
+        self.assertIsNone(motion_file(wav())[0])
 
     def test_cover(self):
         self.assertEqual(cover_bytes(""), ("", None, None))
