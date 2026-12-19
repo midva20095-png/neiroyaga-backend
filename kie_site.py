@@ -226,10 +226,17 @@ def for_chat(text):
     return "Модель сейчас не отвечает. Попробуйте через минуту."
 
 
+def is_moderation_failure(text):
+    low = str(text or "").lower()
+    return "модерац" in low or "moderation" in low
+
+
 def explain_failure(text):
     raw = str(text or "")
     low = raw.lower()
-    if any(word in low for word in ("content moderation", "blocked by", "safety", "nsfw")):
+    if is_moderation_failure(raw):
+        return "Не прошла модерацию в нейросети."
+    if any(word in low for word in ("blocked by", "safety", "nsfw")):
         return "Запрос не прошёл проверку. Измените описание или фото и попробуйте ещё раз."
     if "input was rejected" in low or "different input" in low:
         return "Модель не приняла этот запрос. Измените описание и попробуйте ещё раз."

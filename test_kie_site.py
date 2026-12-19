@@ -1,6 +1,6 @@
 import unittest
 
-from kie_site import build_chat, build_image_task, chat_turns, compact_prompt, explain_failure, image_mime, retryable_failure, task_view, text_from_response, upload_view
+from kie_site import build_chat, build_image_task, chat_turns, compact_prompt, explain_failure, for_chat, image_mime, retryable_failure, task_view, text_from_response, upload_view
 
 FLUX = {
     "kieModel": "flux-3/klein-text-to-image",
@@ -76,9 +76,13 @@ class KieSiteTests(unittest.TestCase):
         self.assertIn("не отвечает", explain_failure(failed["fail"]))
         self.assertTrue(retryable_failure(failed["fail"]))
         self.assertFalse(retryable_failure("The request was blocked by content moderation."))
-        self.assertIn("проверку", explain_failure("The request was blocked by content moderation."))
+        self.assertEqual(explain_failure("The request was blocked by content moderation."), "Не прошла модерацию в нейросети.")
+        bratukha = "Запрос или готовый результат не прошел модерацию. Измените описание или загруженные картинки и попробуйте снова."
+        self.assertEqual(for_chat(bratukha), "Не прошла модерацию в нейросети.")
+        self.assertEqual(explain_failure("Запрос не прошел модерацию"), "Не прошла модерацию в нейросети.")
+        self.assertIn("проверку", explain_failure("blocked by safety system"))
+        self.assertEqual(for_chat("очередь переполнена"), "очередь переполнена")
         self.assertIn("недоступна", explain_failure("402 insufficient credits"))
-        from kie_site import for_chat
         pool = "HTTPSConnectionPool(host='api.kie.ai', port=443): Read timed out. (read timeout=90)"
         self.assertEqual(for_chat(pool), "Модель сейчас не отвечает. Попробуйте через минуту.")
         self.assertNotIn("kie.ai", for_chat(pool))
