@@ -116,10 +116,10 @@ def load_source(path: Path = None) -> dict:
         raise ValueError("knowledge.json должен быть объектом")
     categories = raw.get("categories") or []
     articles = raw.get("articles") or []
-    if len(categories) != 9 or len(articles) != 43:
-        raise ValueError("ожидаются 9 категорий и 43 статьи")
+    if len(categories) != 7 or len(articles) != 34:
+        raise ValueError("ожидаются 7 категорий и 34 статьи")
     cat_ids = [c.get("id") for c in categories]
-    if len(set(cat_ids)) != 9 or any(not isinstance(c.get("title"), str) or not c.get("title") for c in categories):
+    if len(set(cat_ids)) != 7 or any(not isinstance(c.get("title"), str) or not c.get("title") for c in categories):
         raise ValueError("категории битые")
     ids = []
     images = []
@@ -146,15 +146,15 @@ def load_source(path: Path = None) -> dict:
                 if not (IMAGE_DIR / image.split("/", 1)[1]).is_file():
                     raise ValueError("нет файла " + image)
         article["url"] = _safe_url(article.get("url") or "")
-    if len(set(ids)) != 43:
+    if len(set(ids)) != 34:
         raise ValueError("id статей повторяются")
     known = set(ids)
     for article in articles:
         for rel in article.get("related") or []:
             if rel not in known:
                 raise ValueError("битая ссылка related " + rel)
-    if len(set(images)) != 33:
-        raise ValueError("ожидаются 33 картинки, сейчас " + str(len(set(images))))
+    if len(set(images)) != 24:
+        raise ValueError("ожидаются 24 картинки, сейчас " + str(len(set(images))))
     raw["content_sha256"] = hashlib.sha256(
         json.dumps(raw, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()

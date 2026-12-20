@@ -2486,7 +2486,6 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     var el = t.closest('[data-go],[data-act],[data-biz],[data-tpl],[data-cat],[data-work],[data-chat],[data-delchat],[data-asp],[data-ctl],[data-optv],[data-eng],[data-mtab],[data-ctab],[data-cflt],[data-wflt]');
     if (!el || !root.contains(el)) { if (!t.closest('.nya-menu')) closeMenus(); return; }
     if (el.hasAttribute('data-go')) {
-      if (el.getAttribute('data-go') === 'forum') S.fmode = 'feed';
       if ($('nya-modal').classList.contains('on')) close(); go(el.getAttribute('data-go')); return;
     }
     if (el.hasAttribute('data-asp')) {

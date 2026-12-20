@@ -27,16 +27,15 @@ class KnowledgeTest(unittest.TestCase):
 
     def test_pack_shape(self):
         info = support_kb.validate()
-        self.assertEqual(info["articles"], 43)
-        self.assertEqual(info["categories"], 9)
+        self.assertEqual(info["articles"], 34)
+        self.assertEqual(info["categories"], 7)
         self.assertEqual(info["status"], "published")
-        games = [a for a in support_kb.source()["articles"] if a["category"] == "games"]
-        self.assertEqual(len(games), 5)
-        for article in games:
-            images = [step.get("image") for step in article["steps"] if step.get("image")]
-            self.assertTrue(images, article["id"])
-            for image in images:
-                self.assertTrue((support_kb.PACK / image).is_file(), image)
+        titles = " ".join(a["title"] for a in support_kb.source()["articles"])
+        self.assertNotIn("больше не открывается", titles)
+        self.assertNotIn("Сообщество", [c["title"] for c in support_kb.source()["categories"]])
+        self.assertNotIn("Игры", [c["title"] for c in support_kb.source()["categories"]])
+        notes = next(a for a in support_kb.source()["articles"] if a["id"] == "social-notes")
+        self.assertEqual(notes["category"], "account")
         invite = next(a for a in support_kb.source()["articles"] if a["id"] == "account-ref")
         self.assertEqual(invite["steps"][0]["image"], "images/cab-ref.png")
         self.assertTrue((support_kb.PACK / "images/cab-ref.png").is_file())
