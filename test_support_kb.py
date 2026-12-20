@@ -169,7 +169,9 @@ class ArchiveTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(support_http.router)
         client = TestClient(app)
-        support_http._account_owner = lambda auth: {"Bearer alice": "acc_alice", "Bearer bob": "acc_bob"}.get(auth, "")
+        async def owner(auth, *, socket=False):
+            return {"Bearer alice": "acc_alice", "Bearer bob": "acc_bob"}.get(auth, "")
+        support_http._account_owner = owner
         alice = client.post("/api/support/v2/account-case", headers={"Authorization": "Bearer alice"}).json()
         again = client.post("/api/support/v2/account-case", headers={"Authorization": "Bearer alice"}).json()
         self.assertEqual(alice["case_id"], again["case_id"])
@@ -320,7 +322,9 @@ class ArchiveTest(unittest.TestCase):
             return pool
 
         support_http._pg_pool = pool_fn
-        support_http._account_owner = lambda auth: "acc_one" if auth == "Bearer one" else ""
+        async def owner(auth, *, socket=False):
+            return "acc_one" if auth == "Bearer one" else ""
+        support_http._account_owner = owner
         app = FastAPI()
         app.include_router(support_http.router)
         client = TestClient(app)
