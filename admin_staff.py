@@ -24,8 +24,7 @@ ROLES = {
                 ("GET","/api/admin/dialogs"),("GET","/api/admin/dialogs/detail"),("GET","/api/admin/dialogs/history"),("GET","/api/admin/dialogs/media"),
                 ("POST","/api/admin/dialogs/send"),("POST","/api/admin/dialogs/workflow"),("POST","/api/admin/dialogs/read"),("POST","/api/admin/dialogs/close-live"),
                 ("GET","/api/admin/dialogs/operators"),("GET","/api/admin/dialogs/replies"),("GET","/api/admin/dialogs/search")},
-    "moderator": {("GET","/api/admin/forum"),("GET","/api/admin/hall"),
-                  ("POST","/api/admin/forum/hide"),("POST","/api/admin/forum/comment/hide"),("POST","/api/admin/hall/hide")},
+    "moderator": {("GET","/api/admin/users"),("POST","/api/admin/block")},
     "finance": {("GET","/api/admin/payments"),("GET","/api/admin/expenses"),("GET","/api/admin/model-costs")}
 }
 COMMON = {("GET","/api/admin/me"),("POST","/api/admin/logout")}

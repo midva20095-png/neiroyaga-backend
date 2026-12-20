@@ -21,7 +21,7 @@ os.environ.pop("GOOGLE_SCRIPT_URL", None)
 import main
 
 
-DSN = os.environ["PAYMENT_TEST_DSN"]
+DSN = os.environ.get("PAYMENT_TEST_DSN", "")
 OLD_SCHEMA = """
 CREATE TABLE users (
     email TEXT PRIMARY KEY,
@@ -89,6 +89,8 @@ def unpack(result):
 class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
+        if not DSN:
+            raise unittest.SkipTest("PAYMENT_TEST_DSN unavailable")
         cls.evidence = []
 
     async def asyncSetUp(self):

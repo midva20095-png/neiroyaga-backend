@@ -6,6 +6,8 @@ import base64
 import json
 import zipfile
 from urllib.parse import urlsplit, parse_qs
+import pytest
+pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright, expect
 from test_admin_browser import fixture, select, no_horizontal_overflow
 

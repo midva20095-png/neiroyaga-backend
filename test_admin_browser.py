@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
+import pytest
+pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright, expect
 
 HTML=Path("admin_panel.html").read_text(encoding="utf-8")
@@ -213,7 +215,7 @@ def run(browser):
         expect(page.locator("#getcode")).to_be_visible()
         assert not errors,errors
         context.close()
-    for role,expected in [("support",["dialogs","cases"]),("moderator",["forum","hall"]),("finance",["finance","expenses","costs"])]:
+    for role,expected in [("support",["dialogs","cases"]),("moderator",["ban"]),("finance",["finance","expenses","costs"])]:
         context,page,errors=open_page(browser,role,390,844)
         expect(page.locator('[data-t]')).to_have_count(len(expected))
         assert page.locator('[data-t]').evaluate_all("(els)=>els.map(e=>e.dataset.t)")==expected
@@ -222,7 +224,7 @@ def run(browser):
             select(page,"expenses",390)
             expect(page.locator("#expenseSave")).to_be_hidden()
         if role=="moderator":
-            expect(page.locator("#fclear")).to_be_hidden()
+            expect(page.locator('[data-t="ban"]')).to_be_visible()
         no_horizontal_overflow(page,390)
         assert not errors,errors
         context.close()

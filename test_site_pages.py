@@ -24,6 +24,32 @@ class SitePagesTest(unittest.TestCase):
         response = client.get("/chat-missing")
         self.assertEqual(response.status_code, 404)
 
+    def test_support_pages_are_served_without_cache(self):
+        client = TestClient(app)
+        for path in ("/podderzhka", "/centr-podderzhki"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertEqual(response.headers.get("cache-control"), "no-store")
+            self.assertIn("nyhelp", response.text)
+
+    def test_old_feed_redirects_to_cabinet(self):
+        client = TestClient(app)
+        response = client.get("/lenta", follow_redirects=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.headers.get("location"), "https://babayagaland.ru/kabinet")
+
+    def test_old_game_hall_redirects_home(self):
+        client = TestClient(app)
+        response = client.get("/glavnaymenuigr", follow_redirects=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.headers.get("location"), "https://babayagaland.ru/")
+
+    def test_removed_social_routes_are_gone(self):
+        client = TestClient(app)
+        for path in ("/api/forum", "/api/hall", "/api/dm/inbox/a@b.c", "/api/heroes/cat.jpg"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 404, path)
+
 
 if __name__ == "__main__":
     unittest.main()

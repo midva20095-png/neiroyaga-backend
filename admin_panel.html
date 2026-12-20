@@ -116,8 +116,6 @@ body:has(#app .top) .tabs.desk button[data-t="users"]::before{background-image:u
 body:has(#app .top) .tabs.desk button[data-t="ban"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='7'/%3E%3Cpath d='m8 16 8-8'/%3E%3C/svg%3E")}
 body:has(#app .top) .tabs.desk button[data-t="models"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8'%3E%3Crect x='7' y='7' width='10' height='10' rx='2'/%3E%3Cpath d='M12 3v4M12 17v4M3 12h4M17 12h4'/%3E%3C/svg%3E")}
 body:has(#app .top) .tabs.desk button[data-t="tpl"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M12 3v3M12 18v3M4 12H1M23 12h-3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2'/%3E%3C/svg%3E")}
-body:has(#app .top) .tabs.desk button[data-t="forum"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8'%3E%3Crect x='4' y='5' width='16' height='14' rx='2'/%3E%3Cpath d='m8 14 2.2-2.2a1 1 0 0 1 1.4 0L16 16'/%3E%3Ccircle cx='9' cy='9' r='1'/%3E%3C/svg%3E")}
-body:has(#app .top) .tabs.desk button[data-t="hall"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8' stroke-linejoin='round'%3E%3Cpath d='M5 6h14v9H8l-3 3z'/%3E%3C/svg%3E")}
 body:has(#app .top) .tabs.desk button[data-t="promo"]::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7ad9' stroke-width='1.8'%3E%3Cpath d='M4 8h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z'/%3E%3Cpath d='M12 8v12'/%3E%3C/svg%3E")}
 body:has(#app .top) .top-links{grid-column:2;grid-row:1;flex-direction:row;align-items:center;justify-content:flex-end;justify-self:end;align-self:start;width:max-content;max-width:100%;padding:8px 0 0;gap:8px;z-index:2}
 body:has(#app .top) .top-links .ghost{width:auto;justify-content:center;padding:8px 12px}
@@ -353,8 +351,6 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     users: 'Баланс, VIP, пароль и чёрный список. Нажмите строку клиента.',
     tpl: 'Карточки чата. Зелёная метка «На сайте» — человек это видит. «Скрыт» — только у вас.',
     models: 'Галочка показывает модель в чате на сайте. Снятая галочка убирает её и не даёт запустить.',
-    forum: 'Работы людей в ленте. Скрыть убирает с сайта, стереть удаляет совсем.',
-    hall: 'Общий чат ленты.',
     promo: 'Коды на кредиты и бонус к пополнению.',
     support: 'Входящие обращения, уведомления и подключённые устройства.',
     cases: 'Архив v2, внутренние статусы и заметки по обращениям.',
@@ -400,7 +396,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
   /* ---------- вход ---------- */
   var adminRole='owner', adminActor='owner';
   var roleNames={owner:'Владелец',support:'Поддержка',moderator:'Модератор',finance:'Финансист'};
-  var roleTabs={support:['dialogs','cases'],moderator:['forum','hall'],finance:['finance','expenses','costs']};
+  var roleTabs={support:['dialogs','cases'],moderator:['ban'],finance:['finance','expenses','costs']};
   function login(msg) {
     stopAlerts();
     S={tab:'sum',q:'',user:null,period:'30',tplShow:'all',tplPhoto:'',tplPhotoTouched:false};
@@ -455,7 +451,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (location.hash === '#support') S.tab = 'dialogs';
     if(adminRole!=='owner'&&!(roleTabs[adminRole]||[]).includes(S.tab)){S.tab=(roleTabs[adminRole]||[])[0]||'cases';S.user=null;}
     app.innerHTML = '<div class="top"><h1>Управление <i>НейроЯга AI</i></h1><div class="top-links"><button class="ghost admin-navtoggle" id="navtoggle" aria-expanded="false" aria-controls="adminnav">☰ Меню</button><button class="ghost admin-notify" id="quickSupport">Поддержка <span class="admin-dot" id="topUnread" hidden></span></button><a class="ghost" href="/admin/app/" id="installApp">Приложение</a><a class="ghost" href="/admins">Все проекты</a><button class="ghost" id="logout">Выйти</button></div></div>' +
-      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><button data-t="news">Новости сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="contact">Формы сайта</button><button data-t="forum">Социальная лента</button><button data-t="hall">Общий чат</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button><button data-t="growth">Аналитика и реклама</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
+      '<nav class="tabs desk" id="adminnav" aria-label="Разделы админки"><div class="nav-label">Обзор бизнеса</div><button data-t="sum">Главная и аналитика</button><button data-t="users">Клиенты и баланс</button><button data-t="finance">Платежи и финансы</button><button data-t="expenses">Расходы и результат</button><button data-t="promo">Промокоды и подарки</button><div class="nav-label">Услуги и контент</div><button data-t="models">ИИ-модели и цены</button><button data-t="costs">Себестоимость ИИ</button><button data-t="tpl">Шаблоны сайта</button><button data-t="news">Новости сайта</button><div class="nav-label">Общение и модерация</div><button data-t="support">Поддержка <span class="admin-count" id="navUnread" hidden></span></button><button data-t="dialogs">💬 Диалоги с клиентами</button><button data-t="cases">Архив обращений</button><button data-t="contact">Формы сайта</button><button data-t="ban">Чёрный список</button><div class="nav-label">Система</div><button data-t="system">Состояние сайта</button><button data-t="security">Безопасность</button><button data-t="privacy">Cookie и конфиденциальность</button><button data-t="growth">Аналитика и реклама</button></nav><p class="dim hint" id="hint"></p><main id="view"></main>';
     document.getElementById('logout').onclick = async function () {
       var b=this;b.disabled=true;
       try {
@@ -491,7 +487,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     if (hint) hint.textContent = S.user ? 'Карточка клиента.' : (HINT[S.tab] || '');
     if(adminRole!=='owner'&&(!(roleTabs[adminRole]||[]).includes(S.tab)||S.user)){S.user=null;S.tab=(roleTabs[adminRole]||[])[0]||'cases';}
     if (S.user) return userView(S.user);
-    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'growth') growthPage(); else if (S.tab === 'news') newsPage(); else if (S.tab === 'contact') contactPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'forum') forum(); else if (S.tab === 'hall') hall(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
+    if (S.tab === 'support') supportPage(); else if (S.tab === 'dialogs') dialogsPage(); else if (S.tab === 'cases') casesPage(); else if (S.tab === 'finance') financePage(); else if (S.tab === 'expenses') expensesPage(); else if (S.tab === 'costs') costsPage(); else if (S.tab === 'system') systemPage(); else if (S.tab === 'security') securityPage(); else if (S.tab === 'privacy') privacyPage(); else if (S.tab === 'growth') growthPage(); else if (S.tab === 'news') newsPage(); else if (S.tab === 'contact') contactPage(); else if (S.tab === 'sum') summary(); else if (S.tab === 'promo') promos(); else if (S.tab === 'tpl') siteTemplates(); else if (S.tab === 'models') siteModels(); else if (S.tab === 'ban') banList(); else users();
   }
 
   function privacyPage() {
@@ -810,166 +806,6 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
         b.onclick = function () { api('/api/admin/promo/toggle', { code: b.getAttribute('data-tg') }).then(function (x) { toast(x.ok ? (x.active ? 'Включён' : 'Выключен') : x.error); if(plist.isConnected&&x.ok)promos(); }); };
       });
     }).catch(function(e){if(plist.isConnected)plist.textContent=e.message||'Не удалось загрузить промокоды';});
-  }
-
-  function hall() {
-    view('<h2 class="admin-head">Модерация общего чата</h2><div class="card"><div class="row"><input class="in" id="hallQ" placeholder="Ник, почта или сообщение" value="'+esc(S.hallQ||'')+'"><select class="in" id="hallVisibility"><option value="all">Все сообщения</option><option value="visible">Видимые</option><option value="hidden">Скрытые</option></select><button class="btn" id="hallSearch">Найти</button></div></div><div id="hlist"><p class="dim">Загружаю…</p></div>');
-    var hbox=document.getElementById('hlist'), sel=document.getElementById('hallVisibility');
-    sel.value=S.hallVisibility||'all';
-    function search(){S.hallQ=document.getElementById('hallQ').value.trim();S.hallVisibility=sel.value;S.hallBefore=0;hall();}
-    document.getElementById('hallSearch').onclick=search;sel.onchange=search;
-    document.getElementById('hallQ').onkeydown=function(e){if(e.key==='Enter')search();};
-    api('/api/admin/hall?q='+encodeURIComponent(S.hallQ||'')+'&visibility='+encodeURIComponent(sel.value)+'&before='+(S.hallBefore||0)).then(function (r) {
-      if(!hbox.isConnected)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить чат');
-      var bans = (r.bans || []).map(function (b) {
-        return '<tr><td>' + esc(b.nick || '—') + '<br><span class="dim" style="font-size:12px">' + esc(b.email) + '</span></td><td>' + esc(b.at) + '</td><td><button class="ghost" data-unban="' + esc(b.email) + '">Вернуть в чат</button></td></tr>';
-      }).join('') || '<tr><td colspan="3" class="dim">Никто не заблокирован</td></tr>';
-      var msgs = (r.messages || []).map(function (m) {
-        return '<tr><td>' + esc(m.at) + '</td><td>' + esc(m.nick || '—') + (m.banned ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">чат закрыт</span>' : '') + '<br><span class="dim" style="font-size:12px">' + esc(m.email) + '</span></td><td>' + esc(m.text) + (m.hidden ? ' <span class="dim">· удалено</span>' : '') + '</td><td><button class="ghost danger" data-hhide="' + m.id + '" data-on="' + (m.hidden ? '0' : '1') + '">' + (m.hidden ? 'Вернуть' : 'Удалить') + '</button> <button class="ghost danger" data-hpurge="' + m.id + '">Стереть</button> <button class="ghost' + (m.banned ? '' : ' danger') + '" data-hban="' + esc(m.email) + '" data-on="' + (m.banned ? '0' : '1') + '">' + (m.banned ? 'Разбанить' : 'Закрыть чат') + '</button></td></tr>';
-      }).join('') || '<tr><td colspan="4" class="dim">Сообщений нет</td></tr>';
-      hbox.innerHTML = '<div class="admin-actions"><button class="ghost" id="hallLatest">Последние</button><button class="ghost" id="hallOlder"'+(r.more?'':' disabled')+'>Более ранние</button></div><div class="card tbl"><h3>Кто не может писать (до 50 последних)</h3><table><tr><th>Кто</th><th>Когда</th><th></th></tr>' + bans + '</table></div><div class="card tbl"><h3>Общий чат</h3><p class="dim">«Удалить» только прячет строку. «Стереть» убирает её из базы.</p><button class="ghost danger" id="hclear">Очистить удалённые</button><table><tr><th>Когда</th><th>Кто</th><th>Текст</th><th></th></tr>' + msgs + '</table></div>';
-      document.getElementById('hallLatest').onclick=function(){S.hallBefore=0;hall();};
-      document.getElementById('hallOlder').onclick=function(){if(r.messages.length){S.hallBefore=r.messages[r.messages.length-1].id;hall();}};
-      var clearBtn = document.getElementById('hclear');
-      if (clearBtn) clearBtn.onclick = function () {
-        if (prompt('Будут стёрты ВСЕ скрытые сообщения, независимо от фильтра. Введите УДАЛИТЬ для подтверждения.')!=='УДАЛИТЬ') return;
-        api('/api/admin/hall/purge', { hidden_only: true }).then(function (x) {
-          toast(x.ok ? ('Стерто: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
-          hall();
-        });
-      };
-      document.querySelectorAll('[data-hhide]').forEach(function (b) {
-        b.onclick = function () { b.disabled=true;api('/api/admin/hall/hide', { id: +b.getAttribute('data-hhide'), hidden: b.getAttribute('data-on') === '1' }).then(function (x) { if(x.ok)hall();else toast(x.error||'Ошибка'); }).catch(function(){}).finally(function(){b.disabled=false;}); };
-      });
-      document.querySelectorAll('[data-hpurge]').forEach(function (b) {
-        b.onclick = function () {
-          if (!confirm('Стереть это сообщение без возможности вернуть?')) return;
-          api('/api/admin/hall/purge', { id: +b.getAttribute('data-hpurge') }).then(function (x) {
-            toast(x.ok ? 'Стерто' : (x.error || 'Ошибка'));
-            hall();
-          });
-        };
-      });
-      document.querySelectorAll('[data-hban],[data-unban]').forEach(function (b) {
-        b.onclick = function () {
-          var email = b.getAttribute('data-hban') || b.getAttribute('data-unban');
-          var on = b.hasAttribute('data-unban') ? false : b.getAttribute('data-on') === '1';
-          api('/api/admin/hall/ban', { email: email, banned: on }).then(function (x) { toast(x.ok ? (x.banned ? 'Чат закрыт' : 'Снова может писать') : (x.error || 'Ошибка')); hall(); });
-        };
-      });
-    }).catch(function (e) {if(hbox.isConnected)hbox.textContent=e.message||'Не удалось загрузить чат';});
-  }
-
-  /* ---------- форум ---------- */
-  function forum() {
-    view('<div class="card"><p class="dim" style="margin-top:0">Здесь работы, которые люди выложили в ленту. Под работой можно смотреть лайки и комментарии.</p><div class="row"><input class="in" id="fq" placeholder="Ник, почта, подпись или текст комментария" value="'+esc(S.forumQ||'')+'"><select class="in" id="forumVisibility"><option value="all">Все</option><option value="visible">Видимые</option><option value="hidden">Скрытые</option></select><button class="btn" id="fgo">Найти</button></div></div><div id="flist"><p class="dim">Загружаю…</p></div>');
-    function ban(email, blocked) {
-      if (!confirm(blocked ? 'Убрать ' + email + ' из чёрного списка?' : 'В чёрный список: ' + email + '?\nЕго посты и комментарии скроются. Писать и публиковать он не сможет.')) return;
-      api('/api/admin/block', { email: email, blocked: !blocked }).then(function (x) {
-        toast(x.ok ? (x.blocked ? 'В чёрном списке' : 'Убран из списка') : (x.error || 'Ошибка'));
-        if (x.ok) run();
-      });
-    }
-    var fbox=document.getElementById('flist'),fsel=document.getElementById('forumVisibility'),seq=0;
-    fsel.value=S.forumVisibility||'all';
-    var run = function () {
-      if(!fbox.isConnected)return;
-      var call=++seq;
-      api('/api/admin/forum?q=' + encodeURIComponent(S.forumQ||'')+'&visibility='+encodeURIComponent(S.forumVisibility||'all')+'&posts_before='+(S.postsBefore||0)+'&comments_before='+(S.commentsBefore||0)).then(function (r) {
-        if(!fbox.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error||'Не удалось загрузить ленту');
-        var posts = '<div class="card tbl"><h3>Посты</h3><p class="dim">«Скрыть» убирает пост из ленты, строка остаётся здесь. «Стереть» удаляет его из базы вместе с лайками и комментариями. «Очистить скрытые» стирает всё, что уже снято.</p><button class="ghost danger" id="fclear">Очистить скрытые</button><table><tr><th>Когда</th><th>Ник</th><th>Подпись</th><th>Лайки</th><th>Просмотры</th><th>Комм.</th><th></th></tr>' +
-          ((r.posts || []).map(function (p) {
-            return '<tr><td>' + esc(p.at) + '</td><td>' + esc(p.nick || '—') + (p.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') +
-              '<br><span class="dim" style="font-size:12px">' + esc(p.email) + '</span></td><td>' +
-              esc(p.caption || '—') + '<br><span class="dim" style="font-size:12px">' + (p.origin === 'template' ? 'шаблон, промт скрыт' : (p.share_prompt ? 'свой промт открыт' : 'свой промт скрыт')) +
-              (p.hidden ? ' · скрыт' : '') + '</span></td><td>' + n((p.likes || 0) + (p.likes_boost || 0)) + '<br><span class="dim" style="font-size:12px">+' + n(p.likes_boost || 0) + '</span></td><td>' +
-              n((p.views || 0) + (p.views_boost || 0)) + '<br><span class="dim" style="font-size:12px">+' + n(p.views_boost || 0) + '</span></td><td>' + n(p.comments || 0) + '</td><td>' +
-              '<div class="row"><input class="in" data-bl="' + p.id + '" type="number" placeholder="+лайки" style="max-width:90px"><input class="in" data-bv="' + p.id + '" type="number" placeholder="+просм." style="max-width:90px"><button class="ghost" data-boost="' + p.id + '">Накрутить</button></div>' +
-              '<button class="ghost' + (p.hidden ? '' : ' danger') + '" data-hide="' + p.id + '" data-on="' + (p.hidden ? '0' : '1') + '">' + (p.hidden ? 'Вернуть' : 'Скрыть') + '</button> ' +
-              '<button class="ghost danger" data-fpurge="' + p.id + '">Стереть</button> ' +
-              '<button class="ghost' + (p.blocked ? '' : ' danger') + '" data-ban="' + esc(p.email) + '" data-blocked="' + (p.blocked ? '1' : '0') + '">' + (p.blocked ? 'Из ЧС' : 'В ЧС') + '</button></td></tr>';
-          }).join('') || '<tr><td colspan="7" class="dim">Постов нет</td></tr>') + '</table></div>';
-        var comments = '<div class="card tbl"><h3>Комментарии</h3><button class="ghost danger" id="cclear">Очистить скрытые</button><table><tr><th>Когда</th><th>Кто</th><th>Текст</th><th>Пост</th><th></th></tr>' +
-          ((r.comments || []).map(function (c) {
-            return '<tr><td>' + esc(c.at) + '</td><td>' + esc(c.nick || '—') + (c.blocked ? ' <span class="tag" style="background:rgba(255,80,120,.2);color:#ff9fb8">ЧС</span>' : '') +
-              '<br><span class="dim" style="font-size:12px">' + esc(c.email) + '</span></td><td>' + esc(c.text) +
-              (c.hidden ? '<br><span class="dim" style="font-size:12px">скрыт</span>' : '') + '</td><td>#' + c.post_id + '</td><td>' +
-              '<button class="ghost' + (c.hidden ? '' : ' danger') + '" data-chide="' + c.id + '" data-on="' + (c.hidden ? '0' : '1') + '">' + (c.hidden ? 'Вернуть' : 'Скрыть') + '</button> ' +
-              '<button class="ghost danger" data-cpurge="' + c.id + '">Стереть</button> ' +
-              '<button class="ghost' + (c.blocked ? '' : ' danger') + '" data-ban="' + esc(c.email) + '" data-blocked="' + (c.blocked ? '1' : '0') + '">' + (c.blocked ? 'Из ЧС' : 'В ЧС') + '</button></td></tr>';
-          }).join('') || '<tr><td colspan="5" class="dim">Комментариев нет</td></tr>') + '</table></div>';
-        fbox.innerHTML='<div class="admin-actions"><button class="ghost" id="postLatest">Последние посты</button><button class="ghost" id="postOlder"'+(r.posts_more?'':' disabled')+'>Более ранние посты</button></div>'+posts+'<div class="admin-actions"><button class="ghost" id="commentLatest">Последние комментарии</button><button class="ghost" id="commentOlder"'+(r.comments_more?'':' disabled')+'>Более ранние комментарии</button></div>'+comments;
-        document.getElementById('postLatest').onclick=function(){S.postsBefore=0;run();};
-        document.getElementById('postOlder').onclick=function(){if(r.posts.length){S.postsBefore=r.posts[r.posts.length-1].id;run();}};
-        document.getElementById('commentLatest').onclick=function(){S.commentsBefore=0;run();};
-        document.getElementById('commentOlder').onclick=function(){if(r.comments.length){S.commentsBefore=r.comments[r.comments.length-1].id;run();}};
-        var fclear = document.getElementById('fclear');
-        if (fclear) fclear.onclick = function () {
-          if (prompt('Будут стёрты ВСЕ скрытые посты, независимо от фильтра. Введите УДАЛИТЬ.')!=='УДАЛИТЬ') return;
-          api('/api/admin/forum/purge', { hidden_only: true }).then(function (x) {
-            toast(x.ok ? ('Стерто постов: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
-            if (x.ok) run();
-          });
-        };
-        var cclear = document.getElementById('cclear');
-        if (cclear) cclear.onclick = function () {
-          if (prompt('Будут стёрты ВСЕ скрытые комментарии, независимо от фильтра. Введите УДАЛИТЬ.')!=='УДАЛИТЬ') return;
-          api('/api/admin/forum/comment/purge', { hidden_only: true }).then(function (x) {
-            toast(x.ok ? ('Стерто комментариев: ' + (x.deleted || 0)) : (x.error || 'Ошибка'));
-            if (x.ok) run();
-          });
-        };
-        document.querySelectorAll('[data-fpurge]').forEach(function (b) {
-          b.onclick = function () {
-            if (!confirm('Стереть эту публикацию без возможности вернуть?')) return;
-            api('/api/admin/forum/purge', { id: +b.getAttribute('data-fpurge') }).then(function (x) {
-              toast(x.ok ? 'Стерто' : (x.error || 'Ошибка'));
-              if (x.ok) run();
-            });
-          };
-        });
-        document.querySelectorAll('[data-cpurge]').forEach(function (b) {
-          b.onclick = function () {
-            if (!confirm('Стереть этот комментарий?')) return;
-            api('/api/admin/forum/comment/purge', { id: +b.getAttribute('data-cpurge') }).then(function (x) {
-              toast(x.ok ? 'Стерто' : (x.error || 'Ошибка'));
-              if (x.ok) run();
-            });
-          };
-        });
-        document.querySelectorAll('[data-boost]').forEach(function (b) {
-          b.onclick = function () {
-            var id = b.getAttribute('data-boost');
-            var likes = parseInt((document.querySelector('[data-bl="' + id + '"]') || {}).value, 10) || 0;
-            var views = parseInt((document.querySelector('[data-bv="' + id + '"]') || {}).value, 10) || 0;
-            if (!likes && !views) { toast('Укажите лайки или просмотры'); return; }
-            api('/api/admin/forum/boost', { id: +id, likes: likes, views: views }).then(function (x) {
-              toast(x.ok ? 'Накрутка сохранена' : (x.error || 'Ошибка')); if (x.ok) run();
-            });
-          };
-        });
-        document.querySelectorAll('[data-hide]').forEach(function (b) {
-          b.onclick = function () {
-            api('/api/admin/forum/hide', { id: parseInt(b.getAttribute('data-hide'), 10), hidden: b.getAttribute('data-on') === '1' }).then(function (x) {
-              toast(x.ok ? 'Готово' : (x.error || 'Ошибка')); if (x.ok) run();
-            });
-          };
-        });
-        document.querySelectorAll('[data-chide]').forEach(function (b) {
-          b.onclick = function () {
-            api('/api/admin/forum/comment/hide', { id: parseInt(b.getAttribute('data-chide'), 10), hidden: b.getAttribute('data-on') === '1' }).then(function (x) {
-              toast(x.ok ? 'Готово' : (x.error || 'Ошибка')); if (x.ok) run();
-            });
-          };
-        });
-        document.querySelectorAll('[data-ban]').forEach(function (b) {
-          b.onclick = function () { ban(b.getAttribute('data-ban'), b.getAttribute('data-blocked') === '1'); };
-        });
-      }).catch(function(e){if(fbox.isConnected&&call===seq)fbox.textContent=e.message||'Не удалось загрузить ленту';});
-    };
-    function search(){S.forumQ=document.getElementById('fq').value.trim();S.forumVisibility=fsel.value;S.postsBefore=0;S.commentsBefore=0;run();}
-    document.getElementById('fgo').onclick=search;fsel.onchange=search;
-    document.getElementById('fq').onkeydown=function(e){if(e.key==='Enter')search();};run();
   }
 
   /* ---------- чёрный список ---------- */
