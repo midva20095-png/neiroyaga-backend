@@ -221,7 +221,7 @@ class MainActivity : AppCompatActivity() {
               if(old) old.remove();
               var s=document.createElement('style');
               s.id='ny-fit';
-              s.textContent='html,body{overflow-x:hidden!important;max-width:100%!important}#allrecords,.t-records{overflow-x:hidden!important;max-width:100vw!important}.t228,.t228__maincontainer,.t228__leftcontainer,.t228__rightcontainer,.t228__list,.t396__artboard{max-width:100vw!important;box-sizing:border-box!important}';
+              s.textContent='html,body{overflow-x:hidden!important;max-width:100%!important}';
               (document.head||document.documentElement).appendChild(s);
             })();
         """.trimIndent()

@@ -7780,8 +7780,8 @@ async def admin_block(request: Request):
 
 @app.get("/lenta")
 @app.get("/lenta/")
-async def old_feed_redirect():
-    return RedirectResponse("https://babayagaland.ru/kabinet", status_code=301)
+async def old_feed_gone():
+    return Response(content="Gone", status_code=410, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
 _OLD_GAMES = (
@@ -7794,7 +7794,7 @@ _OLD_GAMES = (
 def _install_old_game_redirects():
     for name in _OLD_GAMES:
         async def gone(game=name):
-            return RedirectResponse("https://babayagaland.ru/", status_code=301)
+            return Response(content="Gone", status_code=410, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
         app.add_api_route("/" + name, gone, methods=["GET", "HEAD"])
         app.add_api_route("/" + name + "/", gone, methods=["GET", "HEAD"])
 

@@ -16,7 +16,9 @@ class SitePagesTest(unittest.TestCase):
         self.assertEqual(response.headers.get("cache-control"), "no-store")
         self.assertIn("Manrope", response.text)
         self.assertIn("Unbounded", response.text)
-        self.assertIn("--t-text-font", response.text)
+        self.assertIn("--nya-text-font", response.text)
+        self.assertIn("--nya-headline-font", response.text)
+        self.assertNotIn("--t-text-font", response.text)
         self.assertNotIn(".t-records", response.text)
 
     def test_missing_page_returns_json_404(self):
@@ -32,17 +34,17 @@ class SitePagesTest(unittest.TestCase):
             self.assertEqual(response.headers.get("cache-control"), "no-store")
             self.assertIn("nyhelp", response.text)
 
-    def test_old_feed_redirects_to_cabinet(self):
+    def test_old_feed_is_gone(self):
         client = TestClient(app)
         response = client.get("/lenta", follow_redirects=False)
-        self.assertEqual(response.status_code, 301)
-        self.assertEqual(response.headers.get("location"), "https://babayagaland.ru/kabinet")
+        self.assertEqual(response.status_code, 410)
+        self.assertNotIn("location", response.headers)
 
-    def test_old_game_hall_redirects_home(self):
+    def test_old_game_hall_is_gone(self):
         client = TestClient(app)
         response = client.get("/glavnaymenuigr", follow_redirects=False)
-        self.assertEqual(response.status_code, 301)
-        self.assertEqual(response.headers.get("location"), "https://babayagaland.ru/")
+        self.assertEqual(response.status_code, 410)
+        self.assertNotIn("location", response.headers)
 
     def test_removed_social_routes_are_gone(self):
         client = TestClient(app)

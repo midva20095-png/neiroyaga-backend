@@ -4,9 +4,9 @@
 .vb-nya input,.vb-nya textarea,.vb-nya select{font:inherit}
 html.nya-lock,html.nya-lock body{overflow:hidden!important;height:100%!important;max-height:100%!important;overscroll-behavior:none;background:#06030d!important}
 html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!important;margin:0!important;padding:0!important;overflow:visible!important}
-:root{--t-text-font:"Manrope";--t-headline-font:"Unbounded"}
-.nya{--hf:var(--t-headline-font),sans-serif;--bg:#06030d;--p1:#0c0719;--p2:#130b27;--p3:#1b1236;--ln:#241943;--ln2:#35265f;--pk:#ff2ec4;--cy:#00d4ff;--pu:#9d4dff;--tx:#f3ecff;--mut:#a597c9;--dim:#6f6496;--grad:linear-gradient(120deg,#00d4ff 0%,#9d4dff 50%,#ff2ec4 100%);
-  position:fixed;left:0;right:0;top:var(--vb-q8m-h,0px);height:calc(100vh - var(--vb-q8m-h,0px));height:calc(100dvh - var(--vb-q8m-h,0px));z-index:9990;display:flex;background:var(--bg);color:var(--tx);font:400 15px/1.55 var(--t-text-font),system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden;text-align:left}
+:root{--nya-text-font:"Manrope";--nya-headline-font:"Unbounded"}
+.nya{--hf:var(--nya-headline-font),sans-serif;--bg:#06030d;--p1:#0c0719;--p2:#130b27;--p3:#1b1236;--ln:#241943;--ln2:#35265f;--pk:#ff2ec4;--cy:#00d4ff;--pu:#9d4dff;--tx:#f3ecff;--mut:#a597c9;--dim:#6f6496;--grad:linear-gradient(120deg,#00d4ff 0%,#9d4dff 50%,#ff2ec4 100%);
+  position:fixed;left:0;right:0;top:var(--vb-q8m-h,0px);height:calc(100vh - var(--vb-q8m-h,0px));height:calc(100dvh - var(--vb-q8m-h,0px));z-index:9990;display:flex;background:var(--bg);color:var(--tx);font:400 15px/1.55 var(--nya-text-font),system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden;text-align:left}
 .nya *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .nya button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;margin:0}
 .nya svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
@@ -40,7 +40,7 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
 .nya-nav{display:flex;align-items:center;gap:12px;width:100%;padding:8px 10px!important;border-radius:12px;color:var(--mut)!important;font-weight:500;transition:background .15s,color .15s;text-decoration:none}
 .nya-nav:hover{background:var(--p2)!important;color:var(--tx)!important}
 .nya-nav.on{background:var(--p3)!important;color:var(--tx)!important;box-shadow:inset 3px 0 0 var(--pk)}
-.nya-side h6{margin:10px 10px 4px;font:600 12px/1 var(--t-text-font),sans-serif;color:var(--dim);flex-shrink:0}
+.nya-side h6{margin:10px 10px 4px;font:600 12px/1 var(--nya-text-font),sans-serif;color:var(--dim);flex-shrink:0}
 .nya-tool{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px!important;border-radius:10px;color:var(--mut)!important;font-size:14px;text-align:left}
 .nya-tool:hover{background:var(--p2)!important;color:var(--tx)!important}
 .nya-tool small{margin-left:auto;padding-left:8px;color:var(--dim);font-size:12px;white-space:nowrap}
@@ -808,7 +808,7 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     S.view = v;
     ['chat', 'tpl', 'works', 'biz'].forEach(function (x) { $('nya-v-' + x).hidden = x !== v; });
     if (v === 'biz') bizDraw();
-    if (v === 'forum') { location.href = 'https://babayagaland.ru/kabinet'; return; }
+    if (v === 'forum') { go('chat'); return; }
     if (v !== 'chat' && S.biz) endBiz();
     qa('[data-go]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-go') === v); });
     $('nya-model').style.visibility = v === 'chat' ? 'visible' : 'hidden';
@@ -843,7 +843,7 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     S.sw = null; S.fposts = null; S.nick = null; S.hist = [];
     ls('nya_vjob', null); S.vjob = null;
     ls('neiro_user_email', email); ls('nyt_email', email); ls('nyt_token', S.token || null);
-    account(); newChat(); loadChats(); connect(); loadBalance(); loadStorage();
+    account(); newChat(); loadChats(); connect(); loadBalance();
   }
   function logout(expired) {
     if (expired) {
@@ -2129,9 +2129,9 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     templates: function () { close(); go('tpl'); }, shablony: function () { close(); go('tpl'); }, tpl: function () { close(); go('tpl'); },
     works: function () { close(); go('works'); }, raboty: function () { close(); go('works'); },
     chat: function () { close(); go('chat'); },
-    forum: function () { location.href = 'https://babayagaland.ru/kabinet'; },
+    forum: function () { go('chat'); },
     notes: function () { location.href = 'https://babayagaland.ru/kabinet?tab=notes'; },
-    dm: function () { location.href = 'https://babayagaland.ru/kabinet?tab=support'; },
+    dm: function () { go('chat'); },
     me: function () { location.href = 'https://babayagaland.ru/kabinet?tab=settings'; }
   };
   function linkKey(u) {
@@ -2410,36 +2410,6 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     }).catch(function () { toast('Не получилось удалить'); });
   }
 
-  function applyForumPrompt() {
-    var p = ls('nya_forum_prompt');
-    if (!p) return;
-    var mk = ls('nya_forum_model') || '';
-    var mn = ls('nya_forum_model_name') || '';
-    ls('nya_forum_prompt', null); ls('nya_forum_model', null); ls('nya_forum_model_name', null);
-    go('chat');
-    ta.value = p; autosize(); updSend();
-    S.modelLocked = true;
-    S.pendingModel = mk;
-    function told(ok) {
-      var label = mn || (ok ? (($('nya-model-name').textContent || '').trim()) : '');
-      toast(label ? ('Модель: ' + label + '. Промт вставлен — можно отправлять') : 'Промт вставлен. Выберите модель и отправьте');
-    }
-    function trySet() {
-      if (!mk) { told(false); S.pendingModel = ''; return true; }
-      var known = MODELS.some(function (x) { return x.id === mk; }) || (S.vmodels || []).some(function (x) { return x.id === mk; });
-      if (!known) return false;
-      setModel(mk); S.pendingModel = ''; told(true); return true;
-    }
-    if (trySet()) return;
-    var n = 0;
-    var timer = setInterval(function () {
-      n += 1;
-      if (trySet() || n > 25) {
-        clearInterval(timer);
-        if (S.pendingModel) { S.pendingModel = ''; told(false); }
-      }
-    }, 200);
-  }
   var nyaHeld = false;
   root.addEventListener('touchstart', function (e) {
     var img = e.target.closest && e.target.closest('img');
@@ -2681,10 +2651,9 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
   if (S.email) { loadChats(); connect(); loadBalance(); }
   loadTemplates();
   var boot = new URLSearchParams(location.search);
-  if (boot.get('open') === 'forum' || boot.get('tab') === 'forum') location.href = 'https://babayagaland.ru/kabinet';
+  if (boot.get('open') === 'forum' || boot.get('tab') === 'forum') go('chat');
   else if (boot.get('tab') === 'templates' || boot.get('open') === 'templates' || boot.get('t') || boot.get('template')) go('tpl');
   else go('chat');
-  applyForumPrompt();
   if (hashAction()) S.deepDone = true;
 })();
 </script> </section> 
