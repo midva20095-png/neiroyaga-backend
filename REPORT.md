@@ -71,6 +71,17 @@
 | `/zaschita-personalnykh-dannykh` | Оставить |
 | `/groups/lk-no11-vladeniya-baby-yagi-besplatnyj-sunduk-kursov` | Удалить ссылку |
 
+## Сделано на этом этапе
+
+- Кабинет оставлен на сайте, в `portal/public/kabinet/index.html`. Копия кабинета из backend удалена.
+- Чат, страница поддержки и центр поддержки перенесены в `pages/`.
+- `/chat` читает `pages/01-chat-ii.html`, отдаёт `Cache-Control: no-store`, подключает Manrope и Unbounded.
+- Проверка страниц: `test_site_pages.py`, `test_chat_catalog.py`, `test_admin_hub.py` прошли. Два теста архива поддержки падают и на исходном `main`: тест подменяет `_account_owner` обычной функцией, а обработчик её ожидает. Поддержку не менял.
+
+## Ещё не сделано
+
+Удаление ленты, мессенджера, друзей и игрового кода, редиректы старых адресов, браузерная проверка кабинета и полный прогон тестов ещё впереди.
+
 ## CORS
 
 В коде `ALLOWED_ORIGINS` по умолчанию `*`. Это шире, чем `https://babayagaland.ru` и `https://www.babayagaland.ru`.
