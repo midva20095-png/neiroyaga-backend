@@ -3,6 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
+import site_session
 
 
 class MainSmoke(unittest.TestCase):
@@ -13,7 +14,14 @@ class MainSmoke(unittest.TestCase):
             with patch("dotenv.load_dotenv",return_value=False):
                 import main
         cls.main=main
+        cls.secret_before=main.APP_SECRET
+        if not main.APP_SECRET:
+            main.APP_SECRET="ci-placeholder"
         cls.client=TestClient(main.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.main.APP_SECRET=cls.secret_before
 
     def test_admin_registration(self):
         self.assertIsNotNone(self.main._admin_security)
@@ -65,7 +73,7 @@ class MainSmoke(unittest.TestCase):
         from starlette.websockets import WebSocketDisconnect
         m=self.main
         email="ci@example.test"
-        token=m.make_token(email)
+        token=site_session.issue(email, m.APP_SECRET, m.TOKEN_TTL)
         path="/api/support/operator-identity"
         self.assertEqual(self.client.get(path).status_code,401)
         self.assertEqual(self.client.get(path,headers={"Authorization":"Bearer bogus"}).status_code,401)
@@ -83,7 +91,7 @@ class MainSmoke(unittest.TestCase):
                 self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
                 self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
             with self.client.websocket_connect("/support/ws/"+cid+"?op=1&auth=frame") as ws:
-                ws.send_text("SYSTEM_OP_AUTH:"+m.make_token("other@example.test"))
+                ws.send_text("SYSTEM_OP_AUTH:"+site_session.issue("other@example.test", m.APP_SECRET, m.TOKEN_TTL))
                 with self.assertRaises(WebSocketDisconnect) as exc:
                     ws.receive_text()
                 self.assertEqual(exc.exception.code,1008)
@@ -132,7 +140,7 @@ class MainSmoke(unittest.TestCase):
         pool.acquire.return_value.__aenter__.return_value=con
         with patch.object(m,"support_conns",{}),patch.object(m,"db_ready",return_value=True),patch.object(m,"db_pool",pool),patch.object(m._admin_operator,"remember_account",new_callable=AsyncMock):
             with self.client.websocket_connect("/support/ws/"+site+"?op=1&auth=frame") as ws:
-                ws.send_text("SYSTEM_OP_AUTH:"+m.make_token(email))
+                ws.send_text("SYSTEM_OP_AUTH:"+site_session.issue(email, m.APP_SECRET, m.TOKEN_TTL))
                 self.assertEqual(ws.receive_text(),"SYSTEM_CONNECTED")
                 self.assertEqual(ws.receive_text(),"SYSTEM_OP_READY:1")
                 self.assertEqual(ws.receive_text(),"Saved reply")

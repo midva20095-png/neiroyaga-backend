@@ -3,7 +3,7 @@ import pathlib
 import unittest
 
 
-PAGE = pathlib.Path(__file__).with_name("tilda") / "01-chat-ii.html"
+PAGE = pathlib.Path(__file__).with_name("pages") / "01-chat-ii.html"
 GOOGLE = {"flash", "pro", "nanobanana", "nanobanana_pro"}
 NEED = {"veo-3-1-fast", "suno", "kie-flux", "kling-2-1-master", "giga-lite", "giga-ultra"}
 

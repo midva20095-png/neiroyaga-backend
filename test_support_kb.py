@@ -27,16 +27,15 @@ class KnowledgeTest(unittest.TestCase):
 
     def test_pack_shape(self):
         info = support_kb.validate()
-        self.assertEqual(info["articles"], 43)
-        self.assertEqual(info["categories"], 9)
+        self.assertEqual(info["articles"], 34)
+        self.assertEqual(info["categories"], 7)
         self.assertEqual(info["status"], "published")
-        games = [a for a in support_kb.source()["articles"] if a["category"] == "games"]
-        self.assertEqual(len(games), 5)
-        for article in games:
-            images = [step.get("image") for step in article["steps"] if step.get("image")]
-            self.assertTrue(images, article["id"])
-            for image in images:
-                self.assertTrue((support_kb.PACK / image).is_file(), image)
+        titles = " ".join(a["title"] for a in support_kb.source()["articles"])
+        self.assertNotIn("больше не открывается", titles)
+        self.assertNotIn("Сообщество", [c["title"] for c in support_kb.source()["categories"]])
+        self.assertNotIn("Игры", [c["title"] for c in support_kb.source()["categories"]])
+        notes = next(a for a in support_kb.source()["articles"] if a["id"] == "social-notes")
+        self.assertEqual(notes["category"], "account")
         invite = next(a for a in support_kb.source()["articles"] if a["id"] == "account-ref")
         self.assertEqual(invite["steps"][0]["image"], "images/cab-ref.png")
         self.assertTrue((support_kb.PACK / "images/cab-ref.png").is_file())
@@ -170,7 +169,9 @@ class ArchiveTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(support_http.router)
         client = TestClient(app)
-        support_http._account_owner = lambda auth: {"Bearer alice": "acc_alice", "Bearer bob": "acc_bob"}.get(auth, "")
+        async def owner(auth, *, socket=False):
+            return {"Bearer alice": "acc_alice", "Bearer bob": "acc_bob"}.get(auth, "")
+        support_http._account_owner = owner
         alice = client.post("/api/support/v2/account-case", headers={"Authorization": "Bearer alice"}).json()
         again = client.post("/api/support/v2/account-case", headers={"Authorization": "Bearer alice"}).json()
         self.assertEqual(alice["case_id"], again["case_id"])
@@ -321,7 +322,9 @@ class ArchiveTest(unittest.TestCase):
             return pool
 
         support_http._pg_pool = pool_fn
-        support_http._account_owner = lambda auth: "acc_one" if auth == "Bearer one" else ""
+        async def owner(auth, *, socket=False):
+            return "acc_one" if auth == "Bearer one" else ""
+        support_http._account_owner = owner
         app = FastAPI()
         app.include_router(support_http.router)
         client = TestClient(app)
@@ -384,7 +387,7 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("support_case_v2", text)
 
     def test_block_keeps_live_chat_and_hooks(self):
-        block = open("tilda/04-podderzhka.html", encoding="utf-8").read()
+        block = open("pages/04-podderzhka.html", encoding="utf-8").read()
         self.assertIn("nyhelpKbIntercept", block)
         self.assertIn("CLIENT_CLOSED_DIALOG", block)
         self.assertIn("SYSTEM_ACK:", block)
@@ -412,7 +415,7 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("new WebSocket", script)
 
     def test_v2_block_uses_account_socket(self):
-        with open("tilda/05-centr-podderzhki.html", encoding="utf-8") as handle:
+        with open("pages/05-centr-podderzhki.html", encoding="utf-8") as handle:
             block = handle.read()
         self.assertIn('id="nyhelp-v2"', block)
         self.assertIn("/api/support/operator-identity", block)

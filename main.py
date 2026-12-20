@@ -17,7 +17,7 @@ import re as _re
 import requests
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse, FileResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse, FileResponse, RedirectResponse
 from requests.auth import HTTPBasicAuth
 from google import genai
 from dotenv import load_dotenv
@@ -69,8 +69,8 @@ _session_cleanup_task = None
 _session_socket_task = None
 _active_session_sockets = set()
 
-# Через запятую, например "https://babayagaland.ru". По умолчанию разрешены все.
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+# Через запятую. По умолчанию разрешены сайт и его вариант с www.
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "https://babayagaland.ru,https://www.babayagaland.ru").split(",") if o.strip()]
 
 MAX_FILE_MB = 15
 MAX_HISTORY = 30
@@ -1101,35 +1101,23 @@ def _private_url(key: str, email: str, download_name: str = None) -> str:
 
 
 async def _private_media_open(key: str, email: str) -> bool:
-    """works/ — владелец или уже опубликованный пост. chat/ — видимый зал, участник лички или свой ещё не отправленный файл."""
+    """works/ — только владелец. chat/ — только свой загруженный файл."""
     if not db_ready():
         return False
     email = norm_email(email)
     async with db_pool.acquire() as con:
         if key.startswith("works/"):
             row = await con.fetchrow(
-                "SELECT "
-                "EXISTS(SELECT 1 FROM works w JOIN forum_posts p ON p.work_id = w.id AND NOT p.hidden WHERE w.skey=$1) AS published, "
-                "EXISTS(SELECT 1 FROM works w WHERE w.skey=$1 AND w.email=$2 AND w.expires_at > now()) AS own",
+                "SELECT EXISTS(SELECT 1 FROM works w WHERE w.skey=$1 AND w.email=$2 AND w.expires_at > now()) AS own",
                 key, email)
-            return bool(row and (row["published"] or (email and row["own"])))
+            return bool(row and email and row["own"])
         if key.startswith("chat/"):
             if not email:
                 return False
             row = await con.fetchrow(
-                "SELECT "
-                "EXISTS(SELECT 1 FROM hall_messages WHERE file_key=$1 AND NOT hidden) AS visible, "
-                "EXISTS(SELECT 1 FROM hall_messages WHERE file_key=$1 AND hidden) AS hidden, "
-                "EXISTS(SELECT 1 FROM dm_messages WHERE file_key=$1 AND (a_email=$2 OR b_email=$2)) AS dm, "
-                "EXISTS(SELECT 1 FROM chat_uploads WHERE key=$1 AND email=$2) AS mine",
+                "SELECT EXISTS(SELECT 1 FROM chat_uploads WHERE key=$1 AND email=$2) AS mine",
                 key, email)
-            if not row:
-                return False
-            if row["visible"] or row["dm"]:
-                return True
-            if row["hidden"]:
-                return False
-            return bool(row["mine"])
+            return bool(row and row["mine"])
     return False
 
 
@@ -1206,53 +1194,13 @@ COVER_PRESETS = (
     ("sweets", "Сладости", True), ("garden", "Сад", True),
 )
 COVER_BY_ID = {i: (n, v) for i, n, v in COVER_PRESETS}
-# id, имя, только VIP, стикеры. Картинка лежит в heroes/{id}.jpg
-HEROES = (
-    ("yaga", "Яга", False, ("🌙", "🔮", "🧹", "🕷️")),
-    ("cat", "Кот", False, ("🐱", "🐾", "🐟", "💤")),
-    ("spark", "Искра", False, ("⚡", "💫", "🩵", "🔷")),
-    ("witch", "Буря", True, ("🧙", "🪄", "🧪", "🧿")),
-    ("drake", "Дракон", True, ("🐉", "🔥", "🦴", "🟥")),
-    ("fairy", "Фея", True, ("🧚", "🦋", "🌸", "💗")),
-    ("fox", "Лиса", True, ("🦊", "🍂", "🍁", "🔥")),
-    ("orbit", "Космос", True, ("🪐", "🚀", "🌌", "👽")),
-    ("muse", "Муза", True, ("🎤", "🎸", "🎻", "🎶")),
-    ("tide", "Море", True, ("🌊", "🐬", "🐚", "💠")),
-    ("pirate", "Пират", True, ("🏴‍☠️", "⚓", "🗺️", "🦜")),
-    ("ghost", "Призрак", True, ("👻", "🎃", "🦇", "🕯️")),
-    ("grove", "Лес", True, ("🌻", "🌼", "🐝", "🍃")),
-    ("rose", "Роза", True, ("🌹", "💐", "🥀", "💋")),
-    ("neonx", "Неон", True, ("🪩", "🎧", "💜", "🟣")),
-    ("queen", "Корона", True, ("👑", "🦁", "🏆", "💍")),
-)
-HERO_BY_ID = {h[0]: h for h in HEROES}
-FREE_HERO_STICK = {e for row in HEROES if not row[2] for e in row[3]}
-VIP_HERO_STICK = {e for row in HEROES if row[2] for e in row[3]} - FREE_HERO_STICK
-
-
-def _sticker_ok(text: str, vip: bool) -> bool:
-    plain = text.replace("\ufe0f", "")
-    pool = set(HALL_STICKERS) | FREE_HERO_STICK
-    if vip:
-        pool |= VIP_HERO_STICK
-    plains = {s.replace("\ufe0f", "") for s in pool}
-    return text in pool or plain in plains
-
-
-def _heroes_public():
-    return [{"id": i, "name": n, "vip": v, "cover": "hero-" + i, "art": True, "stickers": list(st)} for i, n, v, st in HEROES]
-
-
 def _cover_view(key: str, vip: bool = True):
     """Своя картинка или готовый стиль. VIP-стиль без подписки снаружи не показываем, ключ в базе остаётся."""
     key = key or ""
     if key.startswith("preset:"):
         pid = key.split(":", 1)[1]
         if pid.startswith("hero-"):
-            hero = HERO_BY_ID.get(pid[5:])
-            if not hero or (hero[2] and not vip):
-                return "", ""
-            return "", pid
+            return "", ""
         item = COVER_BY_ID.get(pid)
         if not item or (item[1] and not vip):
             return "", ""
@@ -1373,8 +1321,7 @@ async def works_list(email: str, request: Request):
         return {"ok": True, "works": [], "days": WORKS_DAYS}
     async with db_pool.acquire() as con:
         rows = await con.fetch("SELECT id, kind, title, source, url, (data IS NOT NULL) AS own, mime, created_at, expires_at, skey, extended, "
-                               "origin, template_id, prompt, model_key, "
-                               "(SELECT id FROM forum_posts fp WHERE fp.work_id = works.id AND NOT fp.hidden) AS forum_id "
+                               "origin, template_id, prompt, model_key "
                                "FROM works WHERE email=$1 AND expires_at > now() ORDER BY created_at DESC LIMIT 300", email)
     now = time.time()
     out = []
@@ -1390,7 +1337,6 @@ async def works_list(email: str, request: Request):
         item["can_share_prompt"] = origin == "prompt" and bool(r["prompt"])
         item["model_key"] = r["model_key"] or ""
         item["model_name"] = _forum_model_name(r["model_key"] or "") or ((r["source"] or "").strip() if origin == "prompt" else "")
-        item["forum_id"] = r["forum_id"]
         if r["skey"] and s3():
             try:
                 ext = r["skey"].rsplit(".", 1)[-1]
@@ -2325,18 +2271,45 @@ async def privacy_page():
                     headers={"Cache-Control": "public, max-age=3600", "X-Robots-Tag": "index"})
 
 
+SITE_PAGES = {
+    "/chat": "01-chat-ii.html",
+    "/podderzhka": "04-podderzhka.html",
+    "/centr-podderzhki": "05-centr-podderzhki.html",
+}
+
+
+def _site_page(path: str):
+    name = SITE_PAGES.get(path)
+    file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", name or "")
+    if not name or not os.path.exists(file_path):
+        return JSONResponse({"ok": False, "error": "Страница не найдена"}, status_code=404)
+    with open(file_path, encoding="utf-8") as f:
+        html = f.read()
+    if path == "/chat":
+        html = ("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">"
+                "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>"
+                "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;700;900&display=swap\">"
+                "<title>НейроЯга</title></head>"
+                "<body style=\"margin:0\">" + html + "</body></html>")
+    return Response(content=html, media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store"})
+
+
 @app.get("/chat")
 async def site_chat_page():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tilda", "01-chat-ii.html")
-    if not os.path.exists(path):
-        return JSONResponse({"ok": False, "error": "Чат не найден"}, status_code=404)
-    with open(path, encoding="utf-8") as f:
-        html = f.read()
-    page = ("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>НейроЯга</title></head>"
-            "<body style=\"margin:0\">" + html + "</body></html>")
-    return Response(content=page, media_type="text/html; charset=utf-8",
-                    headers={"Cache-Control": "no-store"})
+    return _site_page("/chat")
+
+
+@app.get("/podderzhka")
+async def site_support_page():
+    return _site_page("/podderzhka")
+
+
+@app.get("/centr-podderzhki")
+async def site_support_center_page():
+    return _site_page("/centr-podderzhki")
 
 
 @app.get("/admins")
@@ -3019,7 +2992,7 @@ def _bot_credit(payload: dict, key: str):
 
 @app.post("/api/cabinet/transfer-to-bot")
 async def cabinet_transfer_to_bot(request: Request):
-    """Кнопка в кабинете на Тильде. Вход по токену кабинета, секретный ключ из браузера не нужен."""
+    """Кнопка переноса в кабинете сайта. Вход по токену кабинета, секретный ключ из браузера не нужен."""
     try:
         data = await request.json()
     except Exception:
@@ -3591,7 +3564,7 @@ async def account_info(email: str, request: Request):
             "credits": neon_text.credit_view(u["credits"], u["sparks"]), "since": u["created_at"].strftime("%d.%m.%Y"),
             "avatar": _look_url(u["avatar_key"]), "cover": cover_url, "cover_style": cover_style,
             "covers": [{"id": i, "name": n, "vip": v} for i, n, v in COVER_PRESETS],
-            "heroes": _heroes_public(),
+            "heroes": [],
             "bought": bought, "payments": int(stats["n"]), "spent": neon_text.from_kopecks(max(0, spent)),
             "generations": max(0, gens),
             "categories": cats, "level": _level(bought, vip), "history": history,
@@ -7470,10 +7443,6 @@ async def download_file(url: str, name: str = "neyroyaga"):
                              media_type=headers.get("content-type", "application/octet-stream"), headers=out)
 
 
-# ==================== Форум ====================
-# Шаблон: промт шаблона не хранится и не отдаётся. Кнопка только ведёт в шаблоны.
-# Свой промт: на форуме виден только если автор сам включил «Показать промт».
-
 FORUM_CHAT_URL = os.getenv("FORUM_CHAT_URL", "https://babayagaland.ru/aiayaga").strip()
 FORUM_TEMPLATES_URL = os.getenv("FORUM_TEMPLATES_URL", "https://babayagaland.ru/aiayaga?tab=templates").strip()
 FORUM_PAGE = 8
@@ -7548,34 +7517,6 @@ async def _day_cap(con, email: str, normal: int, vip_cap: int) -> int:
     return vip_cap if await _is_vip(con, email) else normal
 
 
-async def _note(con, email: str, kind: str, from_nick: str, post_id, text: str):
-    if not email:
-        return
-    await con.execute(
-        "INSERT INTO forum_notes(email, kind, from_nick, post_id, text) VALUES($1,$2,$3,$4,$5)",
-        email, kind, (from_nick or "")[:40], post_id, (text or "")[:180])
-
-
-def _dm_pair(a: str, b: str):
-    a, b = sorted([norm_email(a), norm_email(b)])
-    return a, b
-
-
-async def _friend_state(con, me: str, other: str) -> str:
-    if not me or me == other:
-        return "none"
-    a, b = _dm_pair(me, other)
-    row = await con.fetchrow("SELECT status, from_email FROM forum_friends WHERE a_email=$1 AND b_email=$2", a, b)
-    if not row:
-        return "none"
-    if row["status"] == "accepted":
-        return "friend"
-    return "out" if row["from_email"] == me else "in"
-
-
-BLOCK_MSG = "Вы в чёрном списке ленты. Писать и публиковать нельзя."
-
-
 def _forum_model_name(key: str) -> str:
     if not key:
         return ""
@@ -7583,122 +7524,6 @@ def _forum_model_name(key: str) -> str:
         return MODEL_TITLES[key]
     m = VIDEO_MODELS.get(key)
     return m["name"] if m else ""
-
-
-def _forum_repeat(post) -> dict:
-    """Что делать по кнопке. Промт шаблона сюда не попадает никогда."""
-    from urllib.parse import quote
-    if post["origin"] == "template":
-        url = FORUM_TEMPLATES_URL
-        if post["template_id"]:
-            join = "&" if "?" in url else "?"
-            url = f"{url}{join}template={quote(str(post['template_id']), safe='')}"
-        return {"type": "templates", "label": "Сделать так же", "url": url}
-    if post["share_prompt"] and post["prompt_text"] and post["origin"] == "prompt":
-        key = post["model_key"] or ""
-        if not key and "work_model_key" in post.keys():
-            key = post["work_model_key"] or ""
-        name = _forum_model_name(key) or ((post["source"] or "").strip() if post["origin"] == "prompt" else "")
-        return {"type": "prompt", "label": "Повторить промт", "prompt": post["prompt_text"],
-                "model_key": key, "model_name": name, "url": FORUM_CHAT_URL}
-    return None
-
-
-def _forum_media(post, work) -> dict:
-    """Картинка поста. Копия в хранилище ленты не пропадает вместе с работой."""
-    kind = (work["kind"] if work else None) or post["kind"] or ""
-    mime = (work["mime"] if work else None) or ""
-    if (post["origin"] or "") == "text" or kind == "text":
-        return {"kind": "text", "mime": "", "url": None, "path": None, "expired": False}
-    if post["skey"] and s3():
-        try:
-            return {"kind": kind, "mime": mime, "url": _s3_url(post["skey"]), "path": None, "expired": False}
-        except Exception as e:
-            print(f"⚠️ Форум: ссылка на пост {post['id']}: {e}")
-    expired = work is None or work["expires_at"] is None or work["expires_at"].timestamp() <= time.time()
-    if expired or work is None:
-        return {"kind": kind, "mime": mime, "url": None, "path": None, "expired": True}
-    if work["skey"] and s3():
-        try:
-            return {"kind": kind, "mime": mime, "url": _s3_url(work["skey"]), "path": None, "expired": False}
-        except Exception as e:
-            print(f"⚠️ Форум: ссылка на работу {work['id']}: {e}")
-    if work["url"]:
-        return {"kind": kind, "mime": mime, "url": work["url"], "path": None, "expired": False}
-    if work["has_data"]:
-        return {"kind": kind, "mime": mime or "image/jpeg", "url": None, "path": f"/api/forum/media/{post['id']}", "expired": False}
-    return {"kind": kind, "mime": mime, "url": None, "path": None, "expired": True}
-
-
-async def _forum_cards(con, rows, viewer: str):
-    if not rows:
-        return []
-    ids = [r["id"] for r in rows]
-    liked = set()
-    followed = set()
-    comments = {}
-    if viewer:
-        marks = await con.fetch("SELECT post_id FROM forum_likes WHERE email=$1 AND post_id = ANY($2::bigint[])", viewer, ids)
-        liked = {m["post_id"] for m in marks}
-        frows = await con.fetch("SELECT author FROM forum_follows WHERE follower=$1", viewer)
-        followed = {f["author"] for f in frows}
-    crows = await con.fetch(
-        "SELECT c.id, c.post_id, c.parent_id, c.text, c.created_at, u.nick, pu.nick AS reply_to "
-        "FROM forum_comments c JOIN users u ON u.email = c.author_email "
-        "LEFT JOIN forum_comments pnt ON pnt.id = c.parent_id "
-        "LEFT JOIN users pu ON pu.email = pnt.author_email "
-        "WHERE c.post_id = ANY($1::bigint[]) AND NOT c.hidden AND NOT COALESCE(u.blocked, FALSE) "
-        "ORDER BY c.id DESC LIMIT 400", ids)
-    for c in crows:
-        comments.setdefault(c["post_id"], []).append({
-            "id": c["id"], "nick": c["nick"] or "", "text": c["text"],
-            "parent_id": c["parent_id"], "reply_to": c["reply_to"] or "",
-            "date": c["created_at"].strftime("%d.%m %H:%M"),
-        })
-    cards = []
-    for r in rows:
-        work = None
-        if r["work_expires"] is not None or r["work_kind"] is not None or r["work_url"] or r["work_skey"] or r["has_data"]:
-            work = {"id": r["work_id"], "kind": r["work_kind"], "url": r["work_url"], "skey": r["work_skey"],
-                    "mime": r["work_mime"], "expires_at": r["work_expires"], "has_data": r["has_data"]}
-            if r["work_expires"] is None and not r["has_data"] and not r["work_url"] and not r["work_skey"]:
-                work = None
-        cards.append({
-            "id": r["id"], "nick": r["nick"] or "", "caption": r["caption"] or "",
-            "title": (r["title"] or "") if (r["origin"] == "template" or (viewer and viewer == r["author_email"])) else "",
-            "source": r["source"] or "", "kind": r["kind"] or "",
-            "likes": int(r["likes"] or 0) + int(r["likes_boost"] or 0),
-            "views": int(r["views"] or 0) + int(r["views_boost"] or 0),
-            "author_likes": int(r["author_likes"] or 0),
-            "liked": r["id"] in liked, "followed": r["author_email"] in followed,
-            "mine": bool(viewer and viewer == r["author_email"]),
-            "ts": r["created_at"].isoformat(), "date": r["created_at"].strftime("%d.%m.%Y %H:%M"),
-            "media": _forum_media(r, work), "repeat": _forum_repeat(r),
-            "avatar": _look_url(r["avatar_key"]), "mark": r["mark"] or "", "vip": bool(r["vip"]),
-            "font": (r["font"] or "") if r["vip"] and (r["font"] or "") in FONT_OK else "",
-            "comments": list(reversed(comments.get(r["id"], [])[:40])),
-            "comment_n": len(comments.get(r["id"], [])),
-        })
-    return cards
-
-
-_FORUM_SELECT = """
-    SELECT p.id, p.work_id, p.author_email, p.caption, p.origin, p.template_id, p.share_prompt, p.prompt_text,
-           p.model_key, p.kind, p.title, p.source, p.hidden, p.skey, p.created_at, u.nick, u.avatar_key, u.mark, u.font,
-           EXISTS(SELECT 1 FROM vip_subs v WHERE v.email = u.email AND v.until > now()) AS vip,
-           (SELECT COUNT(*) FROM forum_likes l WHERE l.post_id = p.id) AS likes,
-           COALESCE(p.likes_boost, 0) AS likes_boost,
-           COALESCE(p.views_boost, 0) AS views_boost,
-           (SELECT COUNT(*) FROM forum_views v WHERE v.post_id = p.id) AS views,
-           (SELECT COUNT(*) FROM forum_likes l JOIN forum_posts p2 ON p2.id = l.post_id
-             WHERE p2.author_email = p.author_email AND NOT p2.hidden) AS author_likes,
-           w.kind AS work_kind, w.url AS work_url, w.skey AS work_skey, w.mime AS work_mime,
-           w.model_key AS work_model_key,
-           w.expires_at AS work_expires, (w.data IS NOT NULL) AS has_data
-    FROM forum_posts p
-    JOIN users u ON u.email = p.author_email
-    LEFT JOIN works w ON w.id = p.work_id
-"""
 
 
 LOOK_MAX = 6 * 1024 * 1024
@@ -7718,15 +7543,6 @@ def _decode_look(data: str):
         return raw
     raise ValueError("Нужна картинка JPG, PNG или WEBP")
 
-
-@app.get("/api/heroes/{hero_id}.jpg")
-async def hero_art(hero_id: str):
-    if hero_id not in HERO_BY_ID or not _re.fullmatch(r"[a-z0-9]{2,16}", hero_id):
-        return JSONResponse({"ok": False, "error": "Нет такого персонажа"}, status_code=404)
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heroes", hero_id + ".jpg")
-    if not os.path.isfile(path):
-        return JSONResponse({"ok": False, "error": "Нет картинки"}, status_code=404)
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.post("/api/account/look")
@@ -7756,11 +7572,7 @@ async def account_look(request: Request):
             if kind != "cover":
                 return {"ok": False, "error": "Такой обложки нет"}
             if preset.startswith("hero-"):
-                hero = HERO_BY_ID.get(preset[5:])
-                if not hero:
-                    return {"ok": False, "error": "Такого персонажа нет"}
-                if hero[2] and not await _is_vip(con, email):
-                    return {"ok": False, "error": "Этот персонаж только для VIP"}
+                return {"ok": False, "error": "Такой обложки нет"}
             elif preset not in COVER_BY_ID:
                 return {"ok": False, "error": "Такой обложки нет"}
             elif COVER_BY_ID[preset][1] and not await _is_vip(con, email):
@@ -7854,1622 +7666,6 @@ async def account_font(request: Request):
         await con.execute("UPDATE users SET font=$2 WHERE email=$1", email, font)
     return {"ok": True, "font": font}
 
-
-def _race_bounds():
-    """Календарная неделя: понедельник 00:00 — следующий понедельник, Москва."""
-    now = _dt.datetime.now(_CHAT_TZ)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - _dt.timedelta(days=now.weekday())
-    return start, start + _dt.timedelta(days=7)
-
-
-def _race_points(alias: str = "u") -> str:
-    """Лайки этой недели плюс накрутка, поставленная на этой неделе. Скрытые посты не считаются."""
-    return (
-        "GREATEST(0, COALESCE((SELECT COUNT(*) FROM forum_likes l JOIN forum_posts p ON p.id=l.post_id "
-        f"WHERE p.author_email={alias}.email AND NOT p.hidden AND l.created_at >= $1 AND l.created_at < $2), 0)"
-        " + COALESCE((SELECT SUM(b.amount) FROM race_boosts b JOIN forum_posts p ON p.id=b.post_id "
-        f"WHERE p.author_email={alias}.email AND NOT p.hidden AND b.created_at >= $1 AND b.created_at < $2), 0))"
-    )
-
-
-async def _race_sync_boosts(con):
-    """Один раз переносит уже стоящую накрутку в текущую неделю. Повторно не делает, чтобы в понедельник она обнулилась."""
-    done = await con.fetchval("SELECT value FROM race_meta WHERE key='boost_backfill'")
-    if done:
-        return
-    await con.execute(
-        "INSERT INTO race_boosts(author_email, post_id, amount) "
-        "SELECT p.author_email, p.id, "
-        "p.likes_boost - COALESCE((SELECT SUM(b.amount) FROM race_boosts b WHERE b.post_id=p.id), 0) "
-        "FROM forum_posts p WHERE NOT p.hidden AND "
-        "p.likes_boost <> COALESCE((SELECT SUM(b.amount) FROM race_boosts b WHERE b.post_id=p.id), 0)")
-    await con.execute(
-        "INSERT INTO race_meta(key, value) VALUES('boost_backfill', '1') ON CONFLICT (key) DO NOTHING")
-
-
-@app.get("/api/forum")
-async def forum_feed(request: Request, before: int = 0, sort: str = "new", offset: int = 0):
-    if not db_ready():
-        return {"ok": True, "posts": []}
-    viewer = norm_email(request.query_params.get("email"))
-    if viewer and not await is_authorized(viewer, token_from_request(request)):
-        viewer = ""
-    try:
-        offset = max(0, min(int(offset or 0), 4000))
-    except (TypeError, ValueError):
-        offset = 0
-    take = FORUM_PAGE + 1
-    async with db_pool.acquire() as con:
-        if sort == "subs":
-            if not viewer:
-                return {"ok": True, "posts": [], "need_login": True, "more": False}
-            rows = await con.fetch(
-                _FORUM_SELECT + " WHERE NOT p.hidden AND NOT COALESCE(u.blocked, FALSE) "
-                "AND p.author_email IN (SELECT author FROM forum_follows WHERE follower=$1) "
-                "ORDER BY p.id DESC LIMIT $2 OFFSET $3", viewer, take, offset)
-        elif sort == "popular":
-            rows = await con.fetch(
-                _FORUM_SELECT + " WHERE NOT p.hidden AND NOT COALESCE(u.blocked, FALSE) AND NOT COALESCE(u.feed_pin, FALSE) ORDER BY "
-                "((SELECT COUNT(*) FROM forum_likes l WHERE l.post_id = p.id) + COALESCE(p.likes_boost,0)) DESC, p.id DESC LIMIT $1 OFFSET $2",
-                take, offset)
-        else:
-            rows = await con.fetch(
-                _FORUM_SELECT + " WHERE NOT p.hidden AND NOT COALESCE(u.blocked, FALSE) AND NOT COALESCE(u.feed_pin, FALSE) AND ($1::bigint = 0 OR p.id < $1) ORDER BY p.id DESC LIMIT $2",
-                int(before or 0), take)
-        more = len(rows) > FORUM_PAGE
-        rows = rows[:FORUM_PAGE]
-        posts = await _forum_cards(con, rows, viewer)
-        start, end = _race_bounds()
-        await _race_sync_boosts(con)
-        points = _race_points("u")
-        top = await con.fetch(
-            "SELECT u.nick, " + points + " AS likes FROM users u "
-            "WHERE u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE) AND NOT COALESCE(u.feed_pin, FALSE) "
-            "AND " + points + " > 0 ORDER BY likes DESC LIMIT 3", start, end)
-    medals = {r["nick"]: m for r, m in zip(top, ("🥇", "🥈", "🥉"))}
-    for c in posts:
-        c["badge"] = medals.get(c["nick"], "")
-    return {"ok": True, "posts": posts, "more": more}
-
-
-@app.get("/api/forum/top")
-async def forum_top(email: str = ""):
-    if not db_ready():
-        return {"ok": True, "authors": [], "prizes": [0, 0, 0], "week_ends": 0}
-    start, end = _race_bounds()
-    points = _race_points("u")
-    viewer = norm_email(email)
-    async with db_pool.acquire() as con:
-        await _race_sync_boosts(con)
-        pinned = await con.fetch(
-            "SELECT email, nick, avatar_key, mark, "
-            "COALESCE((SELECT COUNT(*) FROM forum_likes l JOIN forum_posts p ON p.id=l.post_id "
-            " WHERE p.author_email=users.email AND NOT p.hidden), 0) "
-            "+ COALESCE((SELECT SUM(COALESCE(likes_boost,0)) FROM forum_posts p "
-            " WHERE p.author_email=users.email AND NOT p.hidden), 0) AS likes, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip FROM users "
-            "WHERE feed_pin AND nick IS NOT NULL AND NOT COALESCE(blocked, FALSE) ORDER BY nick LIMIT 8")
-        rows = await con.fetch(
-            "SELECT u.nick, u.avatar_key, u.mark, u.email, " + points + " AS likes, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip "
-            "FROM users u WHERE u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE) AND NOT COALESCE(u.feed_pin, FALSE) "
-            "AND " + points + " > 0 ORDER BY likes DESC LIMIT 20", start, end)
-        prizes = await _race_prizes(con)
-        followed = set()
-        if viewer:
-            followed = {r["author"] for r in await con.fetch("SELECT author FROM forum_follows WHERE follower=$1", viewer)}
-    seen = set()
-    authors = []
-    for r in pinned:
-        seen.add(r["nick"])
-        authors.append({"nick": r["nick"], "likes": int(r["likes"] or 0), "avatar": _look_url(r["avatar_key"]),
-                        "mark": r["mark"] or "", "vip": bool(r["vip"]), "badge": "✦", "pin": True,
-                        "followed": r["email"] in followed})
-    for r in rows:
-        if r["nick"] in seen or sum(1 for a in authors if not a["pin"]) >= 20:
-            continue
-        seen.add(r["nick"])
-        place = sum(1 for a in authors if not a["pin"])
-        authors.append({"nick": r["nick"], "likes": int(r["likes"] or 0),
-                        "avatar": _look_url(r["avatar_key"]),
-                        "mark": r["mark"] or "", "vip": bool(r["vip"]), "badge": ("🥇", "🥈", "🥉")[place] if place < 3 else "", "pin": False})
-    return {"ok": True, "authors": authors, "prizes": prizes, "week_ends": int(end.timestamp())}
-
-
-async def _race_prizes(con) -> list:
-    rows = await con.fetch("SELECT place, credits FROM race_prizes WHERE place BETWEEN 1 AND 3")
-    got = {int(r["place"]): max(0, int(r["credits"] or 0)) for r in rows}
-    return [got.get(1, 0), got.get(2, 0), got.get(3, 0)]
-
-
-def _story_item(r, fresh: int) -> dict:
-    return {"nick": r["nick"], "avatar": _look_url(r["avatar_key"]), "mark": r["mark"] or "",
-            "vip": bool(r["vip"]), "n": int(r["n"] or 0), "fresh": int(fresh or 0) > 0, "pin": bool(r["feed_pin"])}
-
-
-@app.get("/api/forum/stories")
-async def forum_stories(request: Request):
-    if not db_ready():
-        return {"ok": True, "mine": None, "rows": []}
-    viewer = await _viewer(request)
-    async with db_pool.acquire() as con:
-        await con.execute("DELETE FROM forum_stories WHERE created_at < now() - interval '24 hours'")
-        rows = await con.fetch(
-            "SELECT u.email, u.nick, u.avatar_key, u.mark, u.feed_pin, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip, "
-            "COUNT(s.id) AS n, "
-            "COUNT(s.id) FILTER (WHERE $1 = '' OR ss.email IS NULL) AS fresh "
-            "FROM users u "
-            "LEFT JOIN forum_stories s ON s.author_email=u.email AND s.created_at > now() - interval '24 hours' "
-            "LEFT JOIN forum_story_seen ss ON ss.story_id=s.id AND ss.email=$1 "
-            "WHERE u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE) AND (u.feed_pin OR s.id IS NOT NULL) "
-            "GROUP BY u.email, u.nick, u.avatar_key, u.mark, u.feed_pin "
-            "ORDER BY (COUNT(s.id) FILTER (WHERE $1 = '' OR ss.email IS NULL) > 0) DESC, u.feed_pin DESC, "
-            "MAX(s.created_at) DESC NULLS LAST LIMIT 24", viewer or "")
-    mine, people = None, []
-    for r in rows:
-        item = _story_item(r, r["fresh"])
-        if viewer and r["email"] == viewer:
-            mine = item
-        elif item["n"]:
-            people.append(item)
-    return {"ok": True, "mine": mine, "rows": people}
-
-
-@app.get("/api/forum/stories/{nick}")
-async def forum_story_open(nick: str):
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    nick = str(nick or "").strip()[:20]
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow(
-            "SELECT email, nick, avatar_key, mark, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip "
-            "FROM users WHERE lower(nick)=lower($1) AND NOT COALESCE(blocked, FALSE)", nick)
-        if not user:
-            return {"ok": False, "error": "Профиль не найден"}
-        rows = await con.fetch(
-            "SELECT id, text, skey, created_at FROM forum_stories "
-            "WHERE author_email=$1 AND created_at > now() - interval '24 hours' ORDER BY id", user["email"])
-    return {"ok": True, "nick": user["nick"], "avatar": _look_url(user["avatar_key"]), "mark": user["mark"] or "",
-            "vip": bool(user["vip"]), "frames": [{
-                "id": r["id"], "text": r["text"] or "", "image": _look_url(r["skey"]),
-                "at": r["created_at"].strftime("%H:%M"),
-            } for r in rows]}
-
-
-@app.post("/api/forum/story")
-async def forum_story_add(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    text = str(data.get("text") or "").strip()[:300]
-    raw_img = str(data.get("data") or "").strip()
-    if not text and not raw_img:
-        return {"ok": False, "error": "Добавьте текст или фото"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        nick = await _ensure_nick(con, email)
-        if not nick:
-            return {"ok": False, "error": "Не удалось выдать ник"}
-        cap = await _day_cap(con, email, 5, 20)
-        have = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_stories WHERE author_email=$1 AND created_at > now() - interval '24 hours'", email)
-        if int(have or 0) >= cap:
-            return {"ok": False, "error": f"В сутки не больше {cap} историй"}
-        jpg = None
-        if raw_img:
-            if not s3():
-                return {"ok": False, "error": "Фото сейчас недоступно, можно опубликовать текст"}
-            try:
-                jpg = await asyncio.to_thread(_fit_look, _decode_look(raw_img), "story")
-            except ValueError as e:
-                return {"ok": False, "error": str(e)}
-            except Exception:
-                return {"ok": False, "error": "Не удалось прочитать картинку"}
-        sid = await con.fetchval(
-            "INSERT INTO forum_stories(author_email, text) VALUES($1,$2) RETURNING id", email, text)
-        if jpg:
-            key = f"stories/{sid}.jpg"
-            try:
-                await asyncio.to_thread(_s3_put_bytes, jpg, key, "image/jpeg")
-            except Exception as e:
-                await con.execute("DELETE FROM forum_stories WHERE id=$1", sid)
-                print(f"⚠️ История: не сохранил фото {email}: {e}")
-                return {"ok": False, "error": "Не удалось сохранить фото"}
-            await con.execute("UPDATE forum_stories SET skey=$2 WHERE id=$1", sid, key)
-    return {"ok": True, "id": sid}
-
-
-@app.post("/api/forum/story/seen")
-async def forum_story_seen(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return {"ok": False}
-    try:
-        sid = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        return {"ok": False}
-    if db_ready() and sid:
-        async with db_pool.acquire() as con:
-            await con.execute(
-                "INSERT INTO forum_story_seen(story_id, email) VALUES($1,$2) ON CONFLICT DO NOTHING", sid, email)
-    return {"ok": True}
-
-
-@app.get("/api/forum/album/{nick}")
-async def forum_album(nick: str, request: Request):
-    if not db_ready():
-        return {"ok": True, "photos": []}
-    nick = str(nick or "").strip()[:20]
-    viewer = await _viewer(request)
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow(
-            "SELECT email, EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip "
-            "FROM users WHERE lower(nick)=lower($1) AND NOT COALESCE(blocked, FALSE)", nick)
-        if not user:
-            return {"ok": False, "error": "Профиль не найден"}
-        rows = await con.fetch(
-            "SELECT id, skey FROM profile_photos WHERE email=$1 ORDER BY id DESC LIMIT 40", user["email"])
-    cap = 40 if user["vip"] else 12
-    return {"ok": True, "mine": viewer == user["email"], "vip": bool(user["vip"]), "cap": cap,
-            "photos": [{"id": r["id"], "url": _look_url(r["skey"])} for r in rows]}
-
-
-@app.post("/api/forum/album")
-async def forum_album_add(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    if not s3():
-        return {"ok": False, "error": "Хранилище фото сейчас недоступно"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        cap = await _day_cap(con, email, 12, 40)
-        have = await con.fetchval("SELECT COUNT(*) FROM profile_photos WHERE email=$1", email)
-        if int(have or 0) >= cap:
-            return {"ok": False, "error": f"В альбоме не больше {cap} фото" + ("" if cap == 40 else ". У VIP — 40")}
-        try:
-            jpg = await asyncio.to_thread(_fit_look, _decode_look(data.get("data")), "album")
-        except ValueError as e:
-            return {"ok": False, "error": str(e)}
-        except Exception:
-            return {"ok": False, "error": "Не удалось прочитать картинку"}
-        pid = await con.fetchval("INSERT INTO profile_photos(email, skey) VALUES($1,'') RETURNING id", email)
-        key = f"albums/{pid}.jpg"
-        try:
-            await asyncio.to_thread(_s3_put_bytes, jpg, key, "image/jpeg")
-        except Exception as e:
-            await con.execute("DELETE FROM profile_photos WHERE id=$1", pid)
-            print(f"⚠️ Альбом: не сохранил фото {email}: {e}")
-            return {"ok": False, "error": "Не удалось сохранить фото"}
-        await con.execute("UPDATE profile_photos SET skey=$2 WHERE id=$1", pid, key)
-    return {"ok": True, "id": pid}
-
-
-@app.post("/api/forum/album/delete")
-async def forum_album_delete(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    try:
-        pid = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    if not db_ready() or not pid:
-        return {"ok": False, "error": "Фото не найдено"}
-    async with db_pool.acquire() as con:
-        key = await con.fetchval("DELETE FROM profile_photos WHERE id=$1 AND email=$2 RETURNING skey", pid, email)
-    if not key:
-        return {"ok": False, "error": "Фото не найдено"}
-    try:
-        await asyncio.to_thread(_s3_delete, [key])
-    except Exception:
-        pass
-    return {"ok": True}
-
-
-def _person(r) -> dict:
-    return {"nick": r["nick"], "avatar": _look_url(r["avatar_key"]), "mark": r["mark"] or "", "vip": bool(r["vip"])}
-
-
-_PERSON_SQL = (
-    "u.nick, u.avatar_key, u.mark, "
-    "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip"
-)
-
-
-async def _side_pack(con, email: str, kind: str, limit: int, q: str = ""):
-    like = "%" + q + "%" if q else ""
-    filt = " AND lower(u.nick) LIKE $2" if q else ""
-    if kind == "following":
-        total = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_follows f JOIN users u ON u.email=f.author "
-            "WHERE f.follower=$1 AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt,
-            *([email, like] if q else [email]))
-        rows = await con.fetch(
-            "SELECT " + _PERSON_SQL + " FROM forum_follows f JOIN users u ON u.email=f.author "
-            "WHERE f.follower=$1 AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt +
-            " ORDER BY f.created_at DESC LIMIT " + str(int(limit)),
-            *([email, like] if q else [email]))
-    elif kind == "friends":
-        total = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_friends f JOIN users u ON u.email = CASE WHEN f.a_email=$1 THEN f.b_email ELSE f.a_email END "
-            "WHERE (f.a_email=$1 OR f.b_email=$1) AND f.status='accepted' AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt,
-            *([email, like] if q else [email]))
-        rows = await con.fetch(
-            "SELECT " + _PERSON_SQL + " FROM forum_friends f JOIN users u ON u.email = CASE WHEN f.a_email=$1 THEN f.b_email ELSE f.a_email END "
-            "WHERE (f.a_email=$1 OR f.b_email=$1) AND f.status='accepted' AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt +
-            " ORDER BY u.nick LIMIT " + str(int(limit)),
-            *([email, like] if q else [email]))
-    else:
-        total = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_follows f JOIN users u ON u.email=f.follower "
-            "WHERE f.author=$1 AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt,
-            *([email, like] if q else [email]))
-        rows = await con.fetch(
-            "SELECT " + _PERSON_SQL + " FROM forum_follows f JOIN users u ON u.email=f.follower "
-            "WHERE f.author=$1 AND u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE)" + filt +
-            " ORDER BY f.created_at DESC LIMIT " + str(int(limit)),
-            *([email, like] if q else [email]))
-    return {"total": int(total or 0), "people": [_person(r) for r in rows]}
-
-
-@app.get("/api/forum/side/{nick}")
-async def forum_side(nick: str):
-    if not db_ready():
-        return {"ok": True, "followers": {"total": 0, "people": []}, "following": {"total": 0, "people": []}, "friends": {"total": 0, "people": []}}
-    nick = str(nick or "").strip()[:20]
-    async with db_pool.acquire() as con:
-        email = await con.fetchval(
-            "SELECT email FROM users WHERE lower(nick)=lower($1) AND NOT COALESCE(blocked, FALSE)", nick)
-        if not email:
-            return {"ok": False, "error": "Профиль не найден"}
-        followers = await _side_pack(con, email, "followers", 5)
-        following = await _side_pack(con, email, "following", 5)
-        friends = await _side_pack(con, email, "friends", 5)
-    return {"ok": True, "nick": nick, "followers": followers, "following": following, "friends": friends}
-
-
-@app.get("/api/forum/people/{nick}")
-async def forum_people(nick: str, request: Request):
-    if not db_ready():
-        return {"ok": True, "total": 0, "people": []}
-    nick = str(nick or "").strip()[:20]
-    kind = str(request.query_params.get("kind") or "followers")
-    if kind not in ("followers", "following", "friends"):
-        kind = "followers"
-    q = str(request.query_params.get("q") or "").strip().lower().replace("%", "").replace("_", "")[:20]
-    async with db_pool.acquire() as con:
-        email = await con.fetchval(
-            "SELECT email FROM users WHERE lower(nick)=lower($1) AND NOT COALESCE(blocked, FALSE)", nick)
-        if not email:
-            return {"ok": False, "error": "Профиль не найден"}
-        pack = await _side_pack(con, email, kind, 30, q)
-    pack["ok"] = True
-    pack["kind"] = kind
-    return pack
-
-
-HALL_STICKERS = set("🎉 🔥 ❤️ 😂 👍 👑 ✨ 🎁 💯 🚀 😭 😡 👏 🙏 💪 🌹 💎 ⭐ 🍀 🍕 ☕ 🐱 🐶 👻 🤖 💀 😎 🥰 🤩 💜 ⚡ 🏆 🎵 📷 🌈 🍓 💋 🤗 🤔 😴 👋 💃 🕺 🥳".split())
-
-try:
-    from zoneinfo import ZoneInfo
-    _CHAT_TZ = ZoneInfo("Europe/Moscow")
-except Exception:
-    _CHAT_TZ = _dt.timezone(_dt.timedelta(hours=3))
-
-_CHAT_EXT = {
-    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
-    "application/pdf": "pdf",
-    "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3",
-    "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac",
-    "audio/x-m4a": "m4a",
-}
-
-
-def _chat_when(dt, with_date: bool = False):
-    """Время отправки. at — Москва, если браузер не разберёт ts. ts — точный момент."""
-    if not dt:
-        return "", ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=_dt.timezone.utc)
-    local = dt.astimezone(_CHAT_TZ)
-    stamp = local.strftime("%d.%m %H:%M") if with_date else local.strftime("%H:%M")
-    return stamp, dt.astimezone(_dt.timezone.utc).isoformat()
-
-
-def _chat_bytes_ok(blob: bytes, mime: str) -> bool:
-    if mime == "image/jpeg":
-        return blob[:3] == b"\xff\xd8\xff"
-    if mime == "image/png":
-        return blob[:8] == b"\x89PNG\r\n\x1a\n"
-    if mime == "image/gif":
-        return blob[:6] in (b"GIF87a", b"GIF89a")
-    if mime == "image/webp":
-        return len(blob) > 12 and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"
-    if mime == "application/pdf":
-        return blob[:5] == b"%PDF-"
-    return mime.startswith("audio/")
-
-
-def _hall_person(r) -> dict:
-    return {"nick": r["nick"] or "", "mark": r["mark"] or "", "avatar": _look_url(r["avatar_key"]), "vip": bool(r["vip"])}
-
-
-def _hall_card(r, email: str, replies: int = 0) -> dict:
-    at, ts = _chat_when(r["created_at"], False)
-    kind = r["kind"] or "text"
-    key = r["file_key"] or ""
-    return {"id": r["id"], "text": r["text"], "kind": kind, "nick": r["nick"] or "",
-            "mark": r["mark"] or "", "avatar": _look_url(r["avatar_key"]), "vip": bool(r["vip"]),
-            "mine": r["email"] == email, "at": at, "ts": ts, "replies": int(replies or 0),
-            "file": _private_url(key, email) if key else "", "name": r["file_name"] or "",
-            "pinned": bool(r["pinned"])}
-
-
-def _dm_card(r, email: str) -> dict:
-    at, ts = _chat_when(r["created_at"], True)
-    kind = r["kind"] or "text"
-    key = r["file_key"] or ""
-    return {"id": r["id"], "mine": r["from_email"] == email, "text": r["text"] or "",
-            "kind": kind, "at": at, "ts": ts, "file": _private_url(key, email) if key else "",
-            "name": r["file_name"] or "", "pinned": bool(r["pinned"])}
-
-
-_HALL_MSG = (
-    "SELECT m.id, m.text, m.kind, m.created_at, m.email, m.reply_to, m.file_key, m.file_name, m.pinned, "
-    "u.nick, u.avatar_key, u.mark, "
-    "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip "
-    "FROM hall_messages m JOIN users u ON u.email=m.email "
-)
-
-
-@app.get("/api/hall")
-async def hall_list(request: Request):
-    email = norm_email(request.query_params.get("email"))
-    if not await is_authorized(email, token_from_request(request, {})):
-        return JSONResponse({"ok": False, "error": "Войдите, чтобы открыть общий чат"}, status_code=401)
-    if not db_ready():
-        return {"ok": True, "messages": []}
-    try:
-        before = int(request.query_params.get("before") or 0)
-        thread = int(request.query_params.get("thread") or 0)
-    except (TypeError, ValueError):
-        before, thread = 0, 0
-    async with db_pool.acquire() as con:
-        await con.execute(
-            "INSERT INTO hall_seen(email, seen_at) VALUES($1, now()) "
-            "ON CONFLICT (email) DO UPDATE SET seen_at=now()", email)
-        if thread:
-            parent = await con.fetchrow(_HALL_MSG + "WHERE m.id=$1 AND NOT m.hidden", thread)
-            if not parent:
-                return {"ok": False, "error": "Ветка не найдена"}
-            root_id = int(parent["reply_to"] or parent["id"])
-            if root_id != parent["id"]:
-                parent = await con.fetchrow(_HALL_MSG + "WHERE m.id=$1 AND NOT m.hidden", root_id)
-            if not parent:
-                return {"ok": False, "error": "Ветка не найдена"}
-            replies = await con.fetch(
-                _HALL_MSG + "WHERE m.reply_to=$1 AND NOT m.hidden ORDER BY m.id ASC LIMIT 80", root_id)
-            return {"ok": True, "root": _hall_card(parent, email),
-                    "messages": [_hall_card(r, email) for r in replies]}
-        rows = await con.fetch(
-            _HALL_MSG + "WHERE NOT m.hidden AND m.reply_to IS NULL AND ($1 = 0 OR m.id < $1) "
-            "ORDER BY m.id DESC LIMIT 40", before)
-        online = await con.fetch(
-            "SELECT u.nick, u.avatar_key, u.mark, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip "
-            "FROM hall_seen s JOIN users u ON u.email=s.email "
-            "WHERE s.seen_at > now() - interval '50 seconds' AND u.nick IS NOT NULL "
-            "ORDER BY s.seen_at DESC LIMIT 24")
-        members = await con.fetch(
-            "SELECT u.nick, u.avatar_key, u.mark, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=u.email AND v.until>now()) AS vip, "
-            "s.seen_at > now() - interval '50 seconds' AS on "
-            "FROM hall_seen s JOIN users u ON u.email=s.email "
-            "WHERE u.nick IS NOT NULL ORDER BY s.seen_at DESC LIMIT 40")
-        members_n = await con.fetchval("SELECT COUNT(*) FROM hall_seen s JOIN users u ON u.email=s.email WHERE u.nick IS NOT NULL")
-        ids = [r["id"] for r in rows]
-        counts = {}
-        if ids:
-            for c in await con.fetch(
-                "SELECT reply_to, COUNT(*) AS n FROM hall_messages "
-                "WHERE reply_to = ANY($1::bigint[]) AND NOT hidden GROUP BY reply_to", ids):
-                counts[c["reply_to"]] = int(c["n"] or 0)
-        pin_row = await con.fetchrow(
-            _HALL_MSG + "WHERE NOT m.hidden AND m.pinned AND m.reply_to IS NULL ORDER BY m.id DESC LIMIT 1")
-    rows = list(reversed(rows))
-    return {"ok": True, "members_n": int(members_n or 0),
-            "online": [_hall_person(r) for r in online],
-            "members": [dict(_hall_person(r), on=bool(r["on"])) for r in members],
-            "pin": _hall_card(pin_row, email) if pin_row else None,
-            "messages": [_hall_card(r, email, counts.get(r["id"], 0)) for r in rows]}
-
-
-@app.post("/api/hall")
-async def hall_post(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Войдите, чтобы писать в общий чат"}, status_code=401)
-    text = str(data.get("text") or "").replace("\x00", "").strip()[:400]
-    kind_in = str(data.get("kind") or "")
-    kind = kind_in if kind_in in ("sticker", "file", "voice") else "text"
-    file_key = None
-    file_name = None
-    if kind == "sticker":
-        if not _sticker_ok(text, True):
-            return {"ok": False, "error": "Такого стикера нет"}
-    elif kind in ("file", "voice"):
-        file_key = str(data.get("file_key") or "").strip()
-        if not _re.fullmatch(r"chat/[a-f0-9]{16,40}\.[a-z0-9]{2,5}", file_key):
-            return {"ok": False, "error": "Файл не найден"}
-        file_name = str(data.get("file_name") or ("Голосовое" if kind == "voice" else "Файл")).replace("\x00", "").strip()[:80]
-        if not text:
-            text = "Голосовое" if kind == "voice" else (file_name or "Файл")
-        text = text[:400]
-    elif not text:
-        return {"ok": False, "error": "Пустое сообщение"}
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        if kind == "sticker" and not _sticker_ok(text, await _is_vip(con, email)):
-            return {"ok": False, "error": "Этот стикер только для VIP"}
-        if await con.fetchval("SELECT 1 FROM hall_bans WHERE email=$1", email):
-            return {"ok": False, "error": "Вам закрыт общий чат"}
-        fast = await con.fetchval(
-            "SELECT COUNT(*) FROM hall_messages WHERE email=$1 AND created_at > now() - interval '8 seconds'", email)
-        if int(fast or 0) >= 2:
-            return {"ok": False, "error": "Подождите пару секунд"}
-        cap = await _day_cap(con, email, 80, 400)
-        day = await con.fetchval(
-            "SELECT COUNT(*) FROM hall_messages WHERE email=$1 AND created_at > now() - interval '1 day'", email)
-        if int(day or 0) >= cap:
-            return {"ok": False, "error": "Лимит сообщений в общем чате на сегодня"}
-        reply_to = None
-        try:
-            raw_reply = int(data.get("reply_to") or 0)
-        except (TypeError, ValueError):
-            raw_reply = 0
-        if raw_reply:
-            parent = await con.fetchrow("SELECT id, reply_to, hidden FROM hall_messages WHERE id=$1", raw_reply)
-            if not parent or parent["hidden"]:
-                return {"ok": False, "error": "Сообщение для ответа не найдено"}
-            reply_to = int(parent["reply_to"] or parent["id"])
-        mid = await con.fetchval(
-            "INSERT INTO hall_messages(email, text, kind, reply_to, file_key, file_name) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-            email, text, kind, reply_to, file_key, file_name)
-    return {"ok": True, "id": mid}
-
-
-@app.post("/api/chat/upload")
-async def chat_upload(request: Request):
-    """Картинка, pdf или голосовое в общий чат и личку. Ключ выдаёт только сервер."""
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Войдите заново"}, status_code=401)
-    if not db_ready() or not s3():
-        return {"ok": False, "error": "Хранилище недоступно"}
-    mime = str(data.get("mime") or "").split(";")[0].strip().lower()
-    if mime not in _CHAT_EXT:
-        return {"ok": False, "error": "Такой файл нельзя прикрепить"}
-    name = str(data.get("name") or "").replace("\x00", "").replace("\n", " ").strip()[:80]
-    raw_b64 = str(data.get("data") or "")
-    if "," in raw_b64 and raw_b64[:40].lower().startswith("data:"):
-        raw_b64 = raw_b64.split(",", 1)[1]
-    try:
-        blob = base64.b64decode(raw_b64, validate=False)
-    except Exception:
-        return {"ok": False, "error": "Файл не прочитался"}
-    voice = mime.startswith("audio/")
-    limit = 2 * 1024 * 1024 if voice else 4 * 1024 * 1024
-    if not blob or len(blob) > limit or not _chat_bytes_ok(blob, mime):
-        return {"ok": False, "error": "Голосовое до 2 МБ" if voice else "Файл до 4 МБ"}
-    key = "chat/" + uuid.uuid4().hex + "." + _CHAT_EXT[mime]
-    try:
-        await asyncio.to_thread(_s3_put_bytes, blob, key, mime)
-    except Exception:
-        return {"ok": False, "error": "Не удалось сохранить файл"}
-    if not name:
-        name = "Голосовое" if voice else "Файл"
-    try:
-        async with db_pool.acquire() as con:
-            await con.execute("INSERT INTO chat_uploads(key, email) VALUES($1,$2) ON CONFLICT (key) DO NOTHING", key, email)
-    except Exception:
-        try:
-            await asyncio.to_thread(_s3_delete, [key])
-        except Exception:
-            pass
-        return {"ok": False, "error": "Не удалось сохранить файл"}
-    return {"ok": True, "key": key, "url": _private_url(key, email), "name": name, "kind": "voice" if voice else "file"}
-
-
-@app.post("/api/hall/pin")
-async def hall_pin(request: Request):
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Войдите, чтобы закрепить сообщение"}, status_code=401)
-    if not db_ready() or not mid:
-        return {"ok": False, "error": "Сообщение не найдено"}
-    async with db_pool.acquire() as con:
-        if await con.fetchval("SELECT 1 FROM hall_bans WHERE email=$1", email):
-            return {"ok": False, "error": "Вам закрыт общий чат"}
-        row = await con.fetchrow(
-            "SELECT id, hidden, pinned, reply_to FROM hall_messages WHERE id=$1", mid)
-        if not row or row["hidden"] or row["reply_to"] is not None:
-            return {"ok": False, "error": "Это сообщение нельзя закрепить"}
-        if row["pinned"]:
-            await con.execute("UPDATE hall_messages SET pinned=FALSE WHERE id=$1", mid)
-            return {"ok": True, "pinned": False}
-        await con.execute("UPDATE hall_messages SET pinned=FALSE WHERE pinned")
-        await con.execute("UPDATE hall_messages SET pinned=TRUE WHERE id=$1", mid)
-    return {"ok": True, "pinned": True}
-
-
-@app.post("/api/hall/edit")
-async def hall_edit(request: Request):
-    """Автор редактирует своё текстовое сообщение в зале."""
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-        text = str(data.get("text") or "").replace("\x00", "").strip()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not mid or not text or len(text) > 1000 or not db_ready():
-        return {"ok": False, "error": "Сообщение от 1 до 1000 символов"}
-    async with db_pool.acquire() as con:
-        row = await con.fetchrow(
-            "UPDATE hall_messages SET text=$1 WHERE id=$2 AND email=$3 AND kind='text' RETURNING id",
-            text, mid, email)
-    if not row:
-        return {"ok": False, "error": "Можно изменить только своё текстовое сообщение"}
-    return {"ok": True}
-
-
-@app.post("/api/hall/delete")
-async def hall_delete(request: Request):
-    """Автор убирает своё сообщение из чата. Чужие строки не трогает."""
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready() or not mid:
-        return {"ok": False, "error": "Сообщение не найдено"}
-    async with db_pool.acquire() as con:
-        row = await con.fetchrow("SELECT email, hidden FROM hall_messages WHERE id=$1", mid)
-        if not row or row["hidden"] or row["email"] != email:
-            return {"ok": False, "error": "Можно удалить только своё сообщение"}
-        await con.execute("UPDATE hall_messages SET hidden=TRUE, pinned=FALSE WHERE id=$1", mid)
-    return {"ok": True}
-
-
-@app.get("/api/admin/hall")
-async def admin_hall(request: Request, q: str = "", visibility: str = "all", before: int = 0):
-    if not check_admin(request):
-        return _admin_denied()
-    if not db_ready():
-        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
-    q = q.strip().lower()[:80]
-    visibility = visibility if visibility in ("all", "visible", "hidden") else "all"
-    async with db_pool.acquire() as con:
-        rows = await con.fetch(
-            "SELECT m.id, m.text, m.hidden, m.created_at, m.email, u.nick, "
-            "EXISTS(SELECT 1 FROM hall_bans b WHERE b.email=m.email) AS banned "
-            "FROM hall_messages m JOIN users u ON u.email=m.email "
-            "WHERE ($1=\'\' OR position($1 in lower(COALESCE(u.nick,\'\'))) > 0 OR position($1 in lower(m.email)) > 0 OR position($1 in lower(m.text)) > 0) "
-            "AND ($2=\'all\' OR m.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR m.id<$3) ORDER BY m.id DESC LIMIT 81", q, visibility, before)
-        bans = await con.fetch(
-            "SELECT b.email, u.nick, b.created_at FROM hall_bans b LEFT JOIN users u ON u.email=b.email ORDER BY b.created_at DESC LIMIT 50")
-    return {"ok": True, "more": len(rows)>80, "messages": [{
-        "id": r["id"], "text": r["text"], "hidden": r["hidden"], "email": r["email"], "nick": r["nick"] or "",
-        "banned": bool(r["banned"]), "at": r["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for r in rows[:80]], "bans": [{
-        "email": b["email"], "nick": b["nick"] or "", "at": b["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for b in bans]}
-
-
-@app.post("/api/admin/hall/hide")
-async def admin_hall_hide(request: Request):
-    if not check_admin(request):
-        return _admin_denied()
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    if not db_ready() or not mid:
-        return {"ok": False, "error": "Сообщение не найдено"}
-    async with db_pool.acquire() as con:
-        changed = await con.fetchval("UPDATE hall_messages SET hidden=$2 WHERE id=$1 RETURNING id", mid, bool(data.get("hidden", True)))
-    return {"ok": True} if changed else {"ok": False, "error": "Сообщение не найдено"}
-
-
-@app.post("/api/admin/hall/purge")
-async def admin_hall_purge(request: Request):
-    """Стирает сообщение из базы, а не прячет его. hidden_only чистит уже скрытые строки."""
-    if not check_admin(request):
-        return _admin_denied()
-    try:
-        data = await request.json()
-    except Exception:
-        data = {}
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    async with db_pool.acquire() as con:
-        if data.get("hidden_only"):
-            gone = await con.fetchval("SELECT COUNT(*) FROM hall_messages WHERE hidden")
-            await con.execute("DELETE FROM hall_messages WHERE hidden")
-            return {"ok": True, "deleted": int(gone or 0)}
-        try:
-            mid = int(data.get("id") or 0)
-        except (TypeError, ValueError):
-            mid = 0
-        if not mid:
-            return {"ok": False, "error": "Сообщение не найдено"}
-        row = await con.fetchrow("SELECT id, reply_to FROM hall_messages WHERE id=$1", mid)
-        if not row:
-            return {"ok": False, "error": "Сообщение не найдено"}
-        if row["reply_to"] is None:
-            gone = await con.fetchval(
-                "WITH d AS (DELETE FROM hall_messages WHERE id=$1 OR reply_to=$1 RETURNING 1) SELECT COUNT(*) FROM d",
-                mid)
-        else:
-            gone = await con.fetchval(
-                "WITH d AS (DELETE FROM hall_messages WHERE id=$1 RETURNING 1) SELECT COUNT(*) FROM d", mid)
-    return {"ok": True, "deleted": int(gone or 0)}
-
-
-@app.post("/api/admin/hall/ban")
-async def admin_hall_ban(request: Request):
-    if not check_admin(request):
-        return _admin_denied()
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not email or not db_ready():
-        return {"ok": False, "error": "Пользователь не найден"}
-    async with db_pool.acquire() as con:
-        if data.get("banned"):
-            await con.execute(
-                "INSERT INTO hall_bans(email) VALUES($1) ON CONFLICT (email) DO NOTHING", email)
-        else:
-            await con.execute("DELETE FROM hall_bans WHERE email=$1", email)
-    return {"ok": True, "banned": bool(data.get("banned"))}
-
-
-@app.get("/api/forum/mine/{email}")
-async def forum_mine(email: str, request: Request):
-    email = norm_email(email)
-    if not await is_authorized(email, token_from_request(request)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": True, "posts": []}
-    async with db_pool.acquire() as con:
-        rows = await con.fetch(_FORUM_SELECT + " WHERE p.author_email=$1 ORDER BY p.id DESC LIMIT 100", email)
-        posts = await _forum_cards(con, rows, email)
-    return {"ok": True, "posts": posts}
-
-
-async def _forum_keep(con, post_id: int, work_id: int):
-    """Копия файла в своё хранилище, чтобы лента не пропадала через 10 дней."""
-    if not s3():
-        return
-    work = await con.fetchrow("SELECT kind, url, skey, mime, data FROM works WHERE id=$1", work_id)
-    if not work:
-        return
-    ext = "mp4" if work["kind"] == "video" else "mp3" if work["kind"] == "audio" else "jpg"
-    key = f"forum/{post_id}.{ext}"
-    try:
-        if work["data"]:
-            await asyncio.to_thread(_s3_put_bytes, bytes(work["data"]), key, work["mime"] or "application/octet-stream")
-        elif work["skey"]:
-            src = work["skey"]
-
-            def _copy():
-                s3().copy_object(Bucket=S3_BUCKET, Key=key, CopySource={"Bucket": S3_BUCKET, "Key": src})
-
-            await asyncio.to_thread(_copy)
-        elif work["url"]:
-            await asyncio.to_thread(_s3_copy_from_url, work["url"], key, work["mime"] or "application/octet-stream")
-        else:
-            return
-        await con.execute("UPDATE forum_posts SET skey=$2 WHERE id=$1", post_id, key)
-    except Exception as e:
-        print(f"⚠️ Форум: не скопировал файл {work_id}: {e}")
-
-
-@app.post("/api/forum/publish")
-async def forum_publish(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        work_id = int(data.get("work_id") or 0)
-    except (TypeError, ValueError):
-        work_id = 0
-    caption = str(data.get("caption") or "").strip()[:150]
-    want_prompt = bool(data.get("share_prompt"))
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        nick = await _ensure_nick(con, email)
-        if not nick:
-            return {"ok": False, "error": "Не удалось выдать ник. Обновите страницу и попробуйте ещё раз"}
-        already = await con.fetchval("SELECT id FROM forum_posts WHERE work_id=$1", work_id)
-        if not already:
-            posted = await con.fetchval(
-                "SELECT COUNT(*) FROM forum_posts WHERE author_email=$1 AND created_at > now() - interval '1 day'", email)
-            cap = await _day_cap(con, email, 5, 20)
-            if int(posted or 0) >= cap:
-                return {"ok": False, "error": f"В сутки можно выложить не больше {cap} постов"}
-        work = await con.fetchrow(
-            "SELECT id, kind, title, source, origin, template_id, prompt, model_key FROM works "
-            "WHERE id=$1 AND email=$2 AND expires_at > now()", work_id, email)
-        if not work:
-            return {"ok": False, "error": "Работа не найдена или срок хранения истёк"}
-        origin = _work_origin(work)
-        share = False
-        prompt_text = None
-        template_id = None
-        model_key = None
-        if origin == "template":
-            template_id = (work["template_id"] or None)
-        elif origin == "prompt" and want_prompt and work["prompt"]:
-            share = True
-            prompt_text = work["prompt"]
-            model_key = work["model_key"]
-        elif want_prompt:
-            return {"ok": False, "error": "У этой работы нет сохранённого промта — её можно выложить только без промта"}
-        row = await con.fetchrow(
-            "INSERT INTO forum_posts(work_id, author_email, caption, origin, template_id, share_prompt, prompt_text, model_key, kind, title, source) "
-            "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) "
-            "ON CONFLICT (work_id) DO UPDATE SET caption=EXCLUDED.caption, origin=EXCLUDED.origin, template_id=EXCLUDED.template_id, "
-            "share_prompt=EXCLUDED.share_prompt, prompt_text=EXCLUDED.prompt_text, model_key=EXCLUDED.model_key, "
-            "kind=EXCLUDED.kind, title=EXCLUDED.title, source=EXCLUDED.source, hidden=FALSE "
-            "WHERE forum_posts.author_email=$2 RETURNING id",
-            work_id, email, caption, origin, template_id, share, prompt_text, model_key,
-            work["kind"], (work["title"] or "")[:160], (work["source"] or "")[:60])
-        if not row:
-            return {"ok": False, "error": "Эта работа уже на форуме"}
-        await _forum_keep(con, row["id"], work_id)
-    tg_notify(f"📣 Лента: {nick} выложил работу\n{caption or '—'}")
-    print(f"📣 Форум: {nick} выложил работу {work_id}, промт {'открыт' if share else 'скрыт'}")
-    return {"ok": True, "post_id": row["id"], "share_prompt": share, "origin": origin}
-
-
-@app.post("/api/forum/text")
-async def forum_text(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    text = str(data.get("text") or "").strip()
-    if len(text) < 1 or len(text) > 1000:
-        return {"ok": False, "error": "Текст поста — от 1 до 1000 символов"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        nick = await _ensure_nick(con, email)
-        if not nick:
-            return {"ok": False, "error": "Не удалось выдать ник. Обновите страницу и попробуйте ещё раз"}
-        posted = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_posts WHERE author_email=$1 AND created_at > now() - interval '1 day'", email)
-        cap = await _day_cap(con, email, 5, 20)
-        if int(posted or 0) >= cap:
-            return {"ok": False, "error": f"В сутки можно выложить не больше {cap} постов"}
-        post_id = await con.fetchval(
-            "INSERT INTO forum_posts(work_id, author_email, caption, origin, kind) VALUES(NULL,$1,$2,'text','text') RETURNING id",
-            email, text)
-    tg_notify(f"📣 Лента: {nick} написал пост\n{text[:180]}")
-    return {"ok": True, "post_id": post_id}
-
-
-@app.get("/api/forum/search")
-async def forum_search(request: Request):
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    raw = str(request.query_params.get("q") or "").strip()[:40]
-    q = raw.lower().replace("%", "").replace("_", "").strip()
-    if len(q) < 2:
-        return {"ok": True, "users": [], "posts": []}
-    viewer = await _viewer(request)
-    like = "%" + q + "%"
-    async with db_pool.acquire() as con:
-        users = await con.fetch(
-            "SELECT nick, avatar_key, EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip "
-            "FROM users WHERE nick IS NOT NULL AND NOT COALESCE(blocked, FALSE) "
-            "AND lower(nick) LIKE $1 ORDER BY nick LIMIT 12", like)
-        rows = await con.fetch(
-            _FORUM_SELECT + " WHERE NOT p.hidden AND NOT COALESCE(u.blocked, FALSE) "
-            "AND (lower(u.nick) LIKE $1 OR lower(p.caption) LIKE $1) ORDER BY p.id DESC LIMIT 20", like)
-        posts = await _forum_cards(con, rows, viewer)
-    return {"ok": True, "users": [{"nick": u["nick"], "avatar": _look_url(u["avatar_key"]), "vip": bool(u["vip"])} for u in users], "posts": posts}
-
-
-@app.post("/api/forum/hide")
-async def forum_hide(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        post_id = int(data.get("post_id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    async with db_pool.acquire() as con:
-        n = await con.execute("UPDATE forum_posts SET hidden=TRUE, prompt_text=NULL, share_prompt=FALSE WHERE id=$1 AND author_email=$2",
-                              post_id, email)
-    if n.endswith(" 0"):
-        return {"ok": False, "error": "Пост не найден"}
-    return {"ok": True}
-
-
-@app.post("/api/forum/like")
-async def forum_like(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        post_id = int(data.get("post_id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        if not await _ensure_nick(con, email):
-            return {"ok": False, "error": "Не удалось выдать ник. Обновите страницу и попробуйте ещё раз"}
-        post = await con.fetchrow("SELECT author_email, hidden FROM forum_posts WHERE id=$1", post_id)
-        if not post or post["hidden"]:
-            return {"ok": False, "error": "Пост не найден"}
-        if post["author_email"] == email:
-            return {"ok": False, "error": "Свою работу лайкнуть нельзя"}
-        inserted = await con.fetchval(
-            "INSERT INTO forum_likes(post_id, email) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING post_id", post_id, email)
-        liked = True
-        if not inserted:
-            await con.execute("DELETE FROM forum_likes WHERE post_id=$1 AND email=$2", post_id, email)
-            liked = False
-        if inserted:
-            nick = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-            await _note(con, post["author_email"], "like", nick or "", post_id, "лайк")
-        real = await con.fetchval("SELECT COUNT(*) FROM forum_likes WHERE post_id=$1", post_id)
-        boost = await con.fetchval("SELECT COALESCE(likes_boost,0) FROM forum_posts WHERE id=$1", post_id)
-    return {"ok": True, "liked": liked, "likes": int(real or 0) + int(boost or 0)}
-
-
-@app.post("/api/forum/report")
-async def forum_report(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        post_id = int(data.get("post_id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        post = await con.fetchrow("SELECT author_email, hidden FROM forum_posts WHERE id=$1", post_id)
-        if not post or post["hidden"]:
-            return {"ok": False, "error": "Пост не найден"}
-        if post["author_email"] == email:
-            return {"ok": False, "error": "На свою работу жаловаться не нужно"}
-        await con.execute(
-            "INSERT INTO forum_reports(post_id, email) VALUES($1,$2) ON CONFLICT DO NOTHING", post_id, email)
-        n = await con.fetchval("SELECT COUNT(*) FROM forum_reports WHERE post_id=$1", post_id)
-        if int(n or 0) >= 3:
-            await con.execute("UPDATE forum_posts SET hidden=TRUE WHERE id=$1", post_id)
-            tg_notify(f"⚠️ Лента: работу {post_id} скрыли, жалоб: {n}")
-    return {"ok": True, "reports": int(n or 0)}
-
-
-@app.post("/api/forum/comment")
-async def forum_comment(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        post_id = int(data.get("post_id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    text = str(data.get("text") or "").strip()
-    if len(text) < 1 or len(text) > 300:
-        return {"ok": False, "error": "Комментарий от 1 до 300 символов"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        if not await _require_nick(con, email):
-            return {"ok": False, "error": "Не удалось выдать ник"}
-        post = await con.fetchrow("SELECT id, hidden, author_email FROM forum_posts WHERE id=$1", post_id)
-        if not post or post["hidden"]:
-            return {"ok": False, "error": "Пост не найден"}
-        try:
-            parent_id = int(data.get("parent_id") or 0)
-        except (TypeError, ValueError):
-            parent_id = 0
-        reply_to = ""
-        parent_author = None
-        if parent_id:
-            parent = await con.fetchrow(
-                "SELECT c.id, c.post_id, c.parent_id, c.author_email, u.nick FROM forum_comments c "
-                "JOIN users u ON u.email=c.author_email WHERE c.id=$1 AND NOT c.hidden", parent_id)
-            if not parent or parent["post_id"] != post_id:
-                return {"ok": False, "error": "Комментарий для ответа не найден"}
-            reply_to = parent["nick"] or ""
-            parent_author = parent["author_email"]
-            if parent["parent_id"]:
-                parent_id = int(parent["parent_id"])
-        day = await con.fetchval(
-            "SELECT COUNT(*) FROM forum_comments WHERE author_email=$1 AND created_at > now() - interval '1 day'", email)
-        if not await _is_vip(con, email) and int(day or 0) >= 30:
-            return {"ok": False, "error": "Не больше 30 комментариев в сутки"}
-        nick = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-        cid = await con.fetchval(
-            "INSERT INTO forum_comments(post_id, author_email, text, parent_id) VALUES($1,$2,$3,$4) RETURNING id",
-            post_id, email, text, parent_id or None)
-        if post["author_email"] != email:
-            await _note(con, post["author_email"], "comment", nick or "", post_id, text)
-        if parent_author and parent_author not in (email, post["author_email"]):
-            await _note(con, parent_author, "reply", nick or "", post_id, text)
-    return {"ok": True, "comment": {"id": cid, "nick": nick or "", "text": text, "date": "сейчас",
-                                    "parent_id": parent_id or None, "reply_to": reply_to}}
-
-
-@app.post("/api/forum/donate")
-async def forum_donate(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    try:
-        post_id = int(data.get("post_id") or 0)
-        amount = int(data.get("amount") or 0)
-    except (TypeError, ValueError):
-        return {"ok": False, "error": "Укажите сумму в кредитах"}
-    if amount < DONATE_MIN or amount > DONATE_MAX:
-        return {"ok": False, "error": f"Донат от {DONATE_MIN} до {DONATE_MAX} кредитов"}
-    try:
-        async with db_pool.acquire() as con:
-            async with con.transaction():
-                if await _is_blocked(con, email):
-                    return {"ok": False, "error": BLOCK_MSG}
-                if not await _require_nick(con, email):
-                    return {"ok": False, "error": "Не удалось выдать ник. Обновите страницу и попробуйте ещё раз"}
-                post = await con.fetchrow("SELECT id, author_email, hidden FROM forum_posts WHERE id=$1 FOR UPDATE", post_id)
-                if not post or post["hidden"]:
-                    return {"ok": False, "error": "Пост не найден"}
-                author = post["author_email"]
-                if author == email:
-                    return {"ok": False, "error": "Себе донатить нельзя"}
-                recent = await con.fetchval(
-                    "SELECT COUNT(*) FROM forum_donations WHERE from_email=$1 AND created_at > now() - interval '1 day'", email)
-                if int(recent or 0) >= DONATE_DAY_LIMIT:
-                    return {"ok": False, "error": f"Не больше {DONATE_DAY_LIMIT} донатов в сутки"}
-                sender_nick = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-                author_nick = await con.fetchval("SELECT nick FROM users WHERE email=$1", author)
-                bal = await con.fetchval(
-                    "UPDATE users SET credits=credits-$2 WHERE email=$1 AND credits>=$2 RETURNING credits", email, amount)
-                if bal is None:
-                    cur = await con.fetchval("SELECT credits FROM users WHERE email=$1", email)
-                    return {"ok": False, "error": f"Недостаточно кредитов: нужно {amount}", "credits": int(cur or 0)}
-                to_bal = await con.fetchval(
-                    "UPDATE users SET credits=credits+$2 WHERE email=$1 RETURNING credits", author, amount)
-                if to_bal is None:
-                    raise RuntimeError("автор поста не найден")
-                note_out = f"Для {author_nick or 'автора'} на форуме"
-                note_in = f"От {sender_nick or 'участника'} на форуме"
-                await db_log(con, email, -amount, bal, "donate_out", note_out, "forum")
-                await db_log(con, author, amount, to_bal, "donate_in", note_in, "forum")
-                await con.execute(
-                    "INSERT INTO forum_donations(post_id, from_email, to_email, amount) VALUES($1,$2,$3,$4)",
-                    post_id, email, author, amount)
-                await _note(con, author, "donate", sender_nick or "", post_id, str(amount) + " кр.")
-    except RuntimeError:
-        return {"ok": False, "error": "Не удалось отправить донат, кредиты не списаны"}
-    print(f"🎁 Донат форума: {email} → {author} {amount} кр. (пост {post_id})")
-    return {"ok": True, "credits": bal, "amount": amount}
-
-
-@app.get("/api/forum/media/{post_id}")
-async def forum_media(post_id: int):
-    if not db_ready():
-        return JSONResponse({"ok": False}, status_code=404)
-    async with db_pool.acquire() as con:
-        r = await con.fetchrow(
-            "SELECT w.data, w.mime FROM forum_posts p JOIN works w ON w.id=p.work_id "
-            "WHERE p.id=$1 AND NOT p.hidden AND w.expires_at > now() AND w.data IS NOT NULL", int(post_id))
-    if not r:
-        return JSONResponse({"ok": False, "error": "Файл не найден"}, status_code=404)
-    return Response(content=bytes(r["data"]), media_type=r["mime"] or "image/jpeg",
-                    headers={"Cache-Control": "public, max-age=3600"})
-
-
-@app.get("/api/admin/forum")
-async def admin_forum(request: Request, q: str = "", visibility: str = "all", posts_before: int = 0, comments_before: int = 0):
-    if not check_admin(request):
-        return _admin_denied()
-    if not db_ready():
-        return JSONResponse({"ok": False, "error": "База недоступна"}, status_code=503)
-    q = str(q or "").strip().lower()[:80]
-    visibility = visibility if visibility in ("all", "visible", "hidden") else "all"
-    async with db_pool.acquire() as con:
-        rows = await con.fetch(
-            "SELECT p.id, p.caption, p.origin, p.share_prompt, p.hidden, p.created_at, p.author_email, u.nick, "
-            "COALESCE(u.blocked, FALSE) AS blocked, COALESCE(p.likes_boost,0) AS likes_boost, COALESCE(p.views_boost,0) AS views_boost, "
-            "(SELECT COUNT(*) FROM forum_likes l WHERE l.post_id=p.id) AS likes, "
-            "(SELECT COUNT(*) FROM forum_views v WHERE v.post_id=p.id) AS views, "
-            "(SELECT COUNT(*) FROM forum_comments c WHERE c.post_id=p.id AND NOT c.hidden) AS comments "
-            "FROM forum_posts p JOIN users u ON u.email=p.author_email "
-            "WHERE ($1 = '' OR lower(u.nick) LIKE '%' || $1 || '%' OR lower(p.caption) LIKE '%' || $1 || '%' "
-            "OR p.author_email LIKE '%' || $1 || '%') "
-            "AND ($2=\'all\' OR p.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR p.id<$3) "
-            "ORDER BY p.id DESC LIMIT 51", q, visibility, posts_before)
-        crows = await con.fetch(
-            "SELECT c.id, c.post_id, c.text, c.hidden, c.created_at, c.author_email, u.nick, "
-            "COALESCE(u.blocked, FALSE) AS blocked "
-            "FROM forum_comments c JOIN users u ON u.email=c.author_email "
-            "WHERE ($1 = '' OR lower(COALESCE(u.nick,'')) LIKE '%' || $1 || '%' OR c.author_email LIKE '%' || $1 || '%' "
-            "OR lower(c.text) LIKE '%' || $1 || '%') "
-            "AND ($2=\'all\' OR c.hidden=($2=\'hidden\')) AND ($3::bigint<=0 OR c.id<$3) "
-            "ORDER BY c.id DESC LIMIT 81", q, visibility, comments_before)
-        start, end = _race_bounds()
-        await _race_sync_boosts(con)
-        points = _race_points("u")
-        leaders = await con.fetch(
-            "SELECT u.nick, u.email, "
-            "COALESCE((SELECT COUNT(*) FROM forum_likes l JOIN forum_posts p ON p.id=l.post_id "
-            " WHERE p.author_email=u.email AND NOT p.hidden), 0) AS real_likes, "
-            "COALESCE((SELECT SUM(COALESCE(p.likes_boost,0)) FROM forum_posts p "
-            " WHERE p.author_email=u.email AND NOT p.hidden), 0) AS boost_likes, "
-            "COALESCE((SELECT COUNT(*) FROM forum_likes l JOIN forum_posts p ON p.id=l.post_id "
-            " WHERE p.author_email=u.email AND NOT p.hidden AND l.created_at >= $1 AND l.created_at < $2), 0) AS real_week, "
-            "COALESCE((SELECT SUM(b.amount) FROM race_boosts b JOIN forum_posts p ON p.id=b.post_id "
-            " WHERE p.author_email=u.email AND NOT p.hidden AND b.created_at >= $1 AND b.created_at < $2), 0) AS boost_week "
-            "FROM users u WHERE u.nick IS NOT NULL AND NOT COALESCE(u.blocked, FALSE) AND NOT COALESCE(u.feed_pin, FALSE) "
-            "AND " + points + " > 0 "
-            "ORDER BY " + points + " DESC LIMIT 20", start, end)
-        boosted = await con.fetch(
-            "SELECT p.id, u.nick, p.author_email, left(COALESCE(p.caption,''), 80) AS caption, "
-            "(SELECT COUNT(*) FROM forum_likes l WHERE l.post_id=p.id) AS real_likes, "
-            "COALESCE(p.likes_boost,0) AS likes_boost, COALESCE(p.views_boost,0) AS views_boost "
-            "FROM forum_posts p JOIN users u ON u.email=p.author_email "
-            "WHERE COALESCE(p.likes_boost,0) > 0 OR COALESCE(p.views_boost,0) > 0 "
-            "ORDER BY p.likes_boost DESC, p.id DESC LIMIT 40")
-        prizes = await _race_prizes(con)
-    return {"ok": True, "posts_more": len(rows)>50, "comments_more": len(crows)>80, "prizes": prizes, "week_ends": int(end.timestamp()), "posts": [{
-        "id": r["id"], "nick": r["nick"], "email": r["author_email"], "caption": r["caption"] or "",
-        "origin": r["origin"], "share_prompt": r["share_prompt"], "hidden": r["hidden"],
-        "likes": int(r["likes"] or 0), "likes_boost": int(r["likes_boost"] or 0),
-        "views": int(r["views"] or 0), "views_boost": int(r["views_boost"] or 0),
-        "comments": int(r["comments"] or 0), "blocked": bool(r["blocked"]),
-        "at": r["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for r in rows[:50]], "comments": [{
-        "id": c["id"], "post_id": c["post_id"], "nick": c["nick"] or "", "email": c["author_email"],
-        "text": c["text"], "hidden": c["hidden"], "blocked": bool(c["blocked"]),
-        "at": c["created_at"].strftime("%d.%m.%Y %H:%M"),
-    } for c in crows[:80]], "leaders": [{
-        "nick": x["nick"], "email": x["email"],
-        "real": int(x["real_likes"] or 0), "boost": int(x["boost_likes"] or 0),
-        "week_real": int(x["real_week"] or 0),
-        "week_boost": int(x["boost_week"] or 0),
-        "week": max(0, int(x["real_week"] or 0) + int(x["boost_week"] or 0)),
-        "shown": int(x["real_likes"] or 0) + int(x["boost_likes"] or 0),
-    } for x in leaders], "boosted": [{
-        "id": b["id"], "nick": b["nick"] or "", "email": b["author_email"], "caption": b["caption"] or "",
-        "real": int(b["real_likes"] or 0), "boost": int(b["likes_boost"] or 0), "views_boost": int(b["views_boost"] or 0),
-    } for b in boosted]}
-
-
-@app.post("/api/admin/forum/prizes")
-async def admin_forum_prizes(request: Request):
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    raw = data.get("prizes") if isinstance(data.get("prizes"), list) else [data.get("p1"), data.get("p2"), data.get("p3")]
-    prizes = []
-    for i in range(3):
-        try:
-            n = int(raw[i] if i < len(raw) else 0)
-        except (TypeError, ValueError):
-            n = 0
-        prizes.append(max(0, min(n, 1000000)))
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    async with db_pool.acquire() as con:
-        for place, credits in enumerate(prizes, start=1):
-            await con.execute(
-                "INSERT INTO race_prizes(place, credits) VALUES($1,$2) "
-                "ON CONFLICT (place) DO UPDATE SET credits=EXCLUDED.credits", place, credits)
-    return {"ok": True, "prizes": prizes}
-
-
-@app.post("/api/admin/forum/hide")
-async def admin_forum_hide(request: Request):
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    try:
-        post_id = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    hidden = bool(data.get("hidden", True))
-    async with db_pool.acquire() as con:
-        n = await con.execute("UPDATE forum_posts SET hidden=$2 WHERE id=$1", post_id, hidden)
-    if n.endswith(" 0"):
-        return {"ok": False, "error": "Пост не найден"}
-    return {"ok": True, "hidden": hidden}
-
-
-@app.post("/api/admin/forum/purge")
-async def admin_forum_purge(request: Request):
-    """Стереть пост из базы. hidden_only — все уже снятые с ленты."""
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    hidden_only = bool(data.get("hidden_only"))
-    try:
-        post_id = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        post_id = 0
-    if not hidden_only and not post_id:
-        return {"ok": False, "error": "Нечего удалять"}
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    async with db_pool.acquire() as con:
-        if hidden_only:
-            rows = await con.fetch("SELECT id, skey FROM forum_posts WHERE hidden")
-        else:
-            rows = await con.fetch("SELECT id, skey FROM forum_posts WHERE id=$1", post_id)
-        ids = [r["id"] for r in rows]
-        if not ids:
-            return {"ok": True, "deleted": 0}
-        await con.execute("DELETE FROM forum_reports WHERE post_id = ANY($1::bigint[])", ids)
-        await con.execute("DELETE FROM forum_donations WHERE post_id = ANY($1::bigint[])", ids)
-        await con.execute("DELETE FROM forum_views WHERE post_id = ANY($1::bigint[])", ids)
-        await con.execute("DELETE FROM forum_notes WHERE post_id = ANY($1::bigint[])", ids)
-        await con.execute("DELETE FROM race_boosts WHERE post_id = ANY($1::bigint[])", ids)
-        await con.execute("DELETE FROM forum_posts WHERE id = ANY($1::bigint[])", ids)
-    keys = [r["skey"] for r in rows if r["skey"]]
-    if keys:
-        try:
-            await asyncio.to_thread(_s3_delete, keys)
-        except Exception:
-            pass
-    return {"ok": True, "deleted": len(ids)}
-
-
-@app.post("/api/admin/forum/comment/purge")
-async def admin_comment_purge(request: Request):
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    hidden_only = bool(data.get("hidden_only"))
-    try:
-        cid = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        cid = 0
-    if not hidden_only and not cid:
-        return {"ok": False, "error": "Нечего удалять"}
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    async with db_pool.acquire() as con:
-        if hidden_only:
-            n = await con.execute("DELETE FROM forum_comments WHERE hidden")
-        else:
-            n = await con.execute("DELETE FROM forum_comments WHERE id=$1", cid)
-    deleted = int(n.split()[-1]) if n and n.split()[-1].isdigit() else 0
-    if not hidden_only and not deleted:
-        return {"ok": False, "error": "Комментарий не найден"}
-    return {"ok": True, "deleted": deleted}
-
-
-@app.post("/api/admin/forum/comment/hide")
-async def admin_comment_hide(request: Request):
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    try:
-        cid = int(data.get("id") or 0)
-    except (TypeError, ValueError):
-        cid = 0
-    hidden = bool(data.get("hidden", True))
-    async with db_pool.acquire() as con:
-        n = await con.execute("UPDATE forum_comments SET hidden=$2 WHERE id=$1", cid, hidden)
-    if n.endswith(" 0"):
-        return {"ok": False, "error": "Комментарий не найден"}
-    return {"ok": True, "hidden": hidden}
-
-
-@app.post("/api/admin/block")
-async def admin_block(request: Request):
-    data = await _admin_body(request)
-    if data is None:
-        return _admin_denied()
-    email = norm_email(data.get("email"))
-    blocked = bool(data.get("blocked", True))
-    if not email:
-        return {"ok": False, "error": "Нет почты"}
-    async with db_pool.acquire() as con:
-        done = await con.fetchval("UPDATE users SET blocked=$2 WHERE email=$1 RETURNING email", email, blocked)
-        if not done:
-            return {"ok": False, "error": "Клиент не найден"}
-        if blocked:
-            await con.execute("UPDATE forum_posts SET hidden=TRUE WHERE author_email=$1", email)
-            await con.execute("UPDATE forum_comments SET hidden=TRUE WHERE author_email=$1", email)
-    tg_notify(("🚫 ЧС: " if blocked else "✅ Из ЧС: ") + email)
-    return {"ok": True, "blocked": blocked, "email": email}
-
-
-async def _viewer(request: Request):
-    email = norm_email(request.query_params.get("email"))
-    if email and await is_authorized(email, token_from_request(request)):
-        return email
-    return ""
-
-
-@app.get("/api/forum/profile/{nick}")
-async def forum_profile(nick: str, request: Request):
-    if not db_ready():
-        return {"ok": False, "error": "База недоступна"}
-    nick = str(nick or "").strip()[:20]
-    viewer = await _viewer(request)
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow(
-            "SELECT email, nick, avatar_key, cover_key, mark, font, feed_pin, "
-            "EXISTS(SELECT 1 FROM vip_subs v WHERE v.email=users.email AND v.until>now()) AS vip "
-            "FROM users WHERE lower(nick)=lower($1) AND NOT COALESCE(blocked, FALSE)", nick)
-        if not user:
-            return {"ok": False, "error": "Профиль не найден"}
-        followers = await con.fetchval("SELECT COUNT(*) FROM forum_follows WHERE author=$1", user["email"])
-        following = await con.fetchval("SELECT COUNT(*) FROM forum_follows WHERE follower=$1", user["email"])
-        likes = await con.fetchval(
-            "SELECT COALESCE(SUM((SELECT COUNT(*) FROM forum_likes l WHERE l.post_id=p.id) + COALESCE(p.likes_boost,0)),0) "
-            "FROM forum_posts p WHERE p.author_email=$1 AND NOT p.hidden", user["email"])
-        followed = False
-        friend = "none"
-        if viewer and viewer != user["email"]:
-            followed = bool(await con.fetchval(
-                "SELECT 1 FROM forum_follows WHERE follower=$1 AND author=$2", viewer, user["email"]))
-            friend = await _friend_state(con, viewer, user["email"])
-        elif viewer:
-            followed = False
-        rows = await con.fetch(
-            _FORUM_SELECT + " WHERE NOT p.hidden AND p.author_email=$1 ORDER BY p.id DESC LIMIT 24", user["email"])
-        posts = await _forum_cards(con, rows, viewer)
-    cover_url, cover_style = _cover_view(user["cover_key"], bool(user["vip"]))
-    return {"ok": True, "nick": user["nick"], "followers": int(followers or 0), "following": int(following or 0),
-            "likes": int(likes or 0), "followed": followed, "friend": friend, "mine": viewer == user["email"],
-            "avatar": _look_url(user["avatar_key"]), "cover": cover_url, "cover_style": cover_style, "mark": user["mark"] or "",
-            "vip": bool(user["vip"]), "pin": bool(user["feed_pin"]), "font": (user["font"] or "") if user["vip"] and (user["font"] or "") in FONT_OK else "", "posts": posts}
-
-
-@app.get("/api/forum/friends/{email}")
-async def forum_friends(email: str, request: Request):
-    email = norm_email(email)
-    if not await is_authorized(email, token_from_request(request)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": True, "friends": [], "incoming": [], "outgoing": []}
-    async with db_pool.acquire() as con:
-        rows = await con.fetch(
-            "SELECT CASE WHEN a_email=$1 THEN b_email ELSE a_email END AS other, status, from_email "
-            "FROM forum_friends WHERE a_email=$1 OR b_email=$1", email)
-        emails = [r["other"] for r in rows]
-        nicks = {}
-        if emails:
-            for u in await con.fetch("SELECT email, nick FROM users WHERE email = ANY($1::text[]) AND NOT COALESCE(blocked, FALSE)", emails):
-                nicks[u["email"]] = u["nick"] or ""
-    friends, incoming, outgoing = [], [], []
-    for r in rows:
-        nick = nicks.get(r["other"]) or ""
-        if not nick:
-            continue
-        item = {"nick": nick}
-        if r["status"] == "accepted":
-            friends.append(item)
-        elif r["from_email"] == email:
-            outgoing.append(item)
-        else:
-            incoming.append(item)
-    return {"ok": True, "friends": friends, "incoming": incoming, "outgoing": outgoing}
-
-
-@app.post("/api/forum/friend")
-async def forum_friend(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    action = str(data.get("action") or "ask")
-    if action not in ("ask", "cancel", "accept", "decline", "remove"):
-        return {"ok": False, "error": "Неизвестное действие"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        user = await con.fetchrow("SELECT email, nick, blocked FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user or user["blocked"]:
-            return {"ok": False, "error": "Профиль не найден"}
-        if user["email"] == email:
-            return {"ok": False, "error": "Себе заявку отправить нельзя"}
-        a, b = _dm_pair(email, user["email"])
-        row = await con.fetchrow("SELECT status, from_email FROM forum_friends WHERE a_email=$1 AND b_email=$2", a, b)
-        state = "none"
-        if row:
-            state = "friend" if row["status"] == "accepted" else ("out" if row["from_email"] == email else "in")
-        me = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-        if action == "ask":
-            if state == "friend":
-                return {"ok": True, "friend": "friend"}
-            if state == "out":
-                return {"ok": True, "friend": "out"}
-            if state == "in":
-                action = "accept"
-            else:
-                await con.execute(
-                    "INSERT INTO forum_friends(a_email, b_email, status, from_email) VALUES($1,$2,'pending',$3)",
-                    a, b, email)
-                await _note(con, user["email"], "friend", me or "", None, "заявка в друзья")
-                return {"ok": True, "friend": "out"}
-        if action == "cancel" and state == "out":
-            await con.execute("DELETE FROM forum_friends WHERE a_email=$1 AND b_email=$2", a, b)
-            return {"ok": True, "friend": "none"}
-        if action == "accept" and state == "in":
-            await con.execute("UPDATE forum_friends SET status='accepted' WHERE a_email=$1 AND b_email=$2", a, b)
-            await _note(con, user["email"], "friend", me or "", None, "заявка принята")
-            return {"ok": True, "friend": "friend"}
-        if action in ("decline", "remove") and state in ("in", "friend", "out"):
-            await con.execute("DELETE FROM forum_friends WHERE a_email=$1 AND b_email=$2", a, b)
-            return {"ok": True, "friend": "none"}
-        return {"ok": False, "error": "Эту заявку уже нельзя изменить"}
-
-
-@app.post("/api/forum/follow")
-async def forum_follow(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        user = await con.fetchrow("SELECT email, nick, blocked FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user or user["blocked"]:
-            return {"ok": False, "error": "Профиль не найден"}
-        if user["email"] == email:
-            return {"ok": False, "error": "На себя подписаться нельзя"}
-        existed = await con.fetchval("DELETE FROM forum_follows WHERE follower=$1 AND author=$2 RETURNING author", email, user["email"])
-        followed = False
-        if not existed:
-            await con.execute("INSERT INTO forum_follows(follower, author) VALUES($1,$2)", email, user["email"])
-            followed = True
-            me = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-            await _note(con, user["email"], "follow", me or "", None, "подписка")
-        followers = await con.fetchval("SELECT COUNT(*) FROM forum_follows WHERE author=$1", user["email"])
-    return {"ok": True, "followed": followed, "followers": int(followers or 0)}
-
-
-@app.post("/api/forum/view")
-async def forum_view(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": True}
-    if not db_ready():
-        return {"ok": True}
-    email = norm_email(data.get("email"))
-    if email and not await is_authorized(email, token_from_request(request, data)):
-        email = ""
-    key = email or ("g:" + str(data.get("vid") or "")[:48])
-    if len(key) < 4:
-        return {"ok": True}
-    ids = []
-    for raw in (data.get("ids") or [])[:30]:
-        try:
-            ids.append(int(raw))
-        except (TypeError, ValueError):
-            pass
-    if not ids:
-        return {"ok": True}
-    async with db_pool.acquire() as con:
-        await con.executemany(
-            "INSERT INTO forum_views(post_id, viewer) VALUES($1,$2) ON CONFLICT DO NOTHING",
-            [(i, key) for i in ids])
-    return {"ok": True}
-
-
 @app.get("/api/notify/{email}")
 async def notify_list(email: str, request: Request):
     email = norm_email(email)
@@ -9477,15 +7673,16 @@ async def notify_list(email: str, request: Request):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": True, "items": [], "unread": 0}
-    titles = {"like": "лайкнул пост", "comment": "написал комментарий", "reply": "ответил вам",
-              "follow": "подписался", "dm": "написал в личку", "friend": "заявка в друзья",
-              "donate": "отправил донат", "support": "ответ поддержки"}
+    titles = {"support": "ответ поддержки", "system": "системное событие"}
+    social = ("like", "comment", "reply", "follow", "dm", "friend", "donate")
     items = []
     async with db_pool.acquire() as con:
         rows = await con.fetch(
             "SELECT id, kind, from_nick, post_id, text, seen, created_at FROM forum_notes "
-            "WHERE email=$1 ORDER BY id DESC LIMIT 40", email)
-        unread = await con.fetchval("SELECT COUNT(*) FROM forum_notes WHERE email=$1 AND NOT seen", email)
+            "WHERE email=$1 AND kind <> ALL($2::text[]) ORDER BY id DESC LIMIT 40", email, list(social))
+        unread = await con.fetchval(
+            "SELECT COUNT(*) FROM forum_notes WHERE email=$1 AND NOT seen AND kind <> ALL($2::text[])",
+            email, list(social))
         cid = support_acc_id(email)
         seen_id = int(await con.fetchval("SELECT msg_id FROM support_seen WHERE email=$1", email) or 0)
         srows = await con.fetch(
@@ -9563,271 +7760,46 @@ async def notify_support_seen(request: Request):
                 email, int(last))
     return {"ok": True}
 
-@app.get("/api/dm/inbox/{email}")
-async def dm_list(email: str, request: Request):
-    email = norm_email(email)
-    if not await is_authorized(email, token_from_request(request)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    if not db_ready():
-        return {"ok": True, "threads": []}
-    async with db_pool.acquire() as con:
-        rows = await con.fetch(
-            "SELECT m.id, lower(m.a_email) AS a_email, lower(m.b_email) AS b_email, "
-            "lower(m.from_email) AS from_email, m.text, m.seen, m.created_at, "
-            "ua.nick AS nick_a, ub.nick AS nick_b FROM dm_messages m "
-            "LEFT JOIN users ua ON lower(ua.email)=lower(m.a_email) "
-            "LEFT JOIN users ub ON lower(ub.email)=lower(m.b_email) "
-            "WHERE lower(m.a_email)=$1 OR lower(m.b_email)=$1 ORDER BY m.id DESC LIMIT 300", email)
-    threads = {}
-    for r in rows:
-        other = r["b_email"] if r["a_email"] == email else r["a_email"]
-        if other in threads:
-            if not r["seen"] and r["from_email"] != email:
-                threads[other]["unread"] += 1
-            continue
-        at, ts = _chat_when(r["created_at"], True)
-        threads[other] = {
-            "nick": (r["nick_b"] if r["a_email"] == email else r["nick_a"]) or "без ника",
-            "text": r["text"], "at": at, "ts": ts,
-            "mine": r["from_email"] == email,
-            "unread": 0 if r["seen"] or r["from_email"] == email else 1,
-        }
-    return {"ok": True, "threads": [{"nick": v["nick"], **{k: v[k] for k in ("text", "at", "ts", "mine", "unread")}} for v in threads.values()]}
 
-
-@app.get("/api/dm/chat/{nick}")
-async def dm_with(nick: str, request: Request):
-    email = await _viewer(request)
-    if not email:
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(nick or "").strip()[:20]
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow("SELECT email, nick, blocked FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user or user["blocked"]:
-            return {"ok": False, "error": "Собеседник не найден"}
-        a, b = _dm_pair(email, user["email"])
-        await con.execute(
-            "UPDATE dm_messages SET seen=TRUE WHERE a_email=$1 AND b_email=$2 AND from_email<>$3 AND NOT seen",
-            a, b, email)
-        limit = 2000 if await _is_vip(con, email) else 200
-        rows = await con.fetch(
-            "SELECT id, from_email, text, kind, file_key, file_name, pinned, created_at "
-            "FROM dm_messages WHERE a_email=$1 AND b_email=$2 ORDER BY id DESC LIMIT $3",
-            a, b, limit)
-        rows = list(reversed(rows))
-        pin_row = await con.fetchrow(
-            "SELECT id, from_email, text, kind, file_key, file_name, pinned, created_at "
-            "FROM dm_messages WHERE a_email=$1 AND b_email=$2 AND pinned ORDER BY id DESC LIMIT 1",
-            a, b)
-    return {"ok": True, "nick": user["nick"],
-            "pin": _dm_card(pin_row, email) if pin_row else None,
-            "messages": [_dm_card(r, email) for r in rows]}
-
-
-@app.post("/api/dm")
-async def dm_send(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    text = str(data.get("text") or "").replace("\x00", "").strip()
-    kind_in = str(data.get("kind") or "")
-    kind = kind_in if kind_in in ("file", "voice", "sticker") else "text"
-    file_key = None
-    file_name = None
-    if kind == "sticker":
-        if not _sticker_ok(text, True):
-            return {"ok": False, "error": "Такого стикера нет"}
-    elif kind in ("file", "voice"):
-        file_key = str(data.get("file_key") or "").strip()
-        if not _re.fullmatch(r"chat/[a-f0-9]{16,40}\.[a-z0-9]{2,5}", file_key):
-            return {"ok": False, "error": "Файл не найден"}
-        file_name = str(data.get("file_name") or ("Голосовое" if kind == "voice" else "Файл")).replace("\x00", "").strip()[:80]
-        if not text:
-            text = "Голосовое" if kind == "voice" else (file_name or "Файл")
-        text = text[:1000]
-    elif len(text) < 1 or len(text) > 1000:
-        return {"ok": False, "error": "Сообщение от 1 до 1000 символов"}
-    async with db_pool.acquire() as con:
-        if await _is_blocked(con, email):
-            return {"ok": False, "error": BLOCK_MSG}
-        if kind == "sticker" and not _sticker_ok(text, await _is_vip(con, email)):
-            return {"ok": False, "error": "Этот стикер только для VIP"}
-        user = await con.fetchrow("SELECT email, nick, blocked, feed_pin FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user or user["blocked"]:
-            return {"ok": False, "error": "Собеседник не найден"}
-        if user["email"] == email:
-            return {"ok": False, "error": "Себе писать нельзя"}
-        linked = await con.fetchval(
-            "SELECT 1 FROM forum_friends WHERE a_email=$1 AND b_email=$2 AND status='accepted'",
-            *_dm_pair(email, user["email"]))
-        support = bool(user["feed_pin"])
-        if not linked and not support:
-            return {"ok": False, "error": "Написать можно после того, как вас примут в друзья"}
-        a, b = _dm_pair(email, user["email"])
-        has = await con.fetchval("SELECT 1 FROM dm_messages WHERE a_email=$1 AND b_email=$2 LIMIT 1", a, b)
-        if not has and not await _is_vip(con, email):
-            started = await con.fetchval(
-                "SELECT COUNT(*) FROM (SELECT a_email, b_email FROM dm_messages WHERE from_email=$1 "
-                "GROUP BY a_email, b_email HAVING MIN(created_at) > now() - interval '1 day') s", email)
-            if int(started or 0) >= 20:
-                return {"ok": False, "error": "Не больше 20 новых диалогов в сутки"}
-        me = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-        await con.execute(
-            "INSERT INTO dm_messages(a_email, b_email, from_email, text, kind, file_key, file_name) VALUES($1,$2,$3,$4,$5,$6,$7)",
-            a, b, email, text, kind, file_key, file_name)
-        note = text if kind in ("text", "sticker") else ("🎤 голосовое" if kind == "voice" else "📎 " + (file_name or "файл"))
-        await _note(con, user["email"], "dm", me or "", None, note)
-    return {"ok": True}
-
-
-@app.post("/api/dm/pin")
-async def dm_pin(request: Request):
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    if not mid or not db_ready():
-        return {"ok": False, "error": "Сообщение не найдено"}
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow("SELECT email FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user:
-            return {"ok": False, "error": "Собеседник не найден"}
-        a, b = _dm_pair(email, user["email"])
-        row = await con.fetchrow(
-            "SELECT id, pinned FROM dm_messages WHERE id=$1 AND a_email=$2 AND b_email=$3", mid, a, b)
-        if not row:
-            return {"ok": False, "error": "Сообщение не найдено"}
-        if row["pinned"]:
-            await con.execute("UPDATE dm_messages SET pinned=FALSE WHERE id=$1", mid)
-            return {"ok": True, "pinned": False}
-        await con.execute(
-            "UPDATE dm_messages SET pinned=FALSE WHERE a_email=$1 AND b_email=$2 AND pinned", a, b)
-        await con.execute("UPDATE dm_messages SET pinned=TRUE WHERE id=$1", mid)
-    return {"ok": True, "pinned": True}
-
-
-@app.post("/api/dm/drop")
-async def dm_drop(request: Request):
-    """Удаляет весь диалог с указанным ником."""
-    try:
-        data = await request.json()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    if not nick or not db_ready():
-        return {"ok": False, "error": "Диалог не найден"}
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow("SELECT email FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user:
-            return {"ok": False, "error": "Собеседник не найден"}
-        a, b = _dm_pair(email, user["email"])
-        await con.execute("DELETE FROM dm_messages WHERE a_email=$1 AND b_email=$2", a, b)
-        me = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-        if me:
-            await con.execute("DELETE FROM forum_notes WHERE email=$1 AND kind='dm' AND from_nick=$2", user["email"], me)
-            await con.execute("DELETE FROM forum_notes WHERE email=$1 AND kind='dm' AND from_nick=$2", email, nick)
-    return {"ok": True}
-
-
-@app.post("/api/dm/edit")
-async def dm_edit(request: Request):
-    """Автор редактирует своё текстовое сообщение."""
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-        text = str(data.get("text") or "").replace("\x00", "").strip()
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    if not mid or not text or len(text) > 1000 or not db_ready():
-        return {"ok": False, "error": "Сообщение от 1 до 1000 символов"}
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow("SELECT email FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user:
-            return {"ok": False, "error": "Собеседник не найден"}
-        a, b = _dm_pair(email, user["email"])
-        row = await con.fetchrow(
-            "UPDATE dm_messages SET text=$1 WHERE id=$2 AND from_email=$3 AND a_email=$4 AND b_email=$5 AND kind='text' RETURNING id",
-            text, mid, email, a, b)
-    if not row:
-        return {"ok": False, "error": "Можно изменить только своё текстовое сообщение"}
-    return {"ok": True}
-
-
-@app.post("/api/dm/delete")
-async def dm_delete(request: Request):
-    """Автор стирает своё сообщение в личке. Чужое удалить нельзя."""
-    try:
-        data = await request.json()
-        mid = int(data.get("id") or 0)
-    except Exception:
-        return {"ok": False, "error": "Неверный запрос"}
-    email = norm_email(data.get("email"))
-    if not await is_authorized(email, token_from_request(request, data)):
-        return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
-    nick = str(data.get("nick") or "").strip()[:20]
-    if not mid or not db_ready():
-        return {"ok": False, "error": "Сообщение не найдено"}
-    async with db_pool.acquire() as con:
-        user = await con.fetchrow("SELECT email FROM users WHERE lower(nick)=lower($1)", nick)
-        if not user:
-            return {"ok": False, "error": "Собеседник не найден"}
-        a, b = _dm_pair(email, user["email"])
-        row = await con.fetchrow(
-            "DELETE FROM dm_messages WHERE id=$1 AND from_email=$2 AND a_email=$3 AND b_email=$4 RETURNING text",
-            mid, email, a, b)
-        if row:
-            me = await con.fetchval("SELECT nick FROM users WHERE email=$1", email)
-            if me and row["text"]:
-                await con.execute(
-                    "DELETE FROM forum_notes WHERE email=$1 AND kind='dm' AND from_nick=$2 AND text=$3",
-                    user["email"], me, row["text"][:180])
-    if not row:
-        return {"ok": False, "error": "Можно удалить только своё сообщение"}
-    return {"ok": True}
-
-
-@app.post("/api/admin/forum/boost")
-async def admin_forum_boost(request: Request):
+@app.post("/api/admin/block")
+async def admin_block(request: Request):
     data = await _admin_body(request)
     if data is None:
         return _admin_denied()
-    try:
-        post_id = int(data.get("id") or 0)
-        likes = int(data.get("likes") or 0)
-        views = int(data.get("views") or 0)
-    except (TypeError, ValueError):
-        return {"ok": False, "error": "Нужны числа"}
-    if abs(likes) > 100000 or abs(views) > 1000000:
-        return {"ok": False, "error": "Слишком большое число"}
+    email = norm_email(data.get("email"))
+    blocked = bool(data.get("blocked", True))
+    if not email:
+        return {"ok": False, "error": "Нет почты"}
     async with db_pool.acquire() as con:
-        row = await con.fetchrow(
-            "UPDATE forum_posts SET likes_boost=GREATEST(0, COALESCE(likes_boost,0)+$2), "
-            "views_boost=GREATEST(0, COALESCE(views_boost,0)+$3) WHERE id=$1 "
-            "RETURNING likes_boost, views_boost, author_email", post_id, likes, views)
-        if row and likes:
-            await con.execute(
-                "INSERT INTO race_boosts(author_email, post_id, amount) VALUES($1,$2,$3)",
-                row["author_email"], post_id, likes)
-    if not row:
-        return {"ok": False, "error": "Пост не найден"}
-    return {"ok": True, "likes_boost": row["likes_boost"], "views_boost": row["views_boost"]}
+        done = await con.fetchval("UPDATE users SET blocked=$2 WHERE email=$1 RETURNING email", email, blocked)
+        if not done:
+            return {"ok": False, "error": "Клиент не найден"}
+    tg_notify(("🚫 ЧС: " if blocked else "✅ Из ЧС: ") + email)
+    return {"ok": True, "blocked": blocked, "email": email}
+
+
+@app.get("/lenta")
+@app.get("/lenta/")
+async def old_feed_gone():
+    return Response(content="Gone", status_code=410, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+_OLD_GAMES = (
+    "night-city", "quest-the-mystery-of-neuroyaga", "retro-caveman", "retro-super-cat",
+    "retro-tank-battle", "retro-road-racing", "neuroyaga-labyrinth-game", "igragalaktikaruw1",
+    "pacman-game", "kvadrostekai", "oxotnikai", "augaznaharkaai", "glavnaymenuigr",
+)
+
+
+def _install_old_game_redirects():
+    for name in _OLD_GAMES:
+        async def gone(game=name):
+            return Response(content="Gone", status_code=410, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+        app.add_api_route("/" + name, gone, methods=["GET", "HEAD"])
+        app.add_api_route("/" + name + "/", gone, methods=["GET", "HEAD"])
+
+
+_install_old_game_redirects()
 
 
 if __name__ == "__main__":

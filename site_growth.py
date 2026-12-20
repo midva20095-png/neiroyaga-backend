@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 VERSION = "v3"
 TTL = 15552000
 RETENTION = 90
-PAGES = frozenset(("/", "/aiayaga", "/kabinet", "/lenta", "/glavnoegeneratoraga2", "/o-nas", "/novosti", "/centr-podderzhki", "/druzheljubnaja-podderzhka-babayagaland", "/dokument_augaai", "/zaschita-personalnykh-dannykh", "/avtorskie-prava-babayagaland", "/pravila-oplaty-i-nevozvrat", "/privacy", "/glavnaymenuigr", "/neuroyaga-labyrinth-game", "/igragalaktikaruw1", "/pacman-game", "/kvadrostekai", "/oxotnikai", "/augaznaharkaai", "/quest-the-mystery-of-neuroyaga", "/retro-caveman", "/retro-super-cat", "/retro-tank-battle", "/retro-road-racing", "/404"))
+PAGES = frozenset(("/", "/aiayaga", "/kabinet", "/glavnoegeneratoraga2", "/o-nas", "/novosti", "/centr-podderzhki", "/druzheljubnaja-podderzhka-babayagaland", "/dokument_augaai", "/zaschita-personalnykh-dannykh", "/avtorskie-prava-babayagaland", "/pravila-oplaty-i-nevozvrat", "/privacy", "/404"))
 TARGETS = PAGES - {"/404", "/privacy", "/zaschita-personalnykh-dannykh", "/avtorskie-prava-babayagaland", "/pravila-oplaty-i-nevozvrat"} | {"/kabinet?pay=1", "/aiayaga?open=chat", "/aiayaga?open=image", "/aiayaga?open=video", "/aiayaga?open=audio", "/aiayaga?open=templates"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS site_growth_campaign_v1 (

@@ -18,7 +18,7 @@ class Permissions(unittest.TestCase):
                                 ("POST","/api/admin/push/subscribe"),("POST","/api/admin/forum/purge"),
                                 ("POST","/api/admin/expenses"),("GET","/api/admin/user/abc")):
                 self.assertFalse(permitted(role,method,path),(role,path))
-        self.assertTrue(permitted("moderator","POST","/api/admin/hall/hide"))
+        self.assertTrue(permitted("moderator","POST","/api/admin/block"))
         self.assertTrue(permitted("finance","GET","/api/admin/payments"))
         self.assertTrue(permitted("support","GET","/api/admin/support/case/00000000-0000-0000-0000-000000000001"))
         self.assertFalse(permitted("support","POST","/api/admin/support/case/00000000-0000-0000-0000-000000000001"))

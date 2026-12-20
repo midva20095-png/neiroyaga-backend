@@ -9,7 +9,7 @@ class AdminHubTest(unittest.TestCase):
     def test_hub_is_its_own_page(self):
         hub = (ROOT / "admin_hub.html").read_text(encoding="utf-8")
         server = (ROOT / "main.py").read_text(encoding="utf-8")
-        chat = (ROOT / "tilda" / "01-chat-ii.html").read_text(encoding="utf-8")
+        chat = (ROOT / "pages" / "01-chat-ii.html").read_text(encoding="utf-8")
         self.assertIn('href="/admin"', hub)
         self.assertIn("neirozhiga-ai-telegram-bot-production-7ae5.up.railway.app/admin", hub)
         self.assertIn("Клиенты, кредиты, модели", hub)

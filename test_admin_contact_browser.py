@@ -1,6 +1,8 @@
 """Owner inbox UI smoke; no production requests."""
 import os
 from urllib.parse import urlsplit
+import pytest
+pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright, expect
 from test_admin_browser import fixture, select, no_horizontal_overflow
 
