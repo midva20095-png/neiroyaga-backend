@@ -275,7 +275,7 @@ def run(browser):
 def support_protocol(browser):
     # Exercise actual client HTML on a fake transport; no production traffic.
     origin="https://support.test"
-    html=Path("tilda/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    html=Path("pages/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
     context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     page=context.new_page()
     sent=[]
@@ -319,7 +319,7 @@ def support_protocol(browser):
 def account_support_protocol(browser):
     origin="https://support.test"
     cid="acc_s"+"a"*20
-    html=Path("tilda/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    html=Path("pages/04-podderzhka.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
     context=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     page=context.new_page()
     def route_handler(route):
@@ -358,7 +358,7 @@ def account_support_protocol(browser):
 
 
 def support_center_html():
-    return Path("tilda/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
+    return Path("pages/05-centr-podderzhki.html").read_text(encoding="utf-8").replace("neiroyaga-backend-production.up.railway.app","support.test")
 
 
 def install_support_socket(page):

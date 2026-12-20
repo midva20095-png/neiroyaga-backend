@@ -2325,15 +2325,25 @@ async def privacy_page():
                     headers={"Cache-Control": "public, max-age=3600", "X-Robots-Tag": "index"})
 
 
+SITE_PAGES = {
+    "/chat": "01-chat-ii.html",
+}
+
+
 @app.get("/chat")
 async def site_chat_page():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tilda", "01-chat-ii.html")
-    if not os.path.exists(path):
-        return JSONResponse({"ok": False, "error": "Чат не найден"}, status_code=404)
+    name = SITE_PAGES.get("/chat")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages", name or "")
+    if not name or not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "Страница не найдена"}, status_code=404)
     with open(path, encoding="utf-8") as f:
         html = f.read()
     page = ("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>НейроЯга</title></head>"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">"
+            "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>"
+            "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;700;900&display=swap\">"
+            "<title>НейроЯга</title></head>"
             "<body style=\"margin:0\">" + html + "</body></html>")
     return Response(content=page, media_type="text/html; charset=utf-8",
                     headers={"Cache-Control": "no-store"})
@@ -3019,7 +3029,7 @@ def _bot_credit(payload: dict, key: str):
 
 @app.post("/api/cabinet/transfer-to-bot")
 async def cabinet_transfer_to_bot(request: Request):
-    """Кнопка в кабинете на Тильде. Вход по токену кабинета, секретный ключ из браузера не нужен."""
+    """Кнопка переноса в кабинете сайта. Вход по токену кабинета, секретный ключ из браузера не нужен."""
     try:
         data = await request.json()
     except Exception:

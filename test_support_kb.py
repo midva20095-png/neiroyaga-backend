@@ -384,7 +384,7 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("support_case_v2", text)
 
     def test_block_keeps_live_chat_and_hooks(self):
-        block = open("tilda/04-podderzhka.html", encoding="utf-8").read()
+        block = open("pages/04-podderzhka.html", encoding="utf-8").read()
         self.assertIn("nyhelpKbIntercept", block)
         self.assertIn("CLIENT_CLOSED_DIALOG", block)
         self.assertIn("SYSTEM_ACK:", block)
@@ -412,7 +412,7 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("new WebSocket", script)
 
     def test_v2_block_uses_account_socket(self):
-        with open("tilda/05-centr-podderzhki.html", encoding="utf-8") as handle:
+        with open("pages/05-centr-podderzhki.html", encoding="utf-8") as handle:
             block = handle.read()
         self.assertIn('id="nyhelp-v2"', block)
         self.assertIn("/api/support/operator-identity", block)

@@ -1,4 +1,4 @@
-"""Собирает блок Тильды и локальный предпросмотр из сохранённой страницы поддержки."""
+"""Собирает блок страницы поддержки и локальный предпросмотр из сохранённой страницы."""
 import json
 import pathlib
 import re
@@ -37,7 +37,7 @@ def catalog():
     return {"categories": raw["categories"], "articles": articles}
 
 
-def tilda_block(page_html: str) -> str:
+def support_block(page_html: str) -> str:
     start = page_html.find('<section id="nyhelp"')
     end = page_html.find("</script></section>", start)
     if start < 0 or end < 0:
@@ -193,11 +193,11 @@ document.querySelector("#nyhelp .send").addEventListener("click", function () {
 
 def main():
     page = PAGE.read_text(encoding="utf-8", errors="replace")
-    block = tilda_block(page)
-    out = ROOT / "tilda" / "04-podderzhka.html"
+    block = support_block(page)
+    out = ROOT / "pages" / "04-podderzhka.html"
     out.write_text("<!-- НейроЯга · только блок страницы поддержки. Шапка и остальные страницы не входят в этот файл. -->\n" + block, encoding="utf-8")
     (PACK / "preview.html").write_text(preview(catalog()), encoding="utf-8")
-    print("tilda", out.stat().st_size, "preview", (PACK / "preview.html").stat().st_size)
+    print("pages", out.stat().st_size, "preview", (PACK / "preview.html").stat().st_size)
 
 
 if __name__ == "__main__":
