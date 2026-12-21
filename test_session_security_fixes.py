@@ -90,7 +90,8 @@ class GenerationCheckTests(unittest.IsolatedAsyncioTestCase):
         self.subject.__globals__["db_ready"] = lambda: False
         with self.assertRaises(SessionDown):
             await self.subject(self.current)
-        self.assertEqual(await self.subject("not-a-token"), "")
+        with self.assertRaises(SessionDown):
+            await self.subject("not-a-token")
 
     async def test_without_database_legacy_token_still_passes(self):
         self.subject.__globals__["DATABASE_URL"] = ""

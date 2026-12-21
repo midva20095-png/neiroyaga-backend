@@ -35,6 +35,14 @@ class SessionUserTest(unittest.TestCase):
         self.assertEqual(email, "")
         self.assertEqual(got, "")
 
+    def test_disabled_require_flag_still_needs_valid_token(self):
+        token = make_token("midva2009@mail.ru")
+        email, got = site_session.pick_user("", "midva2009@mail.ru", "broken", "", "", SECRET, False)
+        self.assertEqual(email, "midva2009@mail.ru")
+        self.assertNotEqual(got, token)
+        self.assertFalse(site_session._authorized("midva2009@mail.ru", "broken", SECRET, False, time.time()))
+        self.assertTrue(site_session._authorized("midva2009@mail.ru", token, SECRET, False, time.time()))
+
 
 class SessionIdentityTest(unittest.TestCase):
     def test_two_logins_same_second_have_distinct_fingerprints(self):

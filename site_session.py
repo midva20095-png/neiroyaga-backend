@@ -67,8 +67,7 @@ def subject(token, secret, now=None) -> str:
 
 
 def _authorized(email, token, secret, require, now) -> bool:
-    if not require:
-        return True
+    """Пропуск проверяется всегда. Флаг require больше не открывает доступ без токена."""
     return subject(token, secret, now) == str(email or "").strip().lower() and bool(str(email or "").strip())
 
 

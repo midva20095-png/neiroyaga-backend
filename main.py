@@ -185,8 +185,7 @@ PUBLIC_PACKS = {250.0: 250, 500.0: 525, 1000.0: 1060, 2500.0: 2750}
 if not PAYMENT_PACKAGES:
     print("⚠️ PAYMENT_PACKAGES не задан: действуют четыре публичные цены сервера.")
 if REQUIRE_TOKEN and not APP_SECRET:
-    print("⚠️ REQUIRE_TOKEN=1, но APP_SECRET пуст: проверка токенов отключена.")
-    REQUIRE_TOKEN = False
+    print("⚠️ REQUIRE_TOKEN=1, но APP_SECRET пуст: токены будут проверяться после появления секрета.")
 
 
 # ==================== Токены входа ====================
@@ -259,8 +258,7 @@ async def check_token(email: str, token: str, *, socket=False) -> bool:
 
 
 async def is_authorized(email: str, token, *, socket=False) -> bool:
-    if not REQUIRE_TOKEN and not SESSION_REVOCATION_ENABLED:
-        return True
+    """Защищённый запрос проходит только с действующим пропуском."""
     return await check_token(email, token or "", socket=socket)
 
 
@@ -275,6 +273,8 @@ def token_from_request(request: Request, body: dict = None):
 
 async def token_subject(token: str, *, socket=False) -> str:
     """Поколение сессии проверяется всегда. Недоступность базы — не отзыв пропуска."""
+    if DATABASE_URL and not db_ready():
+        raise SessionUnavailable()
     claims = site_session.claims(token, APP_SECRET)
     if claims is None:
         return ""
@@ -334,7 +334,7 @@ def session_user(request: Request, data: dict = None):
         request.query_params.get("email"),
         request.query_params.get("token"),
         APP_SECRET,
-        REQUIRE_TOKEN,
+        True,
     )
 
 
@@ -879,7 +879,7 @@ async def db_startup():
     try:
         await _open_database()
     except Exception as e:
-        print(f"❌ Не удалось подключиться к базе: {e}. Работаю с Google-таблицей")
+        print(f"❌ Не удалось подключиться к базе: {e}. Операции с базой отвечают 503, повторю подключение.")
         if _db_retry_task is None or _db_retry_task.done():
             _db_retry_task = asyncio.create_task(_database_retry_loop())
 
@@ -2172,6 +2172,8 @@ async def auth_forgot(request: Request):
         data = {}
     email = norm_email(data.get("email"))
     generic = {"ok": True, "message": "Если такой аккаунт есть, мы отправили письмо со ссылкой. Проверьте почту и папку «Спам»"}
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
     if not email or "@" not in email or not db_ready():
         return generic
     now = time.time()
@@ -2207,6 +2209,8 @@ async def auth_reset(request: Request):
     password = str(data.get("password") or "")
     if len(password) < 6:
         return {"ok": False, "error": "Пароль — не короче 6 символов"}
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
     if not token or not db_ready():
         return {"ok": False, "error": "Ссылка недействительна"}
     async with db_pool.acquire() as con:
@@ -3524,7 +3528,11 @@ async def account_info(email: str, request: Request):
     if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
+        if DATABASE_URL:
+            return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
         res = await check_and_deduct_credits(email, 0)
+        if res.get("error") or not res.get("success"):
+            return JSONResponse({"ok": False, "error": "Сервер кредитов не отвечает"}, status_code=503)
         return {"ok": True, "email": email, "credits": res.get("credits", 0), "history": [], "db": False}
     async with db_pool.acquire() as con:
         u = await con.fetchrow("SELECT credits, sparks, created_at, nick, avatar_key, cover_key, font FROM users WHERE email=$1", email)
@@ -3632,8 +3640,9 @@ async def check_and_deduct_credits(email: str, cost: int, note: str = "", catego
                 result = dict(result)
                 result["credits"] = shown
         return result
-    if not GOOGLE_SCRIPT_URL:
-        return {"success": True, "credits": 999, "error": False}
+    # Пока задан DATABASE_URL, таблица и условный баланс не заменяют PostgreSQL.
+    if DATABASE_URL or not GOOGLE_SCRIPT_URL:
+        return {"success": False, "credits": 0, "error": True}
     res = await script_call({"action": "deduct", "email": email, "cost": cost})
     if res is None:
         return {"success": False, "credits": 0, "error": True}
@@ -3726,7 +3735,7 @@ async def refund_credits(email: str, amount: int, balance_before: int, category:
     if amount <= 0:
         return balance_before, True
     if not db_ready():
-        if not GOOGLE_SCRIPT_URL:
+        if DATABASE_URL or not GOOGLE_SCRIPT_URL:
             print(f"❌ Не удалось вернуть {amount} кр. пользователю {email}: база недоступна")
             return balance_before, False
         res = await script_call({"action": "add", "email": email, "amount": amount, "reason": "refund"})
@@ -4402,6 +4411,8 @@ async def authenticate_user(request: Request):
     if not email or not password:
         return {"success": False, "error": "Введите email и пароль"}
 
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"success": False, "error": SESSION_DOWN}, status_code=503)
     if db_ready():
         email = norm_email(email)
         now = time.time()
@@ -4416,14 +4427,19 @@ async def authenticate_user(request: Request):
                 _login_fails[email] = fails + [now]
         except Exception as e:
             print(f"❌ База: вход {email}: {e}")
-            return {"success": False, "error": "Ошибка сервера авторизации"}
-    elif not GOOGLE_SCRIPT_URL:
-        result = {"success": True}
-    else:
+            return JSONResponse({"success": False, "error": SESSION_DOWN}, status_code=503)
+    elif GOOGLE_SCRIPT_URL:
+        # Старая таблица остаётся только когда PostgreSQL не настроен.
         result = await script_call({"action": "auth", "email": email, "password": password})
         if result is None:
             return {"success": False, "error": "Ошибка сервера авторизации"}
+        if not isinstance(result, dict) or not result.get("success"):
+            return result if isinstance(result, dict) else {"success": False, "error": "Неверный пароль"}
+    else:
+        return {"success": False, "error": "Сервер авторизации недоступен"}
 
+    if not isinstance(result, dict) or not result.get("success"):
+        return result if isinstance(result, dict) else {"success": False, "error": "Неверный пароль"}
     return await attach_login_token(email, result)
 
 
@@ -4561,7 +4577,7 @@ async def create_payment(request: Request):
         return {"success": True, "confirmation_url": "https://yookassa.ru"}
 
     if (DATABASE_URL or db_pool is not None) and not db_ready():
-        return {"success": False, "error": "Сервис временно недоступен"}
+        return JSONResponse({"success": False, "error": "Сервис временно недоступен"}, status_code=503)
 
     payload = {
         "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
@@ -5217,8 +5233,12 @@ async def get_balance(email: str, request: Request):
     email = email.strip()
     if not await is_authorized(email, token_from_request(request)):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
     res = await check_and_deduct_credits(email, 0)
     if res.get("error"):
+        if DATABASE_URL:
+            return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
         return {"ok": False, "error": "Сервер кредитов не отвечает"}
     vip = await vip_until(email)
     return {"ok": True, "credits": res.get("credits", 0), "vip": bool(vip), "vip_until": vip.strftime("%d.%m.%Y") if vip else None,
