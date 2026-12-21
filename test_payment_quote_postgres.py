@@ -188,7 +188,7 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
         calls_before = self.yoo.calls
         main.DB_MIGRATED = False
         status, body = unpack(await main.create_payment(Request({"email": "buyer@example.invalid", "amount": 250})))
-        refused = status == 200 and body.get("success") is False and "confirmation_url" not in body and self.yoo.calls == calls_before
+        refused = status == 503 and body.get("success") is False and "confirmation_url" not in body and self.yoo.calls == calls_before
         main.DB_MIGRATED = True
         main.db_pool = Down()
         status_down, body_down = unpack(await main.create_payment(Request({"email": "buyer@example.invalid", "amount": 250})))
