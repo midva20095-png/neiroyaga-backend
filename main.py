@@ -2261,7 +2261,7 @@ async def auth_forgot(request: Request):
     if not email or "@" not in email or not db_ready():
         return generic
     now = time.time()
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or "?"
+    ip = _client_ip(request)
     by_email = [t for t in _reset_rate.get(email, []) if now - t < 86400]
     by_ip = [t for t in _reset_rate.get("ip:" + ip, []) if now - t < 3600]
     if (by_email and now - by_email[-1] < 120) or len(by_email) >= 5 or len(by_ip) >= 10:
@@ -2323,8 +2323,24 @@ NEW_CLIENT_NOTIFY_HOUR = 20
 _EMAIL_RE = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _valid_ip(value: str) -> str:
+    text = str(value or "").strip()
+    if text.startswith("[") and "]" in text:
+        text = text[1:text.index("]")]
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return ""
+
+
 def _client_ip(request: Request) -> str:
-    return (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or "?"
+    real = _valid_ip(request.headers.get("x-real-ip") or "")
+    if real:
+        return real
+    peer = ""
+    if request.client and request.client.host:
+        peer = _valid_ip(request.client.host) or str(request.client.host).strip()
+    return peer or "?"
 
 
 def _confirm_email_html(link: str) -> str:
@@ -2609,7 +2625,7 @@ async def admin_login(request: Request):
     if not hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), _admin_code["hash"]):
         return {"ok": False, "error": "Неверный код"}
     _admin_code["hash"] = None
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = _client_ip(request)
     if _admin_security is None:
         return JSONResponse({"ok": False, "error": "Административные сессии недоступны"}, status_code=503)
     try:
