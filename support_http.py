@@ -69,7 +69,7 @@ def kb_search(request: Request, q: str = ""):
         return _kb_off()
     if len(q) > 200:
         return JSONResponse({"ok": False, "error": "Слишком длинный запрос"}, status_code=400)
-    who = request.client.host if request.client else "local"
+    who = _caller(request)
     if not support_kb.allow_search(who):
         return JSONResponse({"ok": False, "error": "Слишком много запросов"}, status_code=429)
     try:
@@ -93,7 +93,7 @@ def kb_asset(name: str):
 async def kb_feedback(request: Request):
     if not support_kb.enabled():
         return _kb_off()
-    who = request.client.host if request.client else "local"
+    who = _caller(request)
     if not support_kb.allow_search("fb:" + who, limit=20):
         return JSONResponse({"ok": False}, status_code=429)
     try:
@@ -144,7 +144,11 @@ async def _account_owner(authorization: str, *, socket=False):
 
 
 def _caller(request: Request) -> str:
-    return request.client.host if request.client else "local"
+    try:
+        import main
+        return main._client_ip(request)
+    except Exception:
+        return request.client.host if request.client else "local"
 
 
 @router.post("/api/support/v2/guest-session")

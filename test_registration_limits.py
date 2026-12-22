@@ -22,7 +22,7 @@ import main
 
 async def make_request(path, body=None, token=None, ip="203.0.113.10"):
     payload = b"" if body is None else json.dumps(body).encode()
-    headers = [(b"content-type", b"application/json"), (b"x-forwarded-for", ip.encode())]
+    headers = [(b"content-type", b"application/json"), (b"x-real-ip", ip.encode())]
     if token:
         headers.append((b"authorization", ("Bearer " + token).encode()))
     scope = {
