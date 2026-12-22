@@ -2833,6 +2833,10 @@ async def _ensure_telegram_pulls(con):
         )
     """)
     await con.execute("ALTER TABLE telegram_pulls ADD COLUMN IF NOT EXISTS refunded BOOLEAN NOT NULL DEFAULT FALSE")
+    await con.execute("ALTER TABLE telegram_pulls ADD COLUMN IF NOT EXISTS status TEXT")
+    await con.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS telegram_pulls_one_held_idx "
+        "ON telegram_pulls (email) WHERE status = 'held' AND refunded = FALSE")
     _pull_table_ready = True
 
 
@@ -2974,7 +2978,8 @@ async def telegram_pull_refund(request: Request):
                 row["email"], int(row["credits"]))
             if bal is None:
                 return {"ok": False, "error": "Аккаунт на сайте не найден"}
-            await con.execute("UPDATE telegram_pulls SET refunded = TRUE WHERE id=$1", transfer_id)
+            await con.execute(
+                "UPDATE telegram_pulls SET refunded = TRUE, status = 'refunded' WHERE id=$1", transfer_id)
             await db_log(con, row["email"], int(row["credits"]), int(bal), "refund",
                          f"Возврат переноса в Telegram +{int(row['credits'])}")
             result = {"ok": True, "credits": int(bal)}
@@ -3036,14 +3041,15 @@ async def _refund_cabinet_pull(transfer_id, email, credits):
     async with db_pool.acquire() as con:
         async with con.transaction():
             row = await con.fetchrow(
-                "SELECT email, credits, refunded FROM telegram_pulls WHERE id=$1 FOR UPDATE", transfer_id)
-            if not row or row["refunded"]:
+                "SELECT email, credits, refunded, status FROM telegram_pulls WHERE id=$1 FOR UPDATE", transfer_id)
+            if not row or row["refunded"] or row["status"] == "done":
                 bal = await con.fetchval("SELECT credits FROM users WHERE email=$1", email)
                 return int(bal or 0)
             bal = await con.fetchval(
                 "UPDATE users SET credits = credits + $2 WHERE email=$1 RETURNING credits",
                 row["email"], int(row["credits"]))
-            await con.execute("UPDATE telegram_pulls SET refunded = TRUE WHERE id=$1", transfer_id)
+            await con.execute(
+                "UPDATE telegram_pulls SET refunded = TRUE, status = 'refunded' WHERE id=$1", transfer_id)
             if bal is not None:
                 await db_log(con, row["email"], int(row["credits"]), int(bal), "refund",
                              f"Возврат переноса в Telegram +{int(row['credits'])}")
@@ -3080,11 +3086,11 @@ async def cabinet_transfer_to_bot(request: Request):
     if not db_ready():
         return JSONResponse({"ok": False, "error": "База сайта недоступна"}, status_code=503)
 
-    # Старые страницы без transferId по-прежнему получают новый идентификатор на каждый запрос.
-    # Повтор с тем же transferId второй раз не списывает и не возвращает кредиты при неизвестном ответе бота.
-    retry_safe = bool(client_transfer_id)
+    # Один незавершённый перенос на аккаунт. Повтор, в том числе без transferId,
+    # продолжает его и второй раз кредиты не списывает. Блокировка держится только
+    # на решении о списании: пока бот отвечает, второй запрос видит тот же перевод.
     transfer_id = client_transfer_id or str(uuid.uuid4())
-    async with _cabinet_transfer_lock(transfer_id):
+    async with _cabinet_transfer_lock(email):
         async with db_pool.acquire() as con:
             await _ensure_telegram_pulls(con)
             user = await con.fetchrow("SELECT blocked FROM users WHERE email=$1", email)
@@ -3092,70 +3098,130 @@ async def cabinet_transfer_to_bot(request: Request):
                 return {"ok": False, "error": "Аккаунт не найден"}
             if user["blocked"]:
                 return {"ok": False, "error": "Аккаунт заблокирован"}
-            existing = await con.fetchrow(
-                "SELECT email, credits, telegram_user, refunded FROM telegram_pulls WHERE id=$1", transfer_id)
-            if existing:
-                if (existing["email"] != email or int(existing["credits"]) != credits
-                        or str(existing["telegram_user"] or "") != tg):
-                    return {"ok": False, "error": "Этот перевод уже использован"}
-                if existing["refunded"]:
-                    bal = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
-                    return {"ok": False, "error": "Этот перевод уже отменён", "credits": bal, "transferId": transfer_id}
+            held = await con.fetchrow(
+                "SELECT id, email, credits, telegram_user, refunded, status FROM telegram_pulls "
+                "WHERE email=$1 AND status='held' AND refunded=FALSE", email)
+            if held:
+                transfer_id = held["id"]
+                credits = int(held["credits"])
+                tg = str(held["telegram_user"] or "")
                 site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
             else:
-                try:
-                    async with con.transaction():
-                        inserted = await con.fetchrow(
-                            "INSERT INTO telegram_pulls (id, email, credits, telegram_user) VALUES ($1,$2,$3,$4) "
-                            "ON CONFLICT (id) DO NOTHING RETURNING id",
-                            transfer_id, email, credits, tg)
-                        if not inserted:
-                            raise _PullAbort()
-                        bal = await con.fetchval(
-                            "UPDATE users SET credits = credits - $2 WHERE email=$1 AND credits >= $2 RETURNING credits",
-                            email, credits)
-                        if bal is None:
-                            raise _PullAbort()
-                        await db_log(con, email, -credits, int(bal), "migration", f"Перенос в Telegram −{credits}")
-                        site_balance = int(bal)
-                except _PullAbort:
-                    known = await con.fetchrow(
-                        "SELECT email, credits, telegram_user, refunded FROM telegram_pulls WHERE id=$1", transfer_id)
-                    if known and (known["email"] != email or int(known["credits"]) != credits
-                                  or str(known["telegram_user"] or "") != tg):
+                existing = await con.fetchrow(
+                    "SELECT email, credits, telegram_user, refunded, status FROM telegram_pulls WHERE id=$1", transfer_id)
+                if existing:
+                    if (existing["email"] != email or int(existing["credits"]) != credits
+                            or str(existing["telegram_user"] or "") != tg):
                         return {"ok": False, "error": "Этот перевод уже использован"}
-                    if known and known["refunded"]:
+                    if existing["refunded"] or existing["status"] == "refunded":
                         bal = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
                         return {"ok": False, "error": "Этот перевод уже отменён", "credits": bal, "transferId": transfer_id}
-                    if known:
-                        site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
-                    else:
-                        have = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
-                        return {"ok": False, "error": f"На сайте {have} кр. — больше списать нельзя", "credits": have}
+                    if existing["status"] == "done":
+                        bal = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                        return {"ok": True, "credits": bal, "telegram": tg, "transferId": transfer_id, "duplicate": True}
+                    site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                else:
+                    try:
+                        async with con.transaction():
+                            inserted = await con.fetchrow(
+                                "INSERT INTO telegram_pulls (id, email, credits, telegram_user, status) "
+                                "VALUES ($1,$2,$3,$4,'held') ON CONFLICT (id) DO NOTHING RETURNING id",
+                                transfer_id, email, credits, tg)
+                            if not inserted:
+                                raise _PullAbort()
+                            bal = await con.fetchval(
+                                "UPDATE users SET credits = credits - $2 WHERE email=$1 AND credits >= $2 RETURNING credits",
+                                email, credits)
+                            if bal is None:
+                                raise _PullAbort()
+                            await db_log(con, email, -credits, int(bal), "migration", f"Перенос в Telegram −{credits}")
+                            site_balance = int(bal)
+                    except (_PullAbort, asyncpg.UniqueViolationError):
+                        held = await con.fetchrow(
+                            "SELECT id, credits, telegram_user FROM telegram_pulls "
+                            "WHERE email=$1 AND status='held' AND refunded=FALSE", email)
+                        if held:
+                            transfer_id = held["id"]
+                            credits = int(held["credits"])
+                            tg = str(held["telegram_user"] or "")
+                            site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                        else:
+                            known = await con.fetchrow(
+                                "SELECT email, credits, telegram_user, refunded, status FROM telegram_pulls WHERE id=$1",
+                                transfer_id)
+                            if known and (known["email"] != email or int(known["credits"]) != credits
+                                          or str(known["telegram_user"] or "") != tg):
+                                return {"ok": False, "error": "Этот перевод уже использован"}
+                            if known and (known["refunded"] or known["status"] == "refunded"):
+                                bal = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                                return {"ok": False, "error": "Этот перевод уже отменён", "credits": bal, "transferId": transfer_id}
+                            if known and known["status"] == "done":
+                                bal = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                                return {"ok": True, "credits": bal, "telegram": tg, "transferId": transfer_id, "duplicate": True}
+                            if known:
+                                site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                            else:
+                                have = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                                return {"ok": False, "error": f"На сайте {have} кр. — больше списать нельзя", "credits": have}
 
-        payload = {"email": email, "credits": credits, "transferId": transfer_id, "telegram": tg}
-        response = None
-        body = {}
-        for _ in range(2):
-            try:
-                response = await asyncio.to_thread(_bot_credit, payload, key)
-                body = response.json() if response.content else {}
-                if response.status_code < 500:
-                    break
-            except Exception as e:
-                print(f"⚠️ Бот не принял перенос {email}: {e}")
-                response = None
-                body = {}
+    payload = {"email": email, "credits": credits, "transferId": transfer_id, "telegram": tg}
+    response = None
+    body = {}
+    for _ in range(2):
+        try:
+            response = await asyncio.to_thread(_bot_credit, payload, key)
+            body = response.json() if response.content else {}
+            if response.status_code < 500:
+                break
+        except Exception as e:
+            print(f"⚠️ Бот не принял перенос {email}: {e}")
+            response = None
+            body = {}
 
+    async with _cabinet_transfer_lock(email):
         if _bot_credit_accepted(response, body):
+            async with db_pool.acquire() as con:
+                row = await con.fetchrow(
+                    "SELECT refunded, status FROM telegram_pulls WHERE id=$1", transfer_id)
+                if row and (row["refunded"] or row["status"] == "refunded"):
+                    async with con.transaction():
+                        locked = await con.fetchrow(
+                            "SELECT credits, refunded, status FROM telegram_pulls WHERE id=$1 FOR UPDATE", transfer_id)
+                        if locked and (locked["refunded"] or locked["status"] == "refunded"):
+                            bal = await con.fetchval(
+                                "UPDATE users SET credits = credits - $2 WHERE email=$1 AND credits >= $2 RETURNING credits",
+                                email, int(locked["credits"]))
+                            if bal is None:
+                                have = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+                                return {"ok": False, "pending": True, "transferId": transfer_id, "credits": have,
+                                        "error": "Статус перевода неизвестен. Повторите тот же перевод: второй раз кредиты не спишутся."}
+                            await con.execute(
+                                "UPDATE telegram_pulls SET refunded=FALSE, status='done' WHERE id=$1", transfer_id)
+                            await db_log(con, email, -int(locked["credits"]), int(bal), "migration",
+                                         f"Перенос в Telegram −{int(locked['credits'])}")
+                await con.execute(
+                    "UPDATE telegram_pulls SET status='done' WHERE id=$1 AND refunded=FALSE", transfer_id)
+                site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
             print(f"↗️ Кабинет → бот: {email} −{credits} кр. tg {body.get('telegram') or tg}. На сайте: {site_balance}")
             return {"ok": True, "credits": site_balance, "botBalance": body.get("balance"),
                     "telegram": body.get("telegram") or tg, "transferId": transfer_id}
 
-        if retry_safe and not _bot_credit_refused(response, body):
+        if not _bot_credit_refused(response, body):
+            async with db_pool.acquire() as con:
+                row = await con.fetchrow(
+                    "SELECT refunded, status FROM telegram_pulls WHERE id=$1", transfer_id)
+                site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+            if row and row["status"] == "done" and not row["refunded"]:
+                return {"ok": True, "credits": site_balance, "telegram": tg, "transferId": transfer_id, "duplicate": True}
             return {"ok": False, "pending": True, "transferId": transfer_id, "credits": site_balance,
                     "error": "Статус перевода неизвестен. Повторите тот же перевод: второй раз кредиты не спишутся."}
 
+        async with db_pool.acquire() as con:
+            row = await con.fetchrow(
+                "SELECT refunded, status FROM telegram_pulls WHERE id=$1", transfer_id)
+            site_balance = int(await con.fetchval("SELECT credits FROM users WHERE email=$1", email) or 0)
+        if row and row["status"] == "done" and not row["refunded"]:
+            return {"ok": True, "credits": site_balance, "telegram": tg, "transferId": transfer_id, "duplicate": True}
         site_balance = await _refund_cabinet_pull(transfer_id, email, credits)
         err = body.get("error") if isinstance(body, dict) else ""
         if response is not None and response.status_code == 404:
