@@ -125,12 +125,12 @@ async def run():
         issued = await main.attach_login_token(EMAIL, dict(ok))
         changed = body_of(await main.change_password(await make_request(
             "/api/account/password",
-            {"email": EMAIL, "old": PASSWORD, "new": "pass-2"},
+            {"email": EMAIL, "old": PASSWORD, "new": "pass-new1"},
             token=issued.get("token"),
         )))
         if not changed.get("ok"):
             raise SystemExit(f"смена пароля не прошла: {changed}")
-        after = await main.db_auth(EMAIL, "pass-2")
+        after = await main.db_auth(EMAIL, "pass-new1")
         if not after.get("success"):
             raise SystemExit(f"вход после смены пароля не прошёл: {after}")
         print(f"ok ticks={ticks} elapsed={elapsed:.3f} threaded={len(threaded)}")

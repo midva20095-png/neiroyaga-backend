@@ -894,14 +894,15 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     var em = ($('nya-em') && $('nya-em').value) || '';
     open('<h3>Регистрация</h3><p>Укажите почту и пароль. Аккаунт создастся после подтверждения почты.</p>' +
       '<label class="nya-lab" for="nya-rem">Email</label><input class="nya-in" id="nya-rem" type="email" autocomplete="email" placeholder="you@mail.ru" value="' + esc(em) + '">' +
-      '<label class="nya-lab" for="nya-rpw">Пароль</label><input class="nya-in" id="nya-rpw" type="password" autocomplete="new-password" placeholder="Минимум 4 символа">' +
+      '<label class="nya-lab" for="nya-rpw">Пароль</label><input class="nya-in" id="nya-rpw" type="password" autocomplete="new-password" placeholder="Минимум 8 символов">' +
       '<div id="nya-aerr"></div><button type="button" class="nya-btn w" data-act="registersend">Отправить письмо</button>' +
       '<button type="button" class="nya-ghost w" data-act="tologin">← Вернуться ко входу</button>');
   }
   function registerSend(btn) {
     var em = $('nya-rem').value.trim(), pw = $('nya-rpw').value, errBox = $('nya-aerr');
     if (em.indexOf('@') < 1) { errBox.innerHTML = '<div class="nya-err">Введите корректный email</div>'; return; }
-    if (pw.length < 4) { errBox.innerHTML = '<div class="nya-err">Пароль — минимум 4 символа</div>'; return; }
+    if (pw.length < 8) { errBox.innerHTML = '<div class="nya-err">Пароль — минимум 8 символов</div>'; return; }
+    if (pw.length > 128) { errBox.innerHTML = '<div class="nya-err">Пароль — не длиннее 128 символов</div>'; return; }
     btn.disabled = true;
     req('/api/auth/register', { method: 'POST', body: JSON.stringify({ email: em, password: pw }) }).then(function (r) {
       btn.disabled = false;
@@ -1088,7 +1089,7 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     return '<a class="nya-btn w" href="https://babayagaland.ru/kabinet?tab=support" style="text-decoration:none;margin-bottom:12px">💬 Написать в поддержку</a>' +
       '<div class="nya-cab-card"><h4>📧 Почта для входа</h4><p>' + esc(S.email) + '</p></div>' +
       '<div class="nya-cab-card"><h4>🔑 Сменить пароль</h4><div class="nya-cab-pw"><input class="nya-in" type="password" id="nya-pw0" placeholder="Текущий пароль" autocomplete="current-password">' +
-      '<input class="nya-in" type="password" id="nya-pw1" placeholder="Новый пароль (от 6 символов)" autocomplete="new-password">' +
+      '<input class="nya-in" type="password" id="nya-pw1" placeholder="Новый пароль (от 8 символов)" autocomplete="new-password">' +
       '<input class="nya-in" type="password" id="nya-pw2" placeholder="Повторите новый пароль" autocomplete="new-password">' +
       '<button type="button" class="nya-btn w" data-act="pwsave">Сохранить пароль</button></div></div>' +
       '<button type="button" class="nya-ghost w" data-act="logout">Выйти из аккаунта</button>';
@@ -1096,7 +1097,8 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
   function pwSave(btn) {
     var a = $('nya-pw0').value, b = $('nya-pw1').value, c = $('nya-pw2').value;
     if (!a || !b) { toast('Заполните поля'); return; }
-    if (b.length < 6) { toast('Новый пароль — не короче 6 символов'); return; }
+    if (b.length < 8) { toast('Новый пароль — не короче 8 символов'); return; }
+    if (b.length > 128) { toast('Новый пароль — не длиннее 128 символов'); return; }
     if (b !== c) { toast('Новые пароли не совпадают'); return; }
     btn.disabled = true;
     req('/api/account/password', { method: 'POST', body: JSON.stringify({ email: S.email, token: S.token, old: a, new: b }) }).then(function (r) {

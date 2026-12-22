@@ -773,10 +773,23 @@ def db_ready() -> bool:
     return db_pool is not None and DB_MIGRATED
 
 
+PASSWORD_MIN_LEN = 8
+PASSWORD_MAX_LEN = 128
+PASSWORD_ITERS = 600_000
+
+
+def password_rule_error(password: str) -> str:
+    if len(password) < PASSWORD_MIN_LEN:
+        return f"Пароль — не короче {PASSWORD_MIN_LEN} символов"
+    if len(password) > PASSWORD_MAX_LEN:
+        return f"Пароль — не длиннее {PASSWORD_MAX_LEN} символов"
+    return ""
+
+
 def hash_password(password: str) -> str:
     salt = _secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", str(password).encode(), salt.encode(), 200_000).hex()
-    return f"pbkdf2${200_000}${salt}${dk}"
+    dk = hashlib.pbkdf2_hmac("sha256", str(password).encode(), salt.encode(), PASSWORD_ITERS).hex()
+    return f"pbkdf2${PASSWORD_ITERS}${salt}${dk}"
 
 
 def check_password(password: str, stored: str) -> bool:
@@ -784,6 +797,14 @@ def check_password(password: str, stored: str) -> bool:
         _, it, salt, dk = stored.split("$")
         test = hashlib.pbkdf2_hmac("sha256", str(password).encode(), salt.encode(), int(it)).hex()
         return hmac.compare_digest(test, dk)
+    except Exception:
+        return False
+
+
+def password_needs_rehash(stored: str) -> bool:
+    try:
+        _, it, _, _ = stored.split("$")
+        return int(it) < PASSWORD_ITERS
     except Exception:
         return False
 
@@ -969,6 +990,10 @@ async def db_auth(email: str, password: str) -> dict:
                 return {"success": False, "error": "Неверный пароль"}
             if not await asyncio.to_thread(check_password, password, row["password_hash"]):
                 return {"success": False, "error": "Неверный пароль"}
+            if password_needs_rehash(row["password_hash"]):
+                await con.execute(
+                    "UPDATE users SET password_hash=$2 WHERE email=$1",
+                    email, await asyncio.to_thread(hash_password, password))
             await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
             shown = row["credits"]
             if "sparks" in row and row["sparks"]:
@@ -2266,8 +2291,9 @@ async def auth_reset(request: Request):
         return {"ok": False, "error": "Неверный запрос"}
     token = str(data.get("token") or "").strip()
     password = str(data.get("password") or "")
-    if len(password) < 6:
-        return {"ok": False, "error": "Пароль — не короче 6 символов"}
+    rule_error = password_rule_error(password)
+    if rule_error:
+        return {"ok": False, "error": rule_error}
     if DATABASE_URL and not db_ready():
         return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
     if not token or not db_ready():
@@ -2356,8 +2382,9 @@ async def auth_register(request: Request):
         return {"ok": False, "error": "Сервер авторизации недоступен"}
     if not _EMAIL_RE.fullmatch(email) or len(email) > 254:
         return {"ok": False, "error": "Введите правильную почту"}
-    if len(password) < 4:
-        return {"ok": False, "error": "Пароль — не короче 4 символов"}
+    rule_error = password_rule_error(password)
+    if rule_error:
+        return {"ok": False, "error": rule_error}
     if await _registration_limited(email, _client_ip(request)):
         return {"ok": False, "error": "Письмо уже отправлено. Новое можно запросить через пару минут"}
     async with db_pool.acquire() as con:
@@ -3686,8 +3713,9 @@ async def change_password(request: Request):
     if not db_ready():
         return {"ok": False, "error": "Смена пароля появится после переноса базы"}
     old, new = str(data.get("old") or ""), str(data.get("new") or "")
-    if len(new) < 6:
-        return {"ok": False, "error": "Новый пароль — не короче 6 символов"}
+    rule_error = password_rule_error(new)
+    if rule_error:
+        return {"ok": False, "error": rule_error.replace("Пароль", "Новый пароль", 1)}
     if await _login_attempts_blocked("change", email):
         return {"ok": False, "error": LOGIN_LOCK_ERROR}
     async with db_pool.acquire() as con:
