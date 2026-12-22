@@ -20,6 +20,9 @@ class SitePagesTest(unittest.TestCase):
         self.assertIn("--nya-headline-font", response.text)
         self.assertNotIn("--t-text-font", response.text)
         self.assertNotIn(".t-records", response.text)
+        self.assertNotIn("transfer-to-bot", response.text)
+        self.assertNotIn("Перенос в Telegram", response.text)
+        self.assertNotIn("data-act=\"tobot\"", response.text)
 
     def test_missing_page_returns_json_404(self):
         client = TestClient(app)
@@ -33,6 +36,24 @@ class SitePagesTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, path)
             self.assertEqual(response.headers.get("cache-control"), "no-store")
             self.assertIn("nyhelp", response.text)
+            self.assertNotIn("tab=move", response.text)
+            self.assertNotIn("Как перенести кредиты", response.text)
+
+    def test_site_transfer_create_api_is_gone(self):
+        client = TestClient(app)
+        for method in ("get", "post", "put", "patch", "delete"):
+            response = getattr(client, method)("/api/cabinet/transfer-to-bot")
+            self.assertEqual(response.status_code, 410, method)
+            body = response.json()
+            self.assertEqual(body.get("ok"), False)
+        pull = client.post("/api/telegram/pull", json={})
+        self.assertNotEqual(pull.status_code, 410)
+        refund = client.post("/api/telegram/pull/refund", json={})
+        self.assertNotEqual(refund.status_code, 410)
+        transfer = client.post("/api/telegram/transfer", json={})
+        self.assertNotEqual(transfer.status_code, 410)
+        balance = client.post("/api/telegram/balance", json={})
+        self.assertNotEqual(balance.status_code, 410)
 
     def test_old_feed_is_gone(self):
         client = TestClient(app)

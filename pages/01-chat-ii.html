@@ -1018,17 +1018,8 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
       '<button type="button" class="nya-btn" data-act="promoapply">Применить</button></div>' +
       '<a href="https://babayagaland.ru/kabinet?tab=gift" style="display:inline-block;margin-top:10px;font-size:13px;color:var(--mut)">🎁 Подарить сертификат другу →</a></div>';
   }
-  function botMoveCard() {
-    var bal = S.credits == null ? '…' : money(S.credits);
-    return '<div class="nya-cab-card"><h4>Перенос в Telegram</h4><p style="margin-bottom:8px">1 кредит на сайте = 1 кредит в боте. Сначала откройте @NeyroYaga_ai_bot и нажмите /start, иначе бот ещё не знает ваш аккаунт.</p>' +
-      '<label class="nya-lab" for="nya-tg">Куда зачислить</label><input class="nya-in" id="nya-tg" maxlength="40" placeholder="@username или числовой id" autocomplete="off">' +
-      '<label class="nya-lab" for="nya-tc">Сколько кредитов. Сейчас на сайте: ' + bal + '</label><input class="nya-in" id="nya-tc" inputmode="numeric" placeholder="100">' +
-      '<button type="button" class="nya-btn w" data-act="tobot">Перенести в бота</button>' +
-      '<p style="margin:12px 0 8px">Обратно, из бота на этот сайт: в боте нажмите «На сайт» и укажите почту кабинета. Пароль для этого направления не нужен.</p>' +
-      '<a class="nya-ghost w" href="https://t.me/NeyroYaga_ai_bot" target="_blank" rel="noopener" style="text-decoration:none">Открыть @NeyroYaga_ai_bot</a></div>';
-  }
   function cabOver(r) {
-    var h = botMoveCard() + (S.vip ? '<div class="nya-cab-card nya-vipcard"><h4>👑 VIP активен до ' + esc(S.vipUntil || '') + '</h4><p>Доступны все VIP-шаблоны. Покупка VIP-пакета продлевает статус ещё на ' + vipPack().days + ' дней.</p></div>'
+    var h = (S.vip ? '<div class="nya-cab-card nya-vipcard"><h4>👑 VIP активен до ' + esc(S.vipUntil || '') + '</h4><p>Доступны все VIP-шаблоны. Покупка VIP-пакета продлевает статус ещё на ' + vipPack().days + ' дней.</p></div>'
       : '<div class="nya-cab-card nya-vipcard"><h4>👑 Статус VIP</h4><p style="margin-bottom:12px">VIP-шаблоны для таргета и SMM, +10% кредитов к пакету.</p>' + vipPackHtml() + '</div>') + promoCard() + refCard();
     if (r.db) {
       h += '<div class="nya-cab-st"><div><b>' + fmtN(r.bought) + '</b><small>куплено кр.</small></div><div><b>' + money(r.spent) + '</b><small>потрачено кр.</small></div>' +
@@ -2500,23 +2491,6 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     if (el.hasAttribute('data-work')) { if (nyaHeld) { nyaHeld = false; return; } viewSW(el.getAttribute('data-work')); return; }
     if (el.hasAttribute('data-wflt')) { S.wflt = el.getAttribute('data-wflt'); worksDraw(); return; }
     var a = el.getAttribute('data-act');
-    if (a === 'tobot') {
-      var tgEl = $('nya-tg'), sumEl = $('nya-tc');
-      var tg = (tgEl && tgEl.value || '').trim();
-      var credits = parseInt(String(sumEl && sumEl.value || '').replace(/\s/g, ''), 10);
-      if (!S.email) { authView(); return; }
-      if (!tg) { toast('Укажите @username или числовой id Telegram'); return; }
-      if (!(credits > 0)) { toast('Укажите, сколько кредитов перенести'); return; }
-      if (S.credits != null && credits > S.credits) { toast('На сайте ' + S.credits + ' кр. — больше перенести нельзя'); return; }
-      if (!window.confirm('Перенести ' + credits + ' кр. в Telegram ' + tg + '?')) return;
-      req('/api/cabinet/transfer-to-bot', { method: 'POST', body: JSON.stringify({ email: S.email, token: S.token, telegram: tg, credits: credits }) }).then(function (x) {
-        if (!x || !x.ok) { toast((x && x.error) || 'Не получилось. Кредиты остались на сайте.'); if (x && typeof x.credits === 'number') setCredits(x.credits); return; }
-        if (typeof x.credits === 'number') setCredits(x.credits);
-        toast('Готово. В боте ' + (x.botBalance != null ? x.botBalance + ' кр.' : 'кредиты зачислены') + '. На сайте осталось ' + x.credits + ' кр.');
-        if (S.acc) { S.acc.credits = x.credits; accDraw(S.acc); }
-      }).catch(function () { toast('Нет связи. Если сумма исчезла, она вернётся на сайт.'); });
-      return;
-    }
     if (a === 'model') { closeMenus(); openSheet(); }
     else if (a === 'madd') {
       closeMenus();
