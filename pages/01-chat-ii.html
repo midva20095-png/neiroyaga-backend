@@ -864,10 +864,11 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
   }
   function authView(after) {
     S.after = after || null;
-    open('<h3>Вход в НейроЯгу</h3><p>Введите email и пароль. Если аккаунта ещё нет, он создастся автоматически.</p>' +
+    open('<h3>Вход в НейроЯгу</h3><p>Введите email и пароль.</p>' +
       '<label class="nya-lab" for="nya-em">Email</label><input class="nya-in" id="nya-em" type="email" autocomplete="email" placeholder="you@mail.ru">' +
       '<label class="nya-lab" for="nya-pw">Пароль</label><input class="nya-in" id="nya-pw" type="password" autocomplete="current-password" placeholder="Минимум 4 символа">' +
       '<div id="nya-aerr"></div><button type="button" class="nya-btn w" data-act="login">Войти</button>' +
+      '<button type="button" class="nya-ghost w" data-act="register">Создать аккаунт</button>' +
       '<button type="button" class="nya-ghost w" data-act="forgot">Забыли пароль?</button>');
     setTimeout(function () { var e = $('nya-em'); if (e && !coarse) e.focus(); }, 80);
   }
@@ -886,6 +887,26 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
       btn.disabled = false;
       if (!r || !r.ok) { errBox.innerHTML = '<div class="nya-err">' + esc((r && r.error) || 'Не получилось, попробуйте позже') + '</div>'; return; }
       open('<h3>📬 Проверьте почту</h3><p>' + esc(r.message) + '</p><p>Ссылка действует 30 минут. По ней откроется страница, где можно задать новый пароль.</p>' +
+        '<button type="button" class="nya-ghost w" data-act="tologin">← Вернуться ко входу</button>');
+    }).catch(function () { btn.disabled = false; errBox.innerHTML = '<div class="nya-err">Нет связи с сервером</div>'; });
+  }
+  function registerView() {
+    var em = ($('nya-em') && $('nya-em').value) || '';
+    open('<h3>Регистрация</h3><p>Укажите почту и пароль. Аккаунт создастся после подтверждения почты.</p>' +
+      '<label class="nya-lab" for="nya-rem">Email</label><input class="nya-in" id="nya-rem" type="email" autocomplete="email" placeholder="you@mail.ru" value="' + esc(em) + '">' +
+      '<label class="nya-lab" for="nya-rpw">Пароль</label><input class="nya-in" id="nya-rpw" type="password" autocomplete="new-password" placeholder="Минимум 4 символа">' +
+      '<div id="nya-aerr"></div><button type="button" class="nya-btn w" data-act="registersend">Отправить письмо</button>' +
+      '<button type="button" class="nya-ghost w" data-act="tologin">← Вернуться ко входу</button>');
+  }
+  function registerSend(btn) {
+    var em = $('nya-rem').value.trim(), pw = $('nya-rpw').value, errBox = $('nya-aerr');
+    if (em.indexOf('@') < 1) { errBox.innerHTML = '<div class="nya-err">Введите корректный email</div>'; return; }
+    if (pw.length < 4) { errBox.innerHTML = '<div class="nya-err">Пароль — минимум 4 символа</div>'; return; }
+    btn.disabled = true;
+    req('/api/auth/register', { method: 'POST', body: JSON.stringify({ email: em, password: pw }) }).then(function (r) {
+      btn.disabled = false;
+      if (!r || !r.ok) { errBox.innerHTML = '<div class="nya-err">' + esc((r && r.error) || 'Не получилось, попробуйте позже') + '</div>'; return; }
+      open('<h3>📬 Проверьте почту</h3><p>' + esc(r.message) + '</p><p>Ссылка действует 30 минут. По ней откроется кабинет, где почта будет подтверждена.</p>' +
         '<button type="button" class="nya-ghost w" data-act="tologin">← Вернуться ко входу</button>');
     }).catch(function () { btn.disabled = false; errBox.innerHTML = '<div class="nya-err">Нет связи с сервером</div>'; });
   }
@@ -2529,6 +2550,8 @@ html.nya-lock .vb-nya{height:0!important;min-height:0!important;max-height:0!imp
     else if (a === 'cabtop') payView(true);
     else if (a === 'pwsave') pwSave(el);
     else if (a === 'forgot') forgotView();
+    else if (a === 'register') registerView();
+    else if (a === 'registersend') registerSend(el);
     else if (a === 'forgotsend') forgotSend(el);
     else if (a === 'tologin') authView(S.after);
     else if (a === 'copytext') copyTxt(S.lastText || '', 'Текст скопирован');

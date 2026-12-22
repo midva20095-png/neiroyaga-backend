@@ -740,6 +740,25 @@ CREATE TABLE IF NOT EXISTS site_templates (
     sort INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS pending_registrations (
+    email TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS registration_hits (
+    key TEXT NOT NULL,
+    hit_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS registration_hits_key_idx ON registration_hits (key, hit_at);
+CREATE TABLE IF NOT EXISTS code_attempt_limits (
+    scope TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    fails INTEGER NOT NULL,
+    day INTEGER NOT NULL,
+    PRIMARY KEY (scope, subject)
+);
 """ + spark_ledger.DDL
 
 
@@ -940,13 +959,7 @@ async def db_auth(email: str, password: str) -> dict:
             row = await con.fetchrow(
                 "SELECT password_hash, credits, sparks, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
             if row is None:
-                if len(str(password)) < 4:
-                    return {"success": False, "error": "Пароль должен быть не короче 4 символов"}
-                await con.execute("INSERT INTO users(email, password_hash, last_login) VALUES($1, $2, now())",
-                                  email, hash_password(password))
-                print(f"🆕 Новый пользователь {email}")
-                tg_notify(f"🆕 Новый клиент: {email}")
-                return {"success": True, "credits": 0, "new": True, "generation": 0}
+                return {"success": False, "error": "Неверный пароль"}
             if not check_password(password, row["password_hash"]):
                 return {"success": False, "error": "Неверный пароль"}
             await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
@@ -1554,7 +1567,22 @@ async def works_import(request: Request):
 
 
 # ==================== Реферальная программа ====================
-_ref_fails = {}  # email -> [кол-во, начало суток]
+async def _code_attempts_blocked(scope: str, subject: str, limit: int) -> bool:
+    day = int(time.time() // 86400)
+    row = await db_pool.fetchrow(
+        "SELECT fails, day FROM code_attempt_limits WHERE scope=$1 AND subject=$2", scope, subject)
+    return bool(row and int(row["day"]) == day and int(row["fails"]) >= limit)
+
+
+async def _code_attempt_fail(scope: str, subject: str, con=None):
+    day = int(time.time() // 86400)
+    executor = con or db_pool
+    await executor.execute(
+        "INSERT INTO code_attempt_limits(scope, subject, fails, day) VALUES($1,$2,1,$3) "
+        "ON CONFLICT (scope, subject) DO UPDATE SET "
+        "fails = CASE WHEN code_attempt_limits.day = $3 THEN code_attempt_limits.fails + 1 ELSE 1 END, "
+        "day = $3",
+        scope, subject, day)
 
 
 async def _referral_reward(con, email: str, paid: float, payment_id: str):
@@ -1642,9 +1670,7 @@ async def referral_apply(request: Request):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Программа пока недоступна"}
-    day = int(time.time() // 86400)
-    fails = _ref_fails.get(email)
-    if fails and fails[1] == day and fails[0] >= REF_FAIL_LIMIT:
+    if await _code_attempts_blocked("referral", email, REF_FAIL_LIMIT):
         return {"ok": False, "error": "Слишком много попыток. Попробуйте завтра"}
     code = _re.sub(r"[^A-Z0-9-]", "", str(data.get("code") or "").upper())
     if code and not code.startswith("YAGA-"):
@@ -1656,8 +1682,7 @@ async def referral_apply(request: Request):
                 return {"ok": False, "error": why}
             inviter = await con.fetchval("SELECT email FROM users WHERE ref_code=$1", code) if len(code) == 11 else None
             if not inviter:
-                f = _ref_fails.get(email)
-                _ref_fails[email] = [(f[0] + 1) if f and f[1] == day else 1, day]
+                await _code_attempt_fail("referral", email, con)
                 return {"ok": False, "error": "Такого кода нет. Проверьте, нет ли опечатки"}
             if inviter == email:
                 return {"ok": False, "error": "Нельзя ввести свой собственный код"}
@@ -2226,6 +2251,129 @@ async def auth_reset(request: Request):
     _login_fails.pop(email, None)
     print(f"🔑 Пароль изменён по ссылке: {email}")
     return {"ok": True, "email": email, "message": "Пароль изменён. Теперь войдите с новым паролем"}
+
+
+# ==================== Регистрация с подтверждением почты ====================
+REGISTER_TTL_MIN = 30
+CONFIRM_LINK = "https://babayagaland.ru/kabinet?confirm="
+REGISTER_EMAIL_GAP_SEC = 120
+REGISTER_EMAIL_DAY_LIMIT = 5
+REGISTER_IP_HOUR_LIMIT = 10
+NEW_CLIENT_NOTIFY_HOUR = 20
+_EMAIL_RE = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or "?"
+
+
+def _confirm_email_html(link: str) -> str:
+    return ('<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;background:#140c24;color:#f3efff;border-radius:16px">'
+            '<h2 style="margin:0 0 12px">Подтверждение почты НейроЯги</h2>'
+            '<p style="color:#cfc6e8">Нажмите кнопку, чтобы создать аккаунт. '
+            f'Ссылка действует {REGISTER_TTL_MIN} минут и сработает один раз.</p>'
+            f'<p style="margin:22px 0"><a href="{link}" style="background:linear-gradient(135deg,#00d4ff,#9d4dff,#ff2ec4);color:#fff;'
+            'padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:bold">Подтвердить почту</a></p>'
+            '<p style="color:#a79cc4;font-size:13px">Если вы не регистрировались — просто проигнорируйте письмо.</p></div>')
+
+
+async def _registration_limited(email: str, ip: str) -> bool:
+    async with db_pool.acquire() as con:
+        await con.execute("DELETE FROM registration_hits WHERE hit_at < now() - interval '1 day'")
+        email_hits = await con.fetch(
+            "SELECT hit_at FROM registration_hits WHERE key=$1 AND hit_at > now() - interval '1 day' ORDER BY hit_at",
+            "email:" + email)
+        ip_hits = await con.fetchval(
+            "SELECT COUNT(*) FROM registration_hits WHERE key=$1 AND hit_at > now() - interval '1 hour'",
+            "ip:" + ip)
+        if email_hits and (time.time() - email_hits[-1]["hit_at"].timestamp()) < REGISTER_EMAIL_GAP_SEC:
+            return True
+        if len(email_hits) >= REGISTER_EMAIL_DAY_LIMIT or int(ip_hits or 0) >= REGISTER_IP_HOUR_LIMIT:
+            return True
+        await con.execute("INSERT INTO registration_hits(key) VALUES($1),($2)", "email:" + email, "ip:" + ip)
+    return False
+
+
+async def _notify_new_client(email: str):
+    recent = await db_pool.fetchval("SELECT COUNT(*) FROM users WHERE created_at > now() - interval '1 hour'")
+    if int(recent or 0) > NEW_CLIENT_NOTIFY_HOUR:
+        async with db_pool.acquire() as con:
+            last = await _get_setting(con, "new_client_alert_at")
+            now = time.time()
+            if not last or now - float(last) > 3600:
+                await _set_setting(con, "new_client_alert_at", str(now))
+                tg_notify("⚠️ За час создано больше 20 аккаунтов. Отдельные уведомления о новых клиентах временно не отправляются.")
+        return
+    tg_notify(f"🆕 Новый клиент: {email}")
+
+
+@app.post("/api/auth/register")
+async def auth_register(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        return {"ok": False, "error": "Неверный запрос"}
+    email = norm_email(data.get("email"))
+    password = str(data.get("password") or "")
+    generic = {"ok": True, "message": "Если эта почта свободна, мы отправили письмо для подтверждения. Проверьте почту и папку «Спам»"}
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
+    if not db_ready():
+        return {"ok": False, "error": "Сервер авторизации недоступен"}
+    if not _EMAIL_RE.fullmatch(email) or len(email) > 254:
+        return {"ok": False, "error": "Введите правильную почту"}
+    if len(password) < 4:
+        return {"ok": False, "error": "Пароль — не короче 4 символов"}
+    if await _registration_limited(email, _client_ip(request)):
+        return {"ok": False, "error": "Письмо уже отправлено. Новое можно запросить через пару минут"}
+    async with db_pool.acquire() as con:
+        exists = await con.fetchval("SELECT 1 FROM users WHERE email=$1", email)
+        if exists:
+            return generic
+        token = _secrets.token_urlsafe(32)
+        await con.execute("DELETE FROM pending_registrations WHERE email=$1 OR expires_at < now()", email)
+        await con.execute(
+            "INSERT INTO pending_registrations(email, password_hash, token_hash, expires_at) "
+            "VALUES($1,$2,$3, now() + make_interval(mins => $4))",
+            email, hash_password(password), hashlib.sha256(token.encode()).hexdigest(), REGISTER_TTL_MIN)
+    sent = await asyncio.to_thread(_script_mail, email, "Подтверждение почты НейроЯги", _confirm_email_html(CONFIRM_LINK + token))
+    if not sent:
+        await db_pool.execute("DELETE FROM pending_registrations WHERE email=$1", email)
+        tg_notify(f"⚠️ Не удалось отправить письмо подтверждения почты для {email}. Проверьте Apps Script (действие mail).")
+        return {"ok": False, "error": "Не удалось отправить письмо. Попробуйте позже"}
+    print(f"✉️ Регистрация: письмо подтверждения для {email}")
+    return generic
+
+
+@app.post("/api/auth/confirm")
+async def auth_confirm(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        return {"ok": False, "error": "Неверный запрос"}
+    token = str(data.get("token") or "").strip()
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"ok": False, "error": SESSION_DOWN}, status_code=503)
+    if not token or not db_ready():
+        return {"ok": False, "error": "Ссылка недействительна"}
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    async with db_pool.acquire() as con:
+        async with con.transaction():
+            row = await con.fetchrow(
+                "DELETE FROM pending_registrations WHERE token_hash=$1 AND expires_at > now() "
+                "RETURNING email, password_hash", token_hash)
+            if not row:
+                return {"ok": False, "error": "Ссылка устарела или уже использована. Запросите новую"}
+            email = row["email"]
+            created = await con.fetchval(
+                "INSERT INTO users(email, password_hash, last_login) VALUES($1,$2, now()) "
+                "ON CONFLICT (email) DO NOTHING RETURNING email",
+                email, row["password_hash"])
+            if not created:
+                return {"ok": False, "error": "Этот аккаунт уже создан. Войдите с паролем"}
+    print(f"🆕 Новый пользователь {email}")
+    await _notify_new_client(email)
+    return {"ok": True, "email": email, "message": "Почта подтверждена. Теперь войдите с паролем"}
 
 
 # ==================== Админ-панель (вход по коду из Telegram) ====================
@@ -3052,7 +3200,6 @@ async def admin_password(request: Request):
 
 # ==================== Промокоды и подарочные сертификаты ====================
 GIFT_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-_promo_fails: dict = {}
 
 
 async def _gift_create(con, buyer: str, rub: float, credits: int, payment_id: str) -> str:
@@ -3091,19 +3238,16 @@ async def promo_apply(request: Request):
         return JSONResponse({"ok": False, "error": "Нужно войти заново"}, status_code=401)
     if not db_ready():
         return {"ok": False, "error": "Сервис временно недоступен"}
-    day = int(time.time() // 86400)
-    f = _promo_fails.get(email)
-    if f and f[1] == day and f[0] >= 10:
+    if await _code_attempts_blocked("promo", email, 10):
         return {"ok": False, "error": "Слишком много попыток. Попробуйте завтра"}
     code = _promo_norm(data.get("code"))
 
-    def fail(msg):
-        ff = _promo_fails.get(email)
-        _promo_fails[email] = [(ff[0] + 1) if ff and ff[1] == day else 1, day]
+    async def fail(msg, con=None):
+        await _code_attempt_fail("promo", email, con)
         return {"ok": False, "error": msg}
 
     if len(code) < 3:
-        return fail("Введите код")
+        return await fail("Введите код")
     async with db_pool.acquire() as con:
         async with con.transaction():
             # подарочный сертификат
@@ -3112,7 +3256,7 @@ async def promo_apply(request: Request):
                                           "RETURNING credits, buyer", code, email)
                 if not cert:
                     used = await con.fetchval("SELECT 1 FROM gift_certs WHERE code=$1", code)
-                    return fail("Этот сертификат уже активирован" if used else "Сертификат не найден. Проверьте код")
+                    return await fail("Этот сертификат уже активирован" if used else "Сертификат не найден. Проверьте код", con)
                 bal = await con.fetchval("UPDATE users SET credits=credits+$2 WHERE email=$1 RETURNING credits", email, int(cert["credits"]))
                 await db_log(con, email, int(cert["credits"]), bal, "gift", f"Сертификат {code}")
                 msg = f"🎁 Сертификат активирован: +{cert['credits']} кр."
@@ -3121,18 +3265,18 @@ async def promo_apply(request: Request):
             else:
                 p = await con.fetchrow("SELECT * FROM promo_codes WHERE code=$1", code)
                 if not p or not p["active"]:
-                    return fail("Такого промокода нет или он больше не действует")
+                    return await fail("Такого промокода нет или он больше не действует", con)
                 if p["expires_at"] and p["expires_at"].timestamp() < time.time():
-                    return fail("Срок действия промокода закончился")
+                    return await fail("Срок действия промокода закончился", con)
                 if p["new_only_days"]:
                     created = await con.fetchval("SELECT created_at FROM users WHERE email=$1", email)
                     if not created or time.time() - created.timestamp() > p["new_only_days"] * 86400:
-                        return fail("Этот промокод только для новых клиентов")
+                        return await fail("Этот промокод только для новых клиентов", con)
                 if await con.fetchval("SELECT 1 FROM promo_uses WHERE code=$1 AND email=$2", code, email):
-                    return fail("Вы уже использовали этот промокод")
+                    return await fail("Вы уже использовали этот промокод", con)
                 took = await con.fetchval("UPDATE promo_codes SET used=used+1 WHERE code=$1 AND used < max_uses RETURNING used", code)
                 if not took:
-                    return fail("Промокод закончился — его уже использовали все")
+                    return await fail("Промокод закончился — его уже использовали все", con)
                 await con.execute("INSERT INTO promo_uses(code, email) VALUES($1,$2)", code, email)
                 if p["kind"] == "credits":
                     bal = await con.fetchval("UPDATE users SET credits=credits+$2 WHERE email=$1 RETURNING credits", email, int(p["value"]))
