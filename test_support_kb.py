@@ -27,7 +27,9 @@ class KnowledgeTest(unittest.TestCase):
 
     def test_pack_shape(self):
         info = support_kb.validate()
-        self.assertEqual(info["articles"], 34)
+        self.assertEqual(info["articles"], 33)
+        self.assertNotIn("money-move", [a["id"] for a in support_kb.source()["articles"]])
+        self.assertFalse((support_kb.PACK / "images/cab-move.png").is_file())
         self.assertEqual(info["categories"], 7)
         self.assertEqual(info["status"], "published")
         titles = " ".join(a["title"] for a in support_kb.source()["articles"])
