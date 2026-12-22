@@ -61,6 +61,27 @@ async def run():
     assert invalid == "127.0.0.1", invalid
     print("PASS client address prefers X-Real-IP")
 
+    os.environ["SITE_GATEWAY_KEY"] = "g" * 32
+    gateway = main._client_ip(await make_request("/api/auth/forgot", headers={
+        "x-ny-gateway-key": "g" * 32,
+        "x-ny-client-ip": "203.0.113.40",
+        "x-real-ip": "198.51.100.40",
+        "x-forwarded-for": "192.0.2.40",
+    }))
+    assert gateway == "203.0.113.40", gateway
+    rejected = main._client_ip(await make_request("/api/auth/forgot", headers={
+        "x-ny-gateway-key": "wrong-gateway-key-wrong-gateway",
+        "x-ny-client-ip": "203.0.113.41",
+        "x-real-ip": "198.51.100.41",
+    }))
+    assert rejected == "198.51.100.41", rejected
+    spoofed_gateway = main._client_ip(await make_request("/api/auth/forgot", headers={
+        "x-ny-client-ip": "203.0.113.42",
+        "x-real-ip": "198.51.100.42",
+    }))
+    assert spoofed_gateway == "198.51.100.42", spoofed_gateway
+    print("PASS gateway address requires the site gateway key")
+
     assert await main._open_database()
     main.DB_MIGRATED = True
     main._reset_rate.clear()
