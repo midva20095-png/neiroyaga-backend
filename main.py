@@ -759,6 +759,13 @@ CREATE TABLE IF NOT EXISTS code_attempt_limits (
     day INTEGER NOT NULL,
     PRIMARY KEY (scope, subject)
 );
+CREATE TABLE IF NOT EXISTS login_attempt_limits (
+    scope TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    fails INTEGER NOT NULL,
+    window_started TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (scope, subject)
+);
 """ + spark_ledger.DDL
 
 
@@ -2157,7 +2164,34 @@ async def _tg_poll_loop():
 # ==================== Защита входа ====================
 LOGIN_MAX_FAILS = 8
 LOGIN_LOCK_SEC = 15 * 60
-_login_fails: dict = {}
+LOGIN_LOCK_ERROR = "Слишком много неверных попыток. Подождите 15 минут или восстановите пароль"
+
+
+async def _login_attempts_blocked(scope: str, subject: str) -> bool:
+    row = await db_pool.fetchrow(
+        "SELECT fails, window_started FROM login_attempt_limits WHERE scope=$1 AND subject=$2",
+        scope, subject)
+    if not row:
+        return False
+    started = row["window_started"]
+    age = time.time() - started.timestamp()
+    return age < LOGIN_LOCK_SEC and int(row["fails"]) >= LOGIN_MAX_FAILS
+
+
+async def _login_attempt_fail(scope: str, subject: str):
+    await db_pool.execute(
+        "INSERT INTO login_attempt_limits(scope, subject, fails, window_started) VALUES($1,$2,1, now()) "
+        "ON CONFLICT (scope, subject) DO UPDATE SET "
+        "fails = CASE WHEN login_attempt_limits.window_started > now() - ($3 * interval '1 second') "
+        "THEN login_attempt_limits.fails + 1 ELSE 1 END, "
+        "window_started = CASE WHEN login_attempt_limits.window_started > now() - ($3 * interval '1 second') "
+        "THEN login_attempt_limits.window_started ELSE now() END",
+        scope, subject, LOGIN_LOCK_SEC)
+
+
+async def _login_attempt_clear(scope: str, subject: str):
+    await db_pool.execute(
+        "DELETE FROM login_attempt_limits WHERE scope=$1 AND subject=$2", scope, subject)
 
 
 # ==================== Восстановление пароля ====================
@@ -2248,7 +2282,7 @@ async def auth_reset(request: Request):
             await bump_session_generation(con, email)
             await con.execute("DELETE FROM password_resets WHERE email=$1", email)
     await drop_user_sockets(email)
-    _login_fails.pop(email, None)
+    await _login_attempt_clear("login", email)
     print(f"🔑 Пароль изменён по ссылке: {email}")
     return {"ok": True, "email": email, "message": "Пароль изменён. Теперь войдите с новым паролем"}
 
@@ -3195,7 +3229,7 @@ async def admin_password(request: Request):
         done = await con.fetchval("UPDATE users SET password_hash=$2 WHERE email=$1 RETURNING email", email, new_hash)
     if not done:
         return {"ok": False, "error": "Клиент не найден"}
-    _login_fails.pop(email, None)
+    await _login_attempt_clear("login", email)
     tg_notify(f"🛠 Админ: задан новый пароль для {email}")
     return {"ok": True, "password": new_pw}
 
@@ -3654,13 +3688,17 @@ async def change_password(request: Request):
     old, new = str(data.get("old") or ""), str(data.get("new") or "")
     if len(new) < 6:
         return {"ok": False, "error": "Новый пароль — не короче 6 символов"}
+    if await _login_attempts_blocked("change", email):
+        return {"ok": False, "error": LOGIN_LOCK_ERROR}
     async with db_pool.acquire() as con:
         async with con.transaction():
             h = await con.fetchval("SELECT password_hash FROM users WHERE email=$1 FOR UPDATE", email)
             if not h or not await asyncio.to_thread(check_password, old, h):
+                await _login_attempt_fail("change", email)
                 return {"ok": False, "error": "Текущий пароль неверный"}
             await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, await asyncio.to_thread(hash_password, new))
             await bump_session_generation(con, email)
+    await _login_attempt_clear("change", email)
     await drop_user_sockets(email)
     return {"ok": True}
 
@@ -4474,16 +4512,14 @@ async def authenticate_user(request: Request):
         return JSONResponse({"success": False, "error": SESSION_DOWN}, status_code=503)
     if db_ready():
         email = norm_email(email)
-        now = time.time()
-        fails = [t for t in _login_fails.get(email, []) if now - t < LOGIN_LOCK_SEC]
-        if len(fails) >= LOGIN_MAX_FAILS:
-            return {"success": False, "error": "Слишком много неверных попыток. Подождите 15 минут или восстановите пароль"}
         try:
+            if await _login_attempts_blocked("login", email):
+                return {"success": False, "error": LOGIN_LOCK_ERROR}
             result = await db_auth(email, password)
             if result.get("success"):
-                _login_fails.pop(email, None)
+                await _login_attempt_clear("login", email)
             elif result.get("error") == "Неверный пароль":
-                _login_fails[email] = fails + [now]
+                await _login_attempt_fail("login", email)
         except Exception as e:
             print(f"❌ База: вход {email}: {e}")
             return JSONResponse({"success": False, "error": SESSION_DOWN}, status_code=503)
