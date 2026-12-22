@@ -19,9 +19,11 @@ os.environ.pop("TG_ADMIN_CHAT", None)
 os.environ.pop("GOOGLE_SCRIPT_URL", None)
 
 import main
+import site_session
 
 
 DSN = os.environ.get("PAYMENT_TEST_DSN", "")
+AUTH_SECRET = "isolated-payment-secret"
 OLD_SCHEMA = """
 CREATE TABLE users (
     email TEXT PRIMARY KEY,
@@ -75,9 +77,19 @@ class Json:
 class Request:
     def __init__(self, payload):
         self.payload = payload
+        self.headers = {}
+        self.query_params = {}
 
     async def json(self):
         return self.payload
+
+
+def payment_request(payload):
+    body = dict(payload)
+    email = str(body.get("email") or "").strip().lower()
+    if email and "token" not in body:
+        body["token"] = site_session.issue(email, AUTH_SECRET, 3600)
+    return Request(body)
 
 
 def unpack(result):
@@ -109,6 +121,8 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
         main.db_pool = self.pool
         main.DB_MIGRATED = True
         main.DATABASE_URL = DSN
+        main.APP_SECRET = AUTH_SECRET
+        main.SESSION_REVOCATION_ENABLED = False
         main.YOOKASSA_SHOP_ID = "isolated-shop"
         main.YOOKASSA_SECRET_KEY = "isolated-secret"
         main.GOOGLE_SCRIPT_URL = None
@@ -187,13 +201,13 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
         await self.con.execute(main.SCHEMA_SQL)
         calls_before = self.yoo.calls
         main.DB_MIGRATED = False
-        status, body = unpack(await main.create_payment(Request({"email": "buyer@example.invalid", "amount": 250})))
+        status, body = unpack(await main.create_payment(payment_request({"email": "buyer@example.invalid", "amount": 250})))
         refused = status == 503 and body.get("success") is False and "confirmation_url" not in body and self.yoo.calls == calls_before
         main.DB_MIGRATED = True
         main.db_pool = Down()
-        status_down, body_down = unpack(await main.create_payment(Request({"email": "buyer@example.invalid", "amount": 250})))
+        status_down, body_down = unpack(await main.create_payment(payment_request({"email": "buyer@example.invalid", "amount": 250})))
         saved = await self.con.fetchval("SELECT COUNT(*) FROM payment_quotes")
-        create_down = status_down == 200 and body_down.get("success") is False and "confirmation_url" not in body_down and saved == 0
+        create_down = status_down == 503 and body_down.get("success") is False and "confirmation_url" not in body_down and saved == 0
         self.yoo.created["down-webhook"] = {
             "amount": {"value": "250.00", "currency": "RUB"},
             "metadata": {"email": "legacy@example.invalid", "credits": 250, "gift": "0", "vip": "0"},
@@ -214,7 +228,7 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
     async def test_05_order_credit_duplicate_and_restart(self):
         await self.con.execute(main.SCHEMA_SQL)
         await self.user("buyer@example.invalid")
-        status, body = unpack(await main.create_payment(Request({"email": "Buyer@Example.invalid", "amount": 250})))
+        status, body = unpack(await main.create_payment(payment_request({"email": "Buyer@Example.invalid", "amount": 250})))
         payment_id = next(iter(self.yoo.created))
         quote = await self.con.fetchrow(
             "SELECT email, amount_rub, credits, gift, vip FROM payment_quotes WHERE payment_id=$1", payment_id)
@@ -320,7 +334,7 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
         payload = {"email": email, "amount": amount}
         if gift:
             payload["gift"] = True
-        status, body = unpack(await main.create_payment(Request(payload)))
+        status, body = unpack(await main.create_payment(payment_request(payload)))
         if status != 200 or body.get("success") is not True:
             raise AssertionError(body)
         payment_id = next(iter(set(self.yoo.created) - before))
@@ -333,6 +347,9 @@ class PaymentQuotePostgres(unittest.IsolatedAsyncioTestCase):
 class Pool:
     def __init__(self, con):
         self.con = con
+
+    async def fetchval(self, query, *args):
+        return await self.con.fetchval(query, *args)
 
     @asynccontextmanager
     async def acquire(self):

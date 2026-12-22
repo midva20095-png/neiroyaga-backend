@@ -4705,6 +4705,14 @@ async def create_payment(request: Request):
 
     if not email or amount <= 0:
         return {"success": False, "error": "Неверные параметры"}
+    if DATABASE_URL and not db_ready():
+        return JSONResponse({"success": False, "error": "Сервис временно недоступен"}, status_code=503)
+    try:
+        authorized = await is_authorized(norm_email(email), token_from_request(request, data))
+    except SessionUnavailable:
+        return JSONResponse({"success": False, "error": SESSION_DOWN}, status_code=503)
+    if not authorized:
+        return JSONResponse({"success": False, "error": "Нужно войти заново"}, status_code=401)
 
     is_gift = bool(data.get("gift"))
     is_vip_pack = amount == VIP_PACK_RUB and not is_gift
