@@ -60,11 +60,11 @@ async def reset():
     main.DB_MIGRATED = True
 
 
-async def login(email, password="pass"):
+async def login(email, password="pass-ok1"):
     return body_of(await main.authenticate_user(await make_request("/api/auth", {"email": email, "password": password})))
 
 
-async def confirm_and_login(email, password="pass", ip="203.0.113.10"):
+async def confirm_and_login(email, password="pass-ok1", ip="203.0.113.10"):
     registered = body_of(await main.auth_register(await make_request(
         "/api/auth/register", {"email": email, "password": password}, ip=ip)))
     assert registered.get("ok"), registered
@@ -91,7 +91,7 @@ async def run():
 
     await reset()
     registered = body_of(await main.auth_register(await make_request(
-        "/api/auth/register", {"email": "wait@example.invalid", "password": "pass"})))
+        "/api/auth/register", {"email": "wait@example.invalid", "password": "pass-ok1"})))
     assert registered.get("ok"), registered
     assert await main.db_pool.fetchval("SELECT 1 FROM users WHERE email='wait@example.invalid'") is None
     assert await main.db_pool.fetchval("SELECT COUNT(*) FROM pending_registrations") == 1
@@ -109,7 +109,7 @@ async def run():
     await reset()
     main._script_mail = lambda to, subject, html: False
     failed = body_of(await main.auth_register(await make_request(
-        "/api/auth/register", {"email": "nomail@example.invalid", "password": "pass"})))
+        "/api/auth/register", {"email": "nomail@example.invalid", "password": "pass-ok1"})))
     assert not failed.get("ok")
     assert await main.db_pool.fetchval("SELECT COUNT(*) FROM pending_registrations") == 0
     assert await main.db_pool.fetchval("SELECT 1 FROM users WHERE email='nomail@example.invalid'") is None
@@ -118,14 +118,14 @@ async def run():
 
     await reset()
     first = body_of(await main.auth_register(await make_request(
-        "/api/auth/register", {"email": "rate@example.invalid", "password": "pass"}, ip="198.51.100.4")))
+        "/api/auth/register", {"email": "rate@example.invalid", "password": "pass-ok1"}, ip="198.51.100.4")))
     second = body_of(await main.auth_register(await make_request(
-        "/api/auth/register", {"email": "rate@example.invalid", "password": "pass"}, ip="198.51.100.4")))
+        "/api/auth/register", {"email": "rate@example.invalid", "password": "pass-ok1"}, ip="198.51.100.4")))
     assert first.get("ok") and not second.get("ok")
     created = 0
     for i in range(12):
         item = body_of(await main.auth_register(await make_request(
-            "/api/auth/register", {"email": f"ip{i}@example.invalid", "password": "pass"}, ip="198.51.100.9")))
+            "/api/auth/register", {"email": f"ip{i}@example.invalid", "password": "pass-ok1"}, ip="198.51.100.9")))
         created += int(bool(item.get("ok")))
     assert created == 10, created
     assert await main.db_pool.fetchval("SELECT COUNT(*) FROM users") == 0
