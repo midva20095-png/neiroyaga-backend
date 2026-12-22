@@ -960,7 +960,7 @@ async def db_auth(email: str, password: str) -> dict:
                 "SELECT password_hash, credits, sparks, session_generation FROM users WHERE email=$1 FOR UPDATE", email)
             if row is None:
                 return {"success": False, "error": "Неверный пароль"}
-            if not check_password(password, row["password_hash"]):
+            if not await asyncio.to_thread(check_password, password, row["password_hash"]):
                 return {"success": False, "error": "Неверный пароль"}
             await con.execute("UPDATE users SET last_login=now() WHERE email=$1", email)
             shown = row["credits"]
@@ -2244,7 +2244,7 @@ async def auth_reset(request: Request):
                                        "RETURNING email", hashlib.sha256(token.encode()).hexdigest())
             if not email:
                 return {"ok": False, "error": "Ссылка устарела или уже использована. Запросите новую"}
-            await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, hash_password(password))
+            await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, await asyncio.to_thread(hash_password, password))
             await bump_session_generation(con, email)
             await con.execute("DELETE FROM password_resets WHERE email=$1", email)
     await drop_user_sockets(email)
@@ -2331,11 +2331,12 @@ async def auth_register(request: Request):
         if exists:
             return generic
         token = _secrets.token_urlsafe(32)
+        password_hash = await asyncio.to_thread(hash_password, password)
         await con.execute("DELETE FROM pending_registrations WHERE email=$1 OR expires_at < now()", email)
         await con.execute(
             "INSERT INTO pending_registrations(email, password_hash, token_hash, expires_at) "
             "VALUES($1,$2,$3, now() + make_interval(mins => $4))",
-            email, hash_password(password), hashlib.sha256(token.encode()).hexdigest(), REGISTER_TTL_MIN)
+            email, password_hash, hashlib.sha256(token.encode()).hexdigest(), REGISTER_TTL_MIN)
     sent = await asyncio.to_thread(_script_mail, email, "Подтверждение почты НейроЯги", _confirm_email_html(CONFIRM_LINK + token))
     if not sent:
         await db_pool.execute("DELETE FROM pending_registrations WHERE email=$1", email)
@@ -3189,8 +3190,9 @@ async def admin_password(request: Request):
         return _admin_denied()
     email = norm_email(data.get("email"))
     new_pw = "".join(_secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))
+    new_hash = await asyncio.to_thread(hash_password, new_pw)
     async with db_pool.acquire() as con:
-        done = await con.fetchval("UPDATE users SET password_hash=$2 WHERE email=$1 RETURNING email", email, hash_password(new_pw))
+        done = await con.fetchval("UPDATE users SET password_hash=$2 WHERE email=$1 RETURNING email", email, new_hash)
     if not done:
         return {"ok": False, "error": "Клиент не найден"}
     _login_fails.pop(email, None)
@@ -3527,7 +3529,7 @@ async def import_users(request: Request):
                     continue
                 res = await con.execute(
                     "INSERT INTO users(email, password_hash, credits) VALUES($1,$2,$3) ON CONFLICT (email) DO NOTHING",
-                    email, hash_password(password), credits)
+                    email, await asyncio.to_thread(hash_password, password), credits)
                 if res.endswith(" 1"):
                     added += 1
                     await db_log(con, email, credits, credits, "migration", "Перенос из Google-таблицы")
@@ -3655,9 +3657,9 @@ async def change_password(request: Request):
     async with db_pool.acquire() as con:
         async with con.transaction():
             h = await con.fetchval("SELECT password_hash FROM users WHERE email=$1 FOR UPDATE", email)
-            if not h or not check_password(old, h):
+            if not h or not await asyncio.to_thread(check_password, old, h):
                 return {"ok": False, "error": "Текущий пароль неверный"}
-            await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, hash_password(new))
+            await con.execute("UPDATE users SET password_hash=$2 WHERE email=$1", email, await asyncio.to_thread(hash_password, new))
             await bump_session_generation(con, email)
     await drop_user_sockets(email)
     return {"ok": True}
