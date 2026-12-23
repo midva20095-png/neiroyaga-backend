@@ -2334,6 +2334,10 @@ def _valid_ip(value: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
+    import site_gateway
+    forwarded = site_gateway.client_ip(request.headers)
+    if forwarded:
+        return forwarded
     real = _valid_ip(request.headers.get("x-real-ip") or "")
     if real:
         return real

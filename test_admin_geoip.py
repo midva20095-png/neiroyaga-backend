@@ -37,6 +37,11 @@ class GeoIPTests(unittest.TestCase):
                 self.assertIsNone(geo.from_headers({"x-forwarded-for":"8.8.8.8"}))
                 self.assertEqual(geo.from_headers({"x-real-ip":"8.8.8.8"})["country_code"],"RU")
                 self.assertEqual(reader.calls,["8.8.8.8"])
+            with patch.dict(os.environ,{"SUPPORT_GEOIP_TRUST_RAILWAY":"1","RAILWAY_ENVIRONMENT_ID":"test","SITE_GATEWAY_KEY":"g"*32},clear=True):
+                self.assertEqual(geo.from_headers({"x-ny-gateway-key":"g"*32,"x-ny-client-ip":"1.1.1.1","x-real-ip":"8.8.8.8"})["country_code"],"RU")
+                self.assertEqual(reader.calls[-1],"1.1.1.1")
+                self.assertEqual(geo.from_headers({"x-ny-gateway-key":"bad","x-ny-client-ip":"1.0.0.1","x-real-ip":"8.8.4.4"})["country_code"],"RU")
+                self.assertEqual(reader.calls[-1],"8.8.4.4")
     def test_missing_file(self):
         geo=LocalGeoIP(path="/nonexistent/geo.mmdb")
         self.assertIsNone(geo.lookup("8.8.8.8"))

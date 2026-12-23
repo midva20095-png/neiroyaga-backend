@@ -64,4 +64,5 @@ class LocalGeoIP:
         # Explicit opt-in: this information is advisory, never an authentication/risk decision.
         if os.getenv("SUPPORT_GEOIP_TRUST_RAILWAY")!="1" or not os.getenv("RAILWAY_ENVIRONMENT_ID"):
             return None
-        return self.lookup(headers.get("x-real-ip",""))
+        import site_gateway
+        return self.lookup(site_gateway.client_ip(headers) or headers.get("x-real-ip",""))
