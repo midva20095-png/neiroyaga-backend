@@ -353,7 +353,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     models: 'Галочка показывает модель в чате на сайте. Снятая галочка убирает её и не даёт запустить.',
     promo: 'Коды на кредиты и бонус к пополнению.',
     support: 'Входящие обращения, уведомления и подключённые устройства.',
-    cases: 'Архив v2, внутренние статусы и заметки по обращениям.',
+    cases: 'Сохранённые обращения, внутренние статусы и заметки. Ответ клиенту отправляется в диалоге.',
     dialogs: 'Общение с клиентами, переписка, карточка клиента и сведения о нём.',
     finance: 'Все зарегистрированные оплаты, поиск и выгрузка текущей страницы.',
     system: 'Проверка связи с базой данных и настройки действующего сайта.',
@@ -467,7 +467,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
       } finally {b.disabled=false;}
     };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
-    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;roleTitle.appendChild(Object.assign(document.createElement('small'),{className:'admin-revision',textContent:' · UI 2026.12.23.1'}));document.querySelector('.top-links').prepend(roleTitle);
+    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;roleTitle.appendChild(Object.assign(document.createElement('small'),{className:'admin-revision',textContent:' · UI 2026.12.23.2'}));document.querySelector('.top-links').prepend(roleTitle);
     if(adminRole!=='owner'){nav.querySelectorAll('[data-t]').forEach(function(b){if(!(roleTabs[adminRole]||[]).includes(b.dataset.t))b.remove();});nav.querySelectorAll('.nav-label').forEach(function(x){x.remove();});document.getElementById('quickSupport').hidden=true;document.getElementById('installApp').hidden=true;document.querySelector('.top-links a[href="/admins"]').hidden=true;}
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
@@ -911,6 +911,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     function run(){button.disabled=true;target.textContent='Проверяю…';
       Promise.allSettled([api('/api/admin/system-status'),api('/api/admin/push/status')]).then(function(pair){if(!target.isConnected)return;if(pair[0].status!=='fulfilled')throw Error('Проверка сервера недоступна');var r=pair[0].value;if(!r.ok)throw Error(r.error||'Проверка недоступна');
         var rows=[['Сервер сайта',r.backend?'Ответ получен':'Нет ответа'],['PostgreSQL',r.database?'SELECT 1: успешно':'Нет связи'],['Пользователи в базе',r.database_migrated?'Перенос выполнен':'Перенос не выполнен'],['Telegram',r.telegram_configured?'Настройки заданы (доставка не проверялась)':'Не настроен'],['Административные уведомления',r.admin_alerts_available?'Модуль подключён':'Не подключён'],['Открытые подключения поддержки',n(r.support_connections)]];
+        if(r.registration_limits){var lim=r.registration_limits;rows.push(['Регистрация: пауза на одну почту',n(lim.email_gap_sec)+' сек.'],['Регистрация: писем на одну почту в сутки',n(lim.email_day_limit)],['Регистрация: попыток с одного адреса за час',n(lim.ip_hour_limit)],['Регистрация: срок ссылки',n(lim.link_ttl_min)+' мин.']);}
         var p=pair[1].status==='fulfilled'?pair[1].value:null;
         if(p&&p.ok){rows.push(['Push: подписанных устройств',n(p.devices)],['Push: непрочитанных',n(p.unread)],['Push: заданий в очереди',n(p.queued)],['Push: задания с попытками отправки',n(p.attempted)],['Push: ключ VAPID',p.key_ready?'Создан':'Не создан'],['Push: самое раннее задание',p.oldest?dt(p.oldest):'Очередь пуста']);}
         else rows.push(['Диагностика push','Недоступна']);
@@ -1671,7 +1672,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
     var pollTick=0;timer=setInterval(function(){if(alive()&&!document.hidden){if(++pollTick%2===0)loadList(page,true);if(selected&&!busy&&(shell.dataset.pane!=='inbox'||!workspaceMedia.matches))loadDetail(false,0);}},4000);
   }
   function casesPage(){
-    view('<h2 class="admin-head">Архив обращений v2</h2><p class="admin-sub">Просмотр сохранённых сообщений. Статус обработки и заметки только для администратора. Ответы пока отправляются через действующий Telegram-бот; рабочий статус не закрывает чат клиента.</p><div class="card"><div class="row"><input class="in" id="caseQ" aria-label="Поиск обращений" placeholder="Номер обращения или идентификатор владельца" value="'+esc(S.caseQ||'')+'"><select class="in" id="caseStage">'+caseOptions(S.caseStage||'',true)+'</select><button class="btn" id="caseGo">Найти</button></div></div><div id="caseList"></div>');
+    view('<h2 class="admin-head">Архив обращений</h2><p class="admin-sub">Просмотр сохранённых сообщений. Статус обработки и заметки видны только в админке. Ответ клиенту отправляется в разделе «Диалоги с клиентами». Рабочий статус не закрывает чат клиента.</p><div class="card"><div class="row"><input class="in" id="caseQ" aria-label="Поиск обращений" placeholder="Номер обращения или идентификатор владельца" value="'+esc(S.caseQ||'')+'"><select class="in" id="caseStage">'+caseOptions(S.caseStage||'',true)+'</select><button class="btn" id="caseGo">Найти</button></div></div><div id="caseList"></div>');
     var box=document.getElementById('caseList'),seq=0;
     async function load(page){
       var call=++seq;S.caseQ=document.getElementById('caseQ').value.trim();S.caseStage=document.getElementById('caseStage').value;
@@ -1700,7 +1701,9 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
         if(!meta.isConnected||call!==seq)return;if(!r.ok)throw Error(r.error);
         if(!w){
           w=r.workflow;
-          meta.innerHTML='<h3>'+esc(r.owner_key)+'</h3><p class="dim">'+esc(r.id)+' · '+(r.chat_status==='closed'?'Чат закрыт':'Чат активен')+'</p><label>Рабочий статус<select class="in" id="caseWorkStage">'+caseOptions(w.stage,false)+'</select></label><label>Внутренняя заметка<textarea class="in" rows="4" maxlength="4000" id="caseNote">'+esc(w.note)+'</textarea></label><div class="admin-actions"><button class="btn" id="caseSave">Сохранить</button><span id="caseMsg" role="status" class="dim"></span></div>';
+          var dialogId=/^(?:user|acc)_[a-z0-9]{4,24}$/.test(r.owner_key||'')?r.owner_key:'';
+          meta.innerHTML='<h3>'+esc(r.owner_key)+'</h3><p class="dim">'+esc(r.id)+' · '+(r.chat_status==='closed'?'Чат закрыт':'Чат активен')+'</p>'+(dialogId?'<div class="admin-actions"><button class="btn" id="caseOpenDialog">Открыть диалог</button></div>':'')+'<label>Рабочий статус<select class="in" id="caseWorkStage">'+caseOptions(w.stage,false)+'</select></label><label>Внутренняя заметка<textarea class="in" rows="4" maxlength="4000" id="caseNote">'+esc(w.note)+'</textarea></label><div class="admin-actions"><button class="btn" id="caseSave">Сохранить</button><span id="caseMsg" role="status" class="dim"></span></div>';
+          if(dialogId)document.getElementById('caseOpenDialog').onclick=function(){S.dialogClient=dialogId;S.tab='dialogs';S.user=null;show();};
           document.getElementById('caseSave').onclick=async function(){var b=this,msg=document.getElementById('caseMsg');b.disabled=true;try{var x=await api('/api/admin/support/workflow',{case_id:id,stage:document.getElementById('caseWorkStage').value,note:document.getElementById('caseNote').value,version:w.version});if(!x.ok)throw Error(x.error);w=x.workflow;msg.textContent='Сохранено';}catch(e){msg.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
         }
         var roles={user:'Клиент',operator:'Оператор',system:'Система'};

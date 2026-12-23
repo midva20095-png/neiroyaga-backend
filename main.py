@@ -2874,6 +2874,8 @@ async def admin_system_status(request: Request):
             "telegram_configured": bool(TG_BOT_TOKEN and TG_ADMIN_CHAT),
             "support_connections": len(support_conns),
             "admin_alerts_available": _admin_alerts is not None,
+            "registration_limits": {"email_gap_sec": REGISTER_EMAIL_GAP_SEC, "email_day_limit": REGISTER_EMAIL_DAY_LIMIT,
+                                    "ip_hour_limit": REGISTER_IP_HOUR_LIMIT, "link_ttl_min": REGISTER_TTL_MIN},
             "checked_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
 
 
