@@ -467,7 +467,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
       } finally {b.disabled=false;}
     };
     var nav = document.getElementById('adminnav'), toggle = document.getElementById('navtoggle');
-    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;roleTitle.appendChild(Object.assign(document.createElement('small'),{className:'admin-revision',textContent:' · UI 2026.12.23.2'}));document.querySelector('.top-links').prepend(roleTitle);
+    var roleTitle=document.createElement('span');roleTitle.className='dim';roleTitle.textContent=(roleNames[adminRole]||adminRole)+' · '+adminActor;roleTitle.appendChild(Object.assign(document.createElement('small'),{className:'admin-revision',textContent:' · UI 2026.12.23.3'}));document.querySelector('.top-links').prepend(roleTitle);
     if(adminRole!=='owner'){nav.querySelectorAll('[data-t]').forEach(function(b){if(!(roleTabs[adminRole]||[]).includes(b.dataset.t))b.remove();});nav.querySelectorAll('.nav-label').forEach(function(x){x.remove();});document.getElementById('quickSupport').hidden=true;document.getElementById('installApp').hidden=true;document.querySelector('.top-links a[href="/admins"]').hidden=true;}
     toggle.onclick = function () { toggle.setAttribute('aria-expanded', String(nav.classList.toggle('open'))); };
     app.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () {
@@ -1426,7 +1426,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
       var r=await api('/api/admin/support/live-history?client_id='+encodeURIComponent(client)+'&before='+(before||0));
       if(!box.isConnected||seq!==liveHistorySeq)return;if(!r.ok)throw Error(r.error);
       var roles={user:'Клиент',operator:'Оператор',assistant:'Оператор',system:'Система'};
-      body.innerHTML='<p class="admin-help">Только сохранённые сообщения старого чата. Гостевой чат может не иметь серверной истории; в этом случае проверьте архив v2 и Telegram. Вложения здесь не открываются.</p><div class="admin-actions"><button class="ghost" id="liveLatest">Последние</button><button class="ghost" id="liveOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+      body.innerHTML='<p class="admin-help">Только сохранённые сообщения старого чата. Гостевой чат может не иметь серверной истории; в этом случае проверьте архив обращений и Telegram. Вложения здесь не открываются.</p><div class="admin-actions"><button class="ghost" id="liveLatest">Последние</button><button class="ghost" id="liveOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
         (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сохранённых сообщений нет.</p>');
       document.getElementById('liveLatest').onclick=function(){openLiveHistory(client,0);};
       document.getElementById('liveOlder').onclick=function(){if(r.items.length)openLiveHistory(client,r.items[r.items.length-1].id);};
@@ -1707,7 +1707,7 @@ body:has(#dialogShell) #view{overflow:hidden;overflow:clip}
           document.getElementById('caseSave').onclick=async function(){var b=this,msg=document.getElementById('caseMsg');b.disabled=true;try{var x=await api('/api/admin/support/workflow',{case_id:id,stage:document.getElementById('caseWorkStage').value,note:document.getElementById('caseNote').value,version:w.version});if(!x.ok)throw Error(x.error);w=x.workflow;msg.textContent='Сохранено';}catch(e){msg.textContent=e.message||'Ошибка';}finally{b.disabled=false;}};
         }
         var roles={user:'Клиент',operator:'Оператор',system:'Система'};
-        historyBox.innerHTML='<h3>История сообщений</h3><p class="dim">Сохранённая история v2. Вложения отмечены, но не скачиваются в этом разделе.</p><div class="admin-actions"><button class="ghost" id="caseLatest">Последние</button><button class="ghost" id="caseOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
+        historyBox.innerHTML='<h3>История сообщений</h3><p class="dim">Сохранённая история обращений. Вложения отмечены, но не скачиваются в этом разделе.</p><div class="admin-actions"><button class="ghost" id="caseLatest">Последние</button><button class="ghost" id="caseOlder"'+(r.more&&r.items.length?'':' disabled')+'>Более ранние</button></div>'+
           (r.items.slice().reverse().map(function(x){return '<div class="admin-status"><b>'+esc(roles[x.role]||x.role)+'</b> <span class="dim">'+esc(dt(x.at))+'</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.attachment?'[Вложение]':x.text||'')+'</div></div>';}).join('')||'<p class="dim">Сообщений в архиве нет.</p>');
         document.getElementById('caseLatest').onclick=function(){load(0);};document.getElementById('caseOlder').onclick=function(){if(r.items.length)load(r.items[r.items.length-1].id);};
       }catch(e){if(meta.isConnected&&seq===call){if(!w)meta.textContent='Обращение недоступно';historyBox.textContent=e.message||'Ошибка';}}
